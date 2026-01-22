@@ -103,7 +103,7 @@ impl ColorDialog {
         )
     }
 
-    unsafe fn show_impl(hwnd: HWND, config: ColorDialogConfig) -> Option<ColorResult> {
+    unsafe fn show_impl(hwnd: HWND, config: ColorDialogConfig) -> Option<ColorResult> { unsafe {
         let alpha = ((config.initial_color >> 24) & 0xFF) as i32;
         let r = ((config.initial_color >> 16) & 0xFF) as u8;
         let g = ((config.initial_color >> 8) & 0xFF) as u8;
@@ -151,7 +151,7 @@ impl ColorDialog {
         } else {
             None
         }
-    }
+    }}
 
     fn scale_for_dpi(value: i32, _hwnd: HWND) -> i32 {
         value
@@ -186,7 +186,7 @@ impl ColorDialog {
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
-    ) -> usize {
+    ) -> usize { unsafe {
         match msg {
             WM_INITDIALOG => {
                 let mut rect: RECT = zeroed();
@@ -395,7 +395,7 @@ impl ColorDialog {
         }
 
         0
-    }
+    }}
 }
 
 #[cfg(test)]

@@ -102,7 +102,7 @@ impl FontDialog {
         Self::show(hwnd, FontDialogConfig::default())
     }
 
-    unsafe fn show_impl(hwnd: HWND, config: FontDialogConfig) -> Option<FontResult> {
+    unsafe fn show_impl(hwnd: HWND, config: FontDialogConfig) -> Option<FontResult> { unsafe {
         let mut lf: LOGFONTW = zeroed();
 
         if let Some(ref face) = config.initial_face {
@@ -144,14 +144,14 @@ impl FontDialog {
         } else {
             None
         }
-    }
+    }}
 
     unsafe extern "system" fn hook_proc_noactivate(
         hdlg: HWND,
         msg: u32,
         _wparam: WPARAM,
         lparam: LPARAM,
-    ) -> usize {
+    ) -> usize { unsafe {
         match msg {
             WM_INITDIALOG => {
                 let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
@@ -179,7 +179,7 @@ impl FontDialog {
         }
 
         0
-    }
+    }}
 }
 
 #[cfg(test)]
