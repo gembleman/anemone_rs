@@ -1,4 +1,109 @@
-#[derive(Clone)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum TextType {
+    Name = 0,
+    Original = 1,
+    Translation = 2,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ColorType {
+    Primary = 0,
+    Outline1 = 1,
+    Outline2 = 2,
+    Shadow = 3,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextStyle {
+    pub font_face: String,
+    pub font_style: u8,
+    pub size: i32,
+    pub outline1_size: i32,
+    pub outline2_size: i32,
+    pub shadow_enabled: bool,
+    pub color_primary: u32,
+    pub color_outline1: u32,
+    pub color_outline2: u32,
+    pub color_shadow: u32,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_face: "맑은 고딕".to_string(),
+            font_style: 0,
+            size: 22,
+            outline1_size: 2,
+            outline2_size: 4,
+            shadow_enabled: true,
+            color_primary: 0xFFFFFFFF,
+            color_outline1: 0xFF000000,
+            color_outline2: 0xFF404040,
+            color_shadow: 0x80000000,
+        }
+    }
+}
+
+impl TextStyle {
+    pub fn get_color(&self, color_type: ColorType) -> u32 {
+        match color_type {
+            ColorType::Primary => self.color_primary,
+            ColorType::Outline1 => self.color_outline1,
+            ColorType::Outline2 => self.color_outline2,
+            ColorType::Shadow => self.color_shadow,
+        }
+    }
+
+    pub fn set_color(&mut self, color_type: ColorType, color: u32) {
+        match color_type {
+            ColorType::Primary => self.color_primary = color,
+            ColorType::Outline1 => self.color_outline1 = color,
+            ColorType::Outline2 => self.color_outline2 = color,
+            ColorType::Shadow => self.color_shadow = color,
+        }
+    }
+
+    pub fn get_size(&self, color_type: ColorType) -> i32 {
+        match color_type {
+            ColorType::Primary => self.size,
+            ColorType::Outline1 => self.outline1_size,
+            ColorType::Outline2 => self.outline2_size,
+            ColorType::Shadow => 0,
+        }
+    }
+
+    pub fn set_size(&mut self, color_type: ColorType, size: i32) {
+        match color_type {
+            ColorType::Primary => self.size = size,
+            ColorType::Outline1 => self.outline1_size = size,
+            ColorType::Outline2 => self.outline2_size = size,
+            ColorType::Shadow => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScreenshotConfig {
+    pub path: String,
+    pub format: u8,
+    pub compression: u8,
+    pub jpeg_quality: u8,
+}
+
+impl Default for ScreenshotConfig {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            format: 0,
+            compression: 1,
+            jpeg_quality: 85,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Config {
     pub window_visible: bool,
@@ -23,9 +128,39 @@ pub struct Config {
     pub show_original: bool,
     pub show_translation: bool,
     pub text_align: TextAlign,
+
+    pub name_style: TextStyle,
+    pub original_style: TextStyle,
+    pub translation_style: TextStyle,
+
+    pub text_margin_x: i32,
+    pub text_margin_y: i32,
+    pub name_margin: i32,
+
+    pub shadow_offset_x: i32,
+    pub shadow_offset_y: i32,
+
+    pub repeat_text_mode: u8,
+
+    pub separate_name: bool,
+    pub revise_name: bool,
+    pub middle_bracket_recognize: bool,
+
+    pub screenshot: ScreenshotConfig,
+
+    pub extern_hotkey: bool,
+
+    pub hide_unwatch_clipboard: bool,
+    pub hide_unlock_hotkey: bool,
+
+    pub update_notify: bool,
+
+    pub prev_search_num: bool,
+
+    pub force_anedic: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub enum TextAlign {
     Left = 0,
@@ -58,6 +193,32 @@ impl Default for Config {
             show_original: false,
             show_translation: true,
             text_align: TextAlign::Left,
+
+            name_style: TextStyle::default(),
+            original_style: TextStyle::default(),
+            translation_style: TextStyle::default(),
+
+            text_margin_x: 10,
+            text_margin_y: 10,
+            name_margin: 5,
+
+            shadow_offset_x: 2,
+            shadow_offset_y: 2,
+
+            repeat_text_mode: 0,
+
+            separate_name: true,
+            revise_name: false,
+            middle_bracket_recognize: false,
+
+            screenshot: ScreenshotConfig::default(),
+
+            extern_hotkey: false,
+            hide_unwatch_clipboard: false,
+            hide_unlock_hotkey: false,
+            update_notify: true,
+            prev_search_num: false,
+            force_anedic: false,
         }
     }
 }
@@ -85,5 +246,60 @@ impl Config {
 
     pub fn toggle_magnetic_mode(&mut self) {
         self.magnetic_mode = !self.magnetic_mode;
+    }
+
+    pub fn get_text_style_mut(&mut self, text_type: TextType) -> &mut TextStyle {
+        match text_type {
+            TextType::Name => &mut self.name_style,
+            TextType::Original => &mut self.original_style,
+            TextType::Translation => &mut self.translation_style,
+        }
+    }
+
+    pub fn get_text_style(&self, text_type: TextType) -> &TextStyle {
+        match text_type {
+            TextType::Name => &self.name_style,
+            TextType::Original => &self.original_style,
+            TextType::Translation => &self.translation_style,
+        }
+    }
+
+    pub fn get_text_color(&self, text_type: TextType, color_type: ColorType) -> u32 {
+        self.get_text_style(text_type).get_color(color_type)
+    }
+
+    pub fn set_text_color(&mut self, text_type: TextType, color_type: ColorType, color: u32) {
+        self.get_text_style_mut(text_type).set_color(color_type, color);
+    }
+
+    pub fn get_text_size(&self, text_type: TextType, size_type: ColorType) -> i32 {
+        self.get_text_style(text_type).get_size(size_type)
+    }
+
+    pub fn set_text_size(&mut self, text_type: TextType, size_type: ColorType, size: i32) {
+        self.get_text_style_mut(text_type).set_size(size_type, size);
+    }
+
+    pub fn set_all_text_size(&mut self, size_type: ColorType, size: i32) {
+        self.name_style.set_size(size_type, size);
+        self.original_style.set_size(size_type, size);
+        self.translation_style.set_size(size_type, size);
+    }
+
+    pub fn toggle_shadow(&mut self, text_type: TextType) {
+        let style = self.get_text_style_mut(text_type);
+        style.shadow_enabled = !style.shadow_enabled;
+    }
+
+    pub fn load_from_file(path: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let content = std::fs::read_to_string(path)?;
+        let config: Config = serde_json::from_str(&content)?;
+        Ok(config)
+    }
+
+    pub fn save_to_file(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+        let content = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, content)?;
+        Ok(())
     }
 }
