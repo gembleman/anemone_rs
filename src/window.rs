@@ -10,6 +10,22 @@ use windows::{
     },
 };
 
+#[derive(Clone, Debug)]
+pub struct TextRenderStyle {
+    pub font_size: i32,
+    pub font_face: String,
+    pub font_style: u8,
+    pub color: u32,
+    pub outline1_size: i32,
+    pub outline1_color: u32,
+    pub outline2_size: i32,
+    pub outline2_color: u32,
+    pub shadow_enabled: bool,
+    pub shadow_color: u32,
+    pub shadow_offset_x: i32,
+    pub shadow_offset_y: i32,
+}
+
 pub struct DoubleBuffer {
     hdc_mem: HDC,
     hbitmap: HBITMAP,
@@ -109,15 +125,20 @@ impl DoubleBuffer {
         self.fill_rect(w - thickness, 0, thickness, h, color);
     }
 
-    pub fn draw_text(&mut self, text: &str, x: i32, y: i32, color: u32) {
+    pub fn draw_text(&mut self, text: &str, x: i32, y: i32, style: &TextRenderStyle) {
         unsafe {
+            let weight = if style.font_style & 1 != 0 { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 };
+            let italic = if style.font_style & 2 != 0 { 1u32 } else { 0u32 };
+
+            let font_face_wide: Vec<u16> = style.font_face.encode_utf16().chain(std::iter::once(0)).collect();
+
             let font = CreateFontW(
-                20,
+                style.font_size,
                 0,
                 0,
                 0,
-                FW_NORMAL.0 as i32,
-                0,
+                weight,
+                italic,
                 0,
                 0,
                 DEFAULT_CHARSET,
@@ -125,33 +146,74 @@ impl DoubleBuffer {
                 CLIP_DEFAULT_PRECIS,
                 DEFAULT_QUALITY,
                 (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-                w!("맑은 고딕"),
+                PCWSTR(font_face_wide.as_ptr()),
             );
 
             let old_font = SelectObject(self.hdc_mem, font.into());
-
-            let r = ((color >> 16) & 0xFF) as u8;
-            let g = ((color >> 8) & 0xFF) as u8;
-            let b = (color & 0xFF) as u8;
-            SetTextColor(self.hdc_mem, COLORREF(((b as u32) << 16) | ((g as u32) << 8) | (r as u32)));
             SetBkMode(self.hdc_mem, TRANSPARENT);
 
             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-            TextOutW(self.hdc_mem, x, y, &wide[..wide.len()-1]);
+            let text_slice = &wide[..wide.len()-1];
+
+            let outline_total = style.outline1_size + style.outline2_size;
+
+            if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
+                let shadow_x = x + style.shadow_offset_x;
+                let shadow_y = y + style.shadow_offset_y;
+
+                if outline_total > 0 {
+                    self.draw_outline_at(text_slice, shadow_x, shadow_y, outline_total, style.shadow_color);
+                }
+                self.set_text_color(style.shadow_color);
+                let _ = TextOutW(self.hdc_mem, shadow_x, shadow_y, text_slice);
+            }
+
+            if style.outline2_size > 0 && outline_total > 0 {
+                self.draw_outline_at(text_slice, x, y, outline_total, style.outline2_color);
+            }
+
+            if style.outline1_size > 0 {
+                self.draw_outline_at(text_slice, x, y, style.outline1_size, style.outline1_color);
+            }
+
+            self.set_text_color(style.color);
+            let _ = TextOutW(self.hdc_mem, x, y, text_slice);
 
             SelectObject(self.hdc_mem, old_font);
             let _ = DeleteObject(font.into());
 
-            self.apply_text_alpha(color);
+            self.apply_text_alpha_full();
         }
     }
 
-    fn apply_text_alpha(&mut self, color: u32) {
-        let alpha = ((color >> 24) & 0xFF) as u8;
-        if alpha == 0 {
-            return;
-        }
+    fn draw_outline_at(&self, text: &[u16], x: i32, y: i32, thickness: i32, color: u32) {
+        self.set_text_color(color);
 
+        for dy in -thickness..=thickness {
+            for dx in -thickness..=thickness {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let dist_sq = dx * dx + dy * dy;
+                if dist_sq <= thickness * thickness {
+                    unsafe {
+                        let _ = TextOutW(self.hdc_mem, x + dx, y + dy, text);
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_text_color(&self, color: u32) {
+        let r = ((color >> 16) & 0xFF) as u8;
+        let g = ((color >> 8) & 0xFF) as u8;
+        let b = (color & 0xFF) as u8;
+        unsafe {
+            SetTextColor(self.hdc_mem, COLORREF(((b as u32) << 16) | ((g as u32) << 8) | (r as u32)));
+        }
+    }
+
+    fn apply_text_alpha_full(&mut self) {
         unsafe {
             let pixel_count = (self.width * self.height) as usize;
             let pixels = std::slice::from_raw_parts_mut(self.bits as *mut u32, pixel_count);
@@ -164,11 +226,7 @@ impl DoubleBuffer {
                     let b = *pixel & 0xFF;
 
                     if r > 0 || g > 0 || b > 0 {
-                        let a = alpha as u32;
-                        let pr = (r * a) / 255;
-                        let pg = (g * a) / 255;
-                        let pb = (b * a) / 255;
-                        *pixel = (a << 24) | (pr << 16) | (pg << 8) | pb;
+                        *pixel = (0xFF << 24) | (r << 16) | (g << 8) | b;
                     }
                 }
             }
