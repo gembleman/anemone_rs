@@ -115,7 +115,7 @@ impl App {
                 *cell.borrow_mut() = Some(app.clone());
             });
 
-            {
+            let should_start_clipboard = {
                 let mut app_ref = app.borrow_mut();
 
                 let hdc = GetDC(Some(hwnd));
@@ -130,11 +130,13 @@ impl App {
                 }
                 app_ref.hotkey = Some(hotkey);
 
-                if app_ref.config.borrow().clipboard_watch {
-                    app_ref.clipboard.start();
-                }
-
                 app_ref.paint()?;
+
+                app_ref.config.borrow().clipboard_watch
+            };
+
+            if should_start_clipboard {
+                app.borrow_mut().clipboard.start();
             }
 
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -395,10 +397,15 @@ impl App {
         let app = APP.with(|cell| cell.borrow().clone());
 
         if let Some(app) = app {
-            let taskbar_msg = app.borrow().taskbar_created_msg;
-            if msg == taskbar_msg {
-                app.borrow_mut().tray.restore();
-                return LRESULT(0);
+            if let Ok(app_ref) = app.try_borrow() {
+                let taskbar_msg = app_ref.taskbar_created_msg;
+                drop(app_ref);
+                if msg == taskbar_msg {
+                    if let Ok(mut app_ref) = app.try_borrow_mut() {
+                        app_ref.tray.restore();
+                    }
+                    return LRESULT(0);
+                }
             }
 
             unsafe {
@@ -488,12 +495,16 @@ impl App {
                     }
 
                     WM_DRAWCLIPBOARD => {
-                        app.borrow_mut().handle_clipboard_change();
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            app_ref.handle_clipboard_change();
+                        }
                         return LRESULT(0);
                     }
 
                     WM_CHANGECBCHAIN => {
-                        app.borrow_mut().clipboard.on_change_chain(wparam, lparam);
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            app_ref.clipboard.on_change_chain(wparam, lparam);
+                        }
                         return LRESULT(0);
                     }
 
