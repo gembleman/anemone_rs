@@ -6,8 +6,10 @@ pub mod backlog;
 pub mod file_trans;
 pub mod file_trans_progress;
 pub mod file_trans_thread;
+pub mod hook_settings;
 
 pub use settings::SettingsDialog;
 pub use translate::TranslateDialog;
 pub use backlog::{BacklogDialog, LogEntry, add_to_backlog};
 pub use file_trans::FileTransDialog;
+pub use hook_settings::HookSettingsDialog;

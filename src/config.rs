@@ -104,6 +104,28 @@ impl Default for ScreenshotConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HookConfig {
+    pub active_hooks: Vec<String>,
+    pub inactive_hooks: Vec<String>,
+}
+
+impl Default for HookConfig {
+    fn default() -> Self {
+        Self {
+            active_hooks: vec![
+                "클립보드".to_string(),
+                "자동저장".to_string(),
+                "알림".to_string(),
+            ],
+            inactive_hooks: vec![
+                "로그".to_string(),
+                "번역기록".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Config {
     pub window_visible: bool,
@@ -147,6 +169,9 @@ pub struct Config {
     pub middle_bracket_recognize: bool,
 
     pub screenshot: ScreenshotConfig,
+
+    #[serde(default)]
+    pub hook: HookConfig,
 
     pub extern_hotkey: bool,
 
@@ -212,6 +237,8 @@ impl Default for Config {
             middle_bracket_recognize: false,
 
             screenshot: ScreenshotConfig::default(),
+
+            hook: HookConfig::default(),
 
             extern_hotkey: false,
             hide_unwatch_clipboard: false,
