@@ -29,6 +29,8 @@ const WINDOW_TITLE: PCWSTR = w!("아네모네");
 const MIN_WINDOW_SIZE: i32 = 100;
 const RESIZE_BORDER_WIDTH: i32 = 8;
 
+const WM_DEFERRED_CLIPBOARD: u32 = WM_USER + 200;
+
 pub struct App {
     hwnd: HWND,
     #[allow(dead_code)]
@@ -46,6 +48,7 @@ pub struct App {
     translate_hwnd: Option<HWND>,
     backlog_hwnd: Option<HWND>,
     magnetic: Option<MagneticManager>,
+    current_text: String,
 }
 
 thread_local! {
@@ -109,6 +112,7 @@ impl App {
                 translate_hwnd: None,
                 backlog_hwnd: None,
                 magnetic: None,
+                current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
             }));
 
             APP.with(|cell| {
@@ -205,6 +209,10 @@ impl App {
         }
 
         drop(cfg);
+
+        if !self.current_text.is_empty() {
+            buffer.draw_text(&self.current_text, 10, 10, 0xFFFFFFFF);
+        }
 
         window::update_layered_window(self.hwnd, buffer)?;
 
@@ -374,7 +382,10 @@ impl App {
         if let Some(text) = self.clipboard.on_draw_clipboard() {
             println!("Clipboard: {}", text);
 
-            let entry = LogEntry::new(text.clone());
+            self.current_text = text.clone();
+            let _ = self.paint();
+
+            let entry = LogEntry::new(text);
             add_to_backlog(entry);
         }
     }
@@ -495,6 +506,15 @@ impl App {
                     }
 
                     WM_DRAWCLIPBOARD => {
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            app_ref.handle_clipboard_change();
+                        } else {
+                            let _ = PostMessageW(Some(hwnd), WM_DEFERRED_CLIPBOARD, WPARAM(0), LPARAM(0));
+                        }
+                        return LRESULT(0);
+                    }
+
+                    msg if msg == WM_DEFERRED_CLIPBOARD => {
                         if let Ok(mut app_ref) = app.try_borrow_mut() {
                             app_ref.handle_clipboard_change();
                         }

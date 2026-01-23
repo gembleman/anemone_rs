@@ -108,6 +108,72 @@ impl DoubleBuffer {
         self.fill_rect(0, 0, thickness, h, color);
         self.fill_rect(w - thickness, 0, thickness, h, color);
     }
+
+    pub fn draw_text(&mut self, text: &str, x: i32, y: i32, color: u32) {
+        unsafe {
+            let font = CreateFontW(
+                20,
+                0,
+                0,
+                0,
+                FW_NORMAL.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                DEFAULT_QUALITY,
+                (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                w!("맑은 고딕"),
+            );
+
+            let old_font = SelectObject(self.hdc_mem, font.into());
+
+            let r = ((color >> 16) & 0xFF) as u8;
+            let g = ((color >> 8) & 0xFF) as u8;
+            let b = (color & 0xFF) as u8;
+            SetTextColor(self.hdc_mem, COLORREF(((b as u32) << 16) | ((g as u32) << 8) | (r as u32)));
+            SetBkMode(self.hdc_mem, TRANSPARENT);
+
+            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            TextOutW(self.hdc_mem, x, y, &wide[..wide.len()-1]);
+
+            SelectObject(self.hdc_mem, old_font);
+            let _ = DeleteObject(font.into());
+
+            self.apply_text_alpha(color);
+        }
+    }
+
+    fn apply_text_alpha(&mut self, color: u32) {
+        let alpha = ((color >> 24) & 0xFF) as u8;
+        if alpha == 0 {
+            return;
+        }
+
+        unsafe {
+            let pixel_count = (self.width * self.height) as usize;
+            let pixels = std::slice::from_raw_parts_mut(self.bits as *mut u32, pixel_count);
+
+            for pixel in pixels.iter_mut() {
+                let current_alpha = (*pixel >> 24) & 0xFF;
+                if current_alpha == 0 {
+                    let r = (*pixel >> 16) & 0xFF;
+                    let g = (*pixel >> 8) & 0xFF;
+                    let b = *pixel & 0xFF;
+
+                    if r > 0 || g > 0 || b > 0 {
+                        let a = alpha as u32;
+                        let pr = (r * a) / 255;
+                        let pg = (g * a) / 255;
+                        let pb = (b * a) / 255;
+                        *pixel = (a << 24) | (pr << 16) | (pg << 8) | pb;
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn update_layered_window(hwnd: HWND, buffer: &DoubleBuffer) -> Result<()> {
