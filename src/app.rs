@@ -16,6 +16,7 @@ use windows::{
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
 use crate::dialogs::{SettingsDialog, TranslateDialog, BacklogDialog, LogEntry, add_to_backlog};
+use crate::dwrite::DirectWriteRenderer;
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
@@ -49,6 +50,7 @@ pub struct App {
     backlog_hwnd: Option<HWND>,
     magnetic: Option<MagneticManager>,
     current_text: String,
+    dwrite_renderer: Option<DirectWriteRenderer>,
 }
 
 thread_local! {
@@ -95,6 +97,17 @@ impl App {
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
 
+            let dwrite_renderer = match DirectWriteRenderer::new() {
+                Ok(renderer) => {
+                    println!("DirectWrite renderer initialized");
+                    Some(renderer)
+                }
+                Err(e) => {
+                    eprintln!("Failed to initialize DirectWrite renderer: {e}, falling back to GDI");
+                    None
+                }
+            };
+
             let config = Rc::new(RefCell::new(Config::default()));
             let app = Rc::new(RefCell::new(App {
                 hwnd,
@@ -113,6 +126,7 @@ impl App {
                 backlog_hwnd: None,
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
+                dwrite_renderer,
             }));
 
             APP.with(|cell| {
@@ -229,7 +243,34 @@ impl App {
         drop(cfg);
 
         if !self.current_text.is_empty() {
-            buffer.draw_text(&self.current_text, margin_x, margin_y, &render_style);
+            let use_dwrite = if let Some(ref mut renderer) = self.dwrite_renderer {
+                if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
+                    eprintln!("DirectWrite bind_dc failed: {e}");
+                    false
+                } else {
+                    let max_width = (buffer.width - margin_x * 2) as f32;
+                    let max_height = (buffer.height - margin_y * 2) as f32;
+                    if let Err(e) = renderer.draw_text(
+                        &self.current_text,
+                        margin_x as f32,
+                        margin_y as f32,
+                        max_width,
+                        max_height,
+                        &render_style,
+                    ) {
+                        eprintln!("DirectWrite draw_text failed: {e}");
+                        false
+                    } else {
+                        true
+                    }
+                }
+            } else {
+                false
+            };
+
+            if !use_dwrite {
+                buffer.draw_text(&self.current_text, margin_x, margin_y, &render_style);
+            }
         }
 
         window::update_layered_window(self.hwnd, buffer)?;
