@@ -21,10 +21,7 @@ struct OutlineTextRenderer {
 
 impl OutlineTextRenderer {
     fn new(d2d_factory: ID2D1Factory, sink: ID2D1GeometrySink) -> Self {
-        Self {
-            d2d_factory,
-            sink,
-        }
+        Self { d2d_factory, sink }
     }
 }
 
@@ -94,7 +91,8 @@ impl IDWriteTextRenderer_Impl for OutlineTextRenderer_Impl {
                 temp_sink.Close()?;
 
                 let transform = Matrix3x2::translation(baselineoriginx, baselineoriginy);
-                let transformed: ID2D1TransformedGeometry = self.d2d_factory
+                let transformed: ID2D1TransformedGeometry = self
+                    .d2d_factory
                     .CreateTransformedGeometry(&temp_geometry, &transform)?;
 
                 let geometry: ID2D1Geometry = transformed.cast()?;
@@ -500,11 +498,8 @@ impl D2DRenderer {
             let path_geometry: ID2D1PathGeometry = self.d2d_factory.CreatePathGeometry()?;
             let sink = path_geometry.Open()?;
 
-            let renderer: IDWriteTextRenderer = OutlineTextRenderer::new(
-                self.d2d_factory.clone(),
-                sink.clone(),
-            )
-            .into();
+            let renderer: IDWriteTextRenderer =
+                OutlineTextRenderer::new(self.d2d_factory.clone(), sink.clone()).into();
 
             text_layout.Draw(None, &renderer, x, y)?;
 

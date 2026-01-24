@@ -123,6 +123,29 @@ impl Default for HookConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TranslationConfig {
+    pub engine: u8,
+    pub source_lang: u8,
+    pub target_lang: u8,
+    pub eztrans_dll_path: String,
+    pub eztrans_dat_path: String,
+    pub deepl_api_key: String,
+}
+
+impl Default for TranslationConfig {
+    fn default() -> Self {
+        Self {
+            engine: 0,
+            source_lang: 0,
+            target_lang: 1,
+            eztrans_dll_path: String::new(),
+            eztrans_dat_path: String::new(),
+            deepl_api_key: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Config {
     pub window_visible: bool,
@@ -169,6 +192,9 @@ pub struct Config {
 
     #[serde(default)]
     pub hook: HookConfig,
+
+    #[serde(default)]
+    pub translation: TranslationConfig,
 
     pub extern_hotkey: bool,
 
@@ -236,6 +262,8 @@ impl Default for Config {
             screenshot: ScreenshotConfig::default(),
 
             hook: HookConfig::default(),
+
+            translation: TranslationConfig::default(),
 
             extern_hotkey: false,
             hide_unwatch_clipboard: false,
