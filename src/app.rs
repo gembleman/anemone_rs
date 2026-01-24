@@ -97,16 +97,8 @@ impl App {
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
 
-            let dwrite_renderer = match DirectWriteRenderer::new() {
-                Ok(renderer) => {
-                    println!("DirectWrite renderer initialized");
-                    Some(renderer)
-                }
-                Err(e) => {
-                    eprintln!("Failed to initialize DirectWrite renderer: {e}, falling back to GDI");
-                    None
-                }
-            };
+            let dwrite_renderer = DirectWriteRenderer::new()?;
+            println!("DirectWrite renderer initialized");
 
             let config = Rc::new(RefCell::new(Config::default()));
             let app = Rc::new(RefCell::new(App {
@@ -126,7 +118,7 @@ impl App {
                 backlog_hwnd: None,
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
-                dwrite_renderer,
+                dwrite_renderer: Some(dwrite_renderer),
             }));
 
             APP.with(|cell| {
@@ -243,10 +235,9 @@ impl App {
         drop(cfg);
 
         if !self.current_text.is_empty() {
-            let use_dwrite = if let Some(ref mut renderer) = self.dwrite_renderer {
+            if let Some(ref mut renderer) = self.dwrite_renderer {
                 if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
                     eprintln!("DirectWrite bind_dc failed: {e}");
-                    false
                 } else {
                     let max_width = (buffer.width - margin_x * 2) as f32;
                     let max_height = (buffer.height - margin_y * 2) as f32;
@@ -259,17 +250,8 @@ impl App {
                         &render_style,
                     ) {
                         eprintln!("DirectWrite draw_text failed: {e}");
-                        false
-                    } else {
-                        true
                     }
                 }
-            } else {
-                false
-            };
-
-            if !use_dwrite {
-                buffer.draw_text(&self.current_text, margin_x, margin_y, &render_style);
             }
         }
 
