@@ -106,13 +106,17 @@ mod ctrl_id {
     pub const TRANS_SOURCE_LANG: u16 = 1261;
     pub const TRANS_TARGET_LANG: u16 = 1262;
     pub const TRANS_AUTO_DETECT: u16 = 1263;
+    pub const EZTRANS_DLL_EDIT: u16 = 1264;
+    pub const EZTRANS_DLL_BROWSE: u16 = 1265;
+    pub const EZTRANS_DAT_EDIT: u16 = 1266;
+    pub const EZTRANS_DAT_BROWSE: u16 = 1267;
 
     pub const CLOSE: u16 = 1300;
 }
 
 const SETTINGS_CLASS_NAME: PCWSTR = w!("AnemoneSettingsClass");
 const SETTINGS_WIDTH: i32 = 500;
-const SETTINGS_HEIGHT: i32 = 870;
+const SETTINGS_HEIGHT: i32 = 940;
 
 pub type SettingsChangeCallback = Box<dyn Fn(&Config)>;
 
@@ -607,7 +611,7 @@ impl SettingsDialog {
                 &format!("{}", jpeg_quality),
             )?;
 
-            self.create_group_box(10, 665, 470, 50, "번역 설정")?;
+            self.create_group_box(10, 665, 470, 120, "번역 설정")?;
 
             self.create_label(20, 685, 40, 18, "엔진:")?;
             let engine_items = vec!["EzTrans", "Google", "DeepL"];
@@ -658,7 +662,17 @@ impl SettingsDialog {
                 auto_detect,
             )?;
 
-            self.create_button(380, 790, 100, 30, ctrl_id::CLOSE, "닫기")?;
+            self.create_label(20, 710, 70, 18, "EzTrans DLL:")?;
+            let dll_path = self.config.borrow().translation.eztrans_dll_path.clone();
+            self.create_edit(90, 708, 310, 22, ctrl_id::EZTRANS_DLL_EDIT, &dll_path)?;
+            self.create_button(405, 708, 65, 22, ctrl_id::EZTRANS_DLL_BROWSE, "찾아보기")?;
+
+            self.create_label(20, 735, 70, 18, "EzTrans Dat:")?;
+            let dat_path = self.config.borrow().translation.eztrans_dat_path.clone();
+            self.create_edit(90, 733, 310, 22, ctrl_id::EZTRANS_DAT_EDIT, &dat_path)?;
+            self.create_button(405, 733, 65, 22, ctrl_id::EZTRANS_DAT_BROWSE, "찾아보기")?;
+
+            self.create_button(380, 860, 100, 30, ctrl_id::CLOSE, "닫기")?;
 
             Ok(())
         }
@@ -1294,6 +1308,38 @@ impl SettingsDialog {
                 self.notify_change();
             }
 
+            EZTRANS_DLL_BROWSE => {
+                if let Some(path) = self.browse_dll_file("J2KEngine.dll 선택") {
+                    self.config.borrow_mut().translation.eztrans_dll_path = path.clone();
+                    unsafe {
+                        if let Ok(edit) = GetDlgItem(Some(self.hwnd), EZTRANS_DLL_EDIT as i32) {
+                            if !edit.is_invalid() {
+                                let text_wide: Vec<u16> =
+                                    path.encode_utf16().chain(std::iter::once(0)).collect();
+                                let _ = SetWindowTextW(edit, PCWSTR(text_wide.as_ptr()));
+                            }
+                        }
+                    }
+                    self.notify_change();
+                }
+            }
+
+            EZTRANS_DAT_BROWSE => {
+                if let Some(path) = self.browse_folder_with_title("EzTrans Dat 폴더 선택") {
+                    self.config.borrow_mut().translation.eztrans_dat_path = path.clone();
+                    unsafe {
+                        if let Ok(edit) = GetDlgItem(Some(self.hwnd), EZTRANS_DAT_EDIT as i32) {
+                            if !edit.is_invalid() {
+                                let text_wide: Vec<u16> =
+                                    path.encode_utf16().chain(std::iter::once(0)).collect();
+                                let _ = SetWindowTextW(edit, PCWSTR(text_wide.as_ptr()));
+                            }
+                        }
+                    }
+                    self.notify_change();
+                }
+            }
+
             _ => {}
         }
     }
@@ -1465,6 +1511,10 @@ impl SettingsDialog {
     }
 
     fn browse_folder(&self) -> Option<String> {
+        self.browse_folder_with_title("스크린샷 저장 경로 선택")
+    }
+
+    fn browse_folder_with_title(&self, title: &str) -> Option<String> {
         use windows::Win32::System::Com::{
             CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
         };
@@ -1485,7 +1535,71 @@ impl SettingsDialog {
             };
 
             let _ = dialog.SetOptions(FOS_PICKFOLDERS);
-            let _ = dialog.SetTitle(w!("스크린샷 저장 경로 선택"));
+            let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = dialog.SetTitle(PCWSTR(title_wide.as_ptr()));
+
+            let result = dialog.Show(Some(self.hwnd));
+            if result.is_err() {
+                CoUninitialize();
+                return None;
+            }
+
+            let item: IShellItem = match dialog.GetResult() {
+                Ok(i) => i,
+                Err(_) => {
+                    CoUninitialize();
+                    return None;
+                }
+            };
+
+            let path_ptr = match item.GetDisplayName(SIGDN_FILESYSPATH) {
+                Ok(p) => p,
+                Err(_) => {
+                    CoUninitialize();
+                    return None;
+                }
+            };
+
+            let path = path_ptr.to_string().ok();
+
+            windows::Win32::System::Com::CoTaskMemFree(Some(path_ptr.0 as *const _));
+            CoUninitialize();
+
+            path
+        }
+    }
+
+    fn browse_dll_file(&self, title: &str) -> Option<String> {
+        use windows::Win32::System::Com::{
+            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::{
+            FileOpenDialog, IFileOpenDialog, IShellItem, SIGDN_FILESYSPATH,
+        };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+
+            let dialog: IFileOpenDialog = match CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
+            {
+                Ok(d) => d,
+                Err(_) => {
+                    CoUninitialize();
+                    return None;
+                }
+            };
+
+            let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = dialog.SetTitle(PCWSTR(title_wide.as_ptr()));
+
+            let filter_name: Vec<u16> = "DLL 파일".encode_utf16().chain(std::iter::once(0)).collect();
+            let filter_spec: Vec<u16> = "*.dll".encode_utf16().chain(std::iter::once(0)).collect();
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(filter_name.as_ptr()),
+                pszSpec: PCWSTR(filter_spec.as_ptr()),
+            }];
+            let _ = dialog.SetFileTypes(&filters);
 
             let result = dialog.Show(Some(self.hwnd));
             if result.is_err() {
