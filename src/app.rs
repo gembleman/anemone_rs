@@ -15,8 +15,8 @@ use windows::{
 
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
+use crate::d2d::D2DRenderer;
 use crate::dialogs::{SettingsDialog, TranslateDialog, BacklogDialog, LogEntry, add_to_backlog};
-use crate::dwrite::DirectWriteRenderer;
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
@@ -50,7 +50,7 @@ pub struct App {
     backlog_hwnd: Option<HWND>,
     magnetic: Option<MagneticManager>,
     current_text: String,
-    dwrite_renderer: Option<DirectWriteRenderer>,
+    d2d_renderer: Option<D2DRenderer>,
 }
 
 thread_local! {
@@ -97,8 +97,8 @@ impl App {
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
 
-            let dwrite_renderer = DirectWriteRenderer::new()?;
-            println!("DirectWrite renderer initialized");
+            let d2d_renderer = D2DRenderer::new()?;
+            println!("Direct2D renderer initialized");
 
             let config = Rc::new(RefCell::new(Config::default()));
             let app = Rc::new(RefCell::new(App {
@@ -118,7 +118,7 @@ impl App {
                 backlog_hwnd: None,
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
-                dwrite_renderer: Some(dwrite_renderer),
+                d2d_renderer: Some(d2d_renderer),
             }));
 
             APP.with(|cell| {
@@ -199,20 +199,11 @@ impl App {
 
         let cfg = self.config.borrow();
 
-        if cfg.background_visible {
-            let bg = cfg.background_color;
-            let a = ((bg >> 24) & 0xFF) as u8;
-            let r = ((bg >> 16) & 0xFF) as u8;
-            let g = ((bg >> 8) & 0xFF) as u8;
-            let b = (bg & 0xFF) as u8;
-            buffer.clear(r, g, b, a);
-        } else {
-            buffer.clear(0, 0, 0, 1);
-        }
-
-        if cfg.border_visible {
-            buffer.draw_border(cfg.border_width, cfg.border_color);
-        }
+        let background_visible = cfg.background_visible;
+        let background_color = cfg.background_color;
+        let border_visible = cfg.border_visible;
+        let border_width = cfg.border_width;
+        let border_color = cfg.border_color;
 
         let text_style = &cfg.translation_style;
         let render_style = TextRenderStyle {
@@ -234,24 +225,43 @@ impl App {
 
         drop(cfg);
 
-        if !self.current_text.is_empty() {
-            if let Some(ref mut renderer) = self.dwrite_renderer {
-                if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
-                    eprintln!("DirectWrite bind_dc failed: {e}");
-                } else {
-                    let max_width = (buffer.width - margin_x * 2) as f32;
-                    let max_height = (buffer.height - margin_y * 2) as f32;
-                    if let Err(e) = renderer.draw_text(
-                        &self.current_text,
-                        margin_x as f32,
-                        margin_y as f32,
-                        max_width,
-                        max_height,
-                        &render_style,
-                    ) {
-                        eprintln!("DirectWrite draw_text failed: {e}");
-                    }
+        if let Some(ref mut renderer) = self.d2d_renderer {
+            if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
+                eprintln!("D2D bind_dc failed: {e}");
+                return Ok(());
+            }
+
+            renderer.begin_draw();
+
+            if background_visible {
+                renderer.clear(background_color);
+            } else {
+                renderer.clear(0x01000000);
+            }
+
+            if border_visible {
+                if let Err(e) = renderer.draw_border(border_width, border_color) {
+                    eprintln!("D2D draw_border failed: {e}");
                 }
+            }
+
+            if !self.current_text.is_empty() {
+                let max_width = (buffer.width - margin_x * 2) as f32;
+                let max_height = (buffer.height - margin_y * 2) as f32;
+                if let Err(e) = renderer.draw_text(
+                    &self.current_text,
+                    margin_x as f32,
+                    margin_y as f32,
+                    max_width,
+                    max_height,
+                    &render_style,
+                ) {
+                    eprintln!("D2D draw_text failed: {e}");
+                }
+            }
+
+            if let Err(e) = renderer.end_draw() {
+                eprintln!("D2D end_draw failed: {e}");
             }
         }
 
