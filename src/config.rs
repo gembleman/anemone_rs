@@ -130,6 +130,12 @@ pub struct TranslationConfig {
     pub eztrans_dll_path: String,
     pub eztrans_dat_path: String,
     pub deepl_api_key: String,
+    #[serde(default = "default_auto_detect")]
+    pub auto_detect: bool,
+}
+
+fn default_auto_detect() -> bool {
+    true
 }
 
 impl Default for TranslationConfig {
@@ -141,6 +147,7 @@ impl Default for TranslationConfig {
             eztrans_dll_path: String::new(),
             eztrans_dat_path: String::new(),
             deepl_api_key: String::new(),
+            auto_detect: true,
         }
     }
 }

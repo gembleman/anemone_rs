@@ -431,11 +431,67 @@ impl App {
         if let Some(text) = self.clipboard.on_draw_clipboard() {
             println!("Clipboard: {}", text);
 
-            self.current_text = text.clone();
+            let translated_text = self.process_clipboard_text(&text);
+
+            self.current_text = translated_text;
             let _ = self.paint();
 
             let entry = LogEntry::new(text);
             add_to_backlog(entry);
+        }
+    }
+
+    fn process_clipboard_text(&self, text: &str) -> String {
+        let config = self.config.borrow();
+
+        if !config.translation.auto_detect {
+            return text.to_string();
+        }
+
+        let source_lang = crate::translation::Language::from_u8(config.translation.source_lang);
+        drop(config);
+
+        if !crate::translation::is_source_language(text, source_lang) {
+            return text.to_string();
+        }
+
+        self.translate_text(text)
+    }
+
+    fn translate_text(&self, text: &str) -> String {
+        use crate::translation::{
+            get_translation_manager, Language, TranslationEngine, TranslationResult,
+        };
+
+        let config = self.config.borrow();
+        let manager = get_translation_manager();
+
+        if let Ok(mut mgr) = manager.lock() {
+            mgr.set_engine(TranslationEngine::from_u8(config.translation.engine));
+            mgr.set_source_language(Language::from_u8(config.translation.source_lang));
+            mgr.set_target_language(Language::from_u8(config.translation.target_lang));
+
+            if !config.translation.eztrans_dll_path.is_empty() {
+                let _ = mgr.init_eztrans(
+                    &config.translation.eztrans_dll_path,
+                    &config.translation.eztrans_dat_path,
+                );
+            }
+            if !config.translation.deepl_api_key.is_empty() {
+                mgr.set_deepl_api_key(config.translation.deepl_api_key.clone());
+            }
+
+            drop(config);
+
+            match mgr.translate(text) {
+                TranslationResult::Success(translated) => translated,
+                TranslationResult::Error(err) => {
+                    eprintln!("Translation error: {}", err);
+                    text.to_string()
+                }
+            }
+        } else {
+            text.to_string()
         }
     }
 
