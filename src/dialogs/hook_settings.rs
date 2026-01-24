@@ -2,13 +2,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use windows::{
-    core::*,
     Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
+    core::*,
 };
 
 use crate::config::Config;
@@ -106,7 +104,10 @@ impl HookSettingsDialog {
 
             let (active, inactive) = {
                 let cfg = config.borrow();
-                (cfg.hook.active_hooks.clone(), cfg.hook.inactive_hooks.clone())
+                (
+                    cfg.hook.active_hooks.clone(),
+                    cfg.hook.inactive_hooks.clone(),
+                )
             };
 
             let dialog = Rc::new(RefCell::new(HookSettingsDialog {
@@ -189,13 +190,26 @@ impl HookSettingsDialog {
             )?;
 
             let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(hfont.0 as usize)),
+                Some(LPARAM(0)),
+            );
 
             Ok(hwnd)
         }
     }
 
-    unsafe fn create_button(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
+    unsafe fn create_button(
+        &self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        id: u16,
+        text: &str,
+    ) -> Result<HWND> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
             let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -216,7 +230,12 @@ impl HookSettingsDialog {
             )?;
 
             let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(hfont.0 as usize)),
+                Some(LPARAM(0)),
+            );
 
             Ok(hwnd)
         }
@@ -249,7 +268,12 @@ impl HookSettingsDialog {
             )?;
 
             let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(hfont.0 as usize)),
+                Some(LPARAM(0)),
+            );
 
             Ok(hwnd)
         }
@@ -281,7 +305,12 @@ impl HookSettingsDialog {
 
     unsafe fn listbox_delete_item(&self, hwnd: HWND, index: i32) {
         unsafe {
-            let _ = SendMessageW(hwnd, LB_DELETESTRING, Some(WPARAM(index as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                LB_DELETESTRING,
+                Some(WPARAM(index as usize)),
+                Some(LPARAM(0)),
+            );
         }
     }
 
@@ -291,7 +320,12 @@ impl HookSettingsDialog {
 
     unsafe fn listbox_set_sel(&self, hwnd: HWND, index: i32) {
         unsafe {
-            let _ = SendMessageW(hwnd, LB_SETCURSEL, Some(WPARAM(index as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                LB_SETCURSEL,
+                Some(WPARAM(index as usize)),
+                Some(LPARAM(0)),
+            );
         }
     }
 
@@ -301,7 +335,13 @@ impl HookSettingsDialog {
 
     unsafe fn listbox_get_text(&self, hwnd: HWND, index: i32) -> Option<String> {
         unsafe {
-            let len = SendMessageW(hwnd, LB_GETTEXTLEN, Some(WPARAM(index as usize)), Some(LPARAM(0))).0 as i32;
+            let len = SendMessageW(
+                hwnd,
+                LB_GETTEXTLEN,
+                Some(WPARAM(index as usize)),
+                Some(LPARAM(0)),
+            )
+            .0 as i32;
             if len == LB_ERR || len <= 0 {
                 return None;
             }
@@ -364,103 +404,95 @@ impl HookSettingsDialog {
                 }
             }
 
-            BTN_TO_INACTIVE => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
-                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
+            BTN_TO_INACTIVE => unsafe {
+                let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
+                let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
 
-                    let sel = self.listbox_get_sel(active_lb);
-                    if sel == LB_ERR {
-                        return;
-                    }
-
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_add_item(inactive_lb, &text);
-
-                        let count = self.listbox_get_count(active_lb);
-                        if count > 0 {
-                            let new_sel = if sel >= count { count - 1 } else { sel };
-                            self.listbox_set_sel(active_lb, new_sel);
-                        }
-                    }
+                let sel = self.listbox_get_sel(active_lb);
+                if sel == LB_ERR {
+                    return;
                 }
-            }
 
-            BTN_TO_ACTIVE => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
-                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
+                if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                    self.listbox_delete_item(active_lb, sel);
+                    self.listbox_add_item(inactive_lb, &text);
 
-                    let sel = self.listbox_get_sel(inactive_lb);
-                    if sel == LB_ERR {
-                        return;
-                    }
-
-                    if let Some(text) = self.listbox_get_text(inactive_lb, sel) {
-                        self.listbox_delete_item(inactive_lb, sel);
-                        self.listbox_add_item(active_lb, &text);
-
-                        let count = self.listbox_get_count(inactive_lb);
-                        if count > 0 {
-                            let new_sel = if sel >= count { count - 1 } else { sel };
-                            self.listbox_set_sel(inactive_lb, new_sel);
-                        }
-                    }
-                }
-            }
-
-            BTN_UP => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(active_lb);
-                    if sel == LB_ERR || sel == 0 {
-                        return;
-                    }
-
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_insert_item(active_lb, sel - 1, &text);
-                        self.listbox_set_sel(active_lb, sel - 1);
-                    }
-                }
-            }
-
-            BTN_DOWN => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h,
-                        Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(active_lb);
                     let count = self.listbox_get_count(active_lb);
-
-                    if sel == LB_ERR || sel >= count - 1 {
-                        return;
-                    }
-
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_insert_item(active_lb, sel + 1, &text);
-                        self.listbox_set_sel(active_lb, sel + 1);
+                    if count > 0 {
+                        let new_sel = if sel >= count { count - 1 } else { sel };
+                        self.listbox_set_sel(active_lb, new_sel);
                     }
                 }
-            }
+            },
+
+            BTN_TO_ACTIVE => unsafe {
+                let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
+                let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
+
+                let sel = self.listbox_get_sel(inactive_lb);
+                if sel == LB_ERR {
+                    return;
+                }
+
+                if let Some(text) = self.listbox_get_text(inactive_lb, sel) {
+                    self.listbox_delete_item(inactive_lb, sel);
+                    self.listbox_add_item(active_lb, &text);
+
+                    let count = self.listbox_get_count(inactive_lb);
+                    if count > 0 {
+                        let new_sel = if sel >= count { count - 1 } else { sel };
+                        self.listbox_set_sel(inactive_lb, new_sel);
+                    }
+                }
+            },
+
+            BTN_UP => unsafe {
+                let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
+                let sel = self.listbox_get_sel(active_lb);
+                if sel == LB_ERR || sel == 0 {
+                    return;
+                }
+
+                if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                    self.listbox_delete_item(active_lb, sel);
+                    self.listbox_insert_item(active_lb, sel - 1, &text);
+                    self.listbox_set_sel(active_lb, sel - 1);
+                }
+            },
+
+            BTN_DOWN => unsafe {
+                let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                    Ok(h) => h,
+                    Err(_) => return,
+                };
+                let sel = self.listbox_get_sel(active_lb);
+                let count = self.listbox_get_count(active_lb);
+
+                if sel == LB_ERR || sel >= count - 1 {
+                    return;
+                }
+
+                if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                    self.listbox_delete_item(active_lb, sel);
+                    self.listbox_insert_item(active_lb, sel + 1, &text);
+                    self.listbox_set_sel(active_lb, sel + 1);
+                }
+            },
 
             _ => {}
         }

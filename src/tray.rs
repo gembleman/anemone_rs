@@ -1,13 +1,11 @@
 use std::mem::zeroed;
 
 use windows::{
-    core::*,
     Win32::{
-        Foundation::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::Shell::*,
+        Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::Shell::*,
         UI::WindowsAndMessaging::*,
     },
+    core::*,
 };
 
 pub const WM_TRAY_ICON: u32 = WM_USER + 1;
@@ -36,9 +34,8 @@ impl TrayIcon {
             self.nid.uCallbackMessage = WM_TRAY_ICON;
 
             let icon = LoadIconW(Some(hinstance.into()), PCWSTR(icon_id as *const u16));
-            self.nid.hIcon = icon.unwrap_or_else(|_| {
-                LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
-            });
+            self.nid.hIcon =
+                icon.unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
 
             let tip = "아네모네";
             let tip_wide: Vec<u16> = tip.encode_utf16().chain(std::iter::once(0)).collect();

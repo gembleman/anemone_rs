@@ -4,19 +4,17 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 
 use windows::{
-    core::*,
     Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
+    core::*,
 };
 
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
 use crate::d2d::D2DRenderer;
-use crate::dialogs::{SettingsDialog, TranslateDialog, BacklogDialog, LogEntry, add_to_backlog};
+use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, add_to_backlog};
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
@@ -560,7 +558,12 @@ impl App {
                         if let Ok(mut app_ref) = app.try_borrow_mut() {
                             app_ref.handle_clipboard_change();
                         } else {
-                            let _ = PostMessageW(Some(hwnd), WM_DEFERRED_CLIPBOARD, WPARAM(0), LPARAM(0));
+                            let _ = PostMessageW(
+                                Some(hwnd),
+                                WM_DEFERRED_CLIPBOARD,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
                         }
                         return LRESULT(0);
                     }

@@ -117,10 +117,7 @@ impl Default for HookConfig {
                 "자동저장".to_string(),
                 "알림".to_string(),
             ],
-            inactive_hooks: vec![
-                "로그".to_string(),
-                "번역기록".to_string(),
-            ],
+            inactive_hooks: vec!["로그".to_string(), "번역기록".to_string()],
         }
     }
 }
@@ -296,7 +293,8 @@ impl Config {
     }
 
     pub fn set_text_color(&mut self, text_type: TextType, color_type: ColorType, color: u32) {
-        self.get_text_style_mut(text_type).set_color(color_type, color);
+        self.get_text_style_mut(text_type)
+            .set_color(color_type, color);
     }
 
     pub fn get_text_size(&self, text_type: TextType, size_type: ColorType) -> i32 {

@@ -2,12 +2,8 @@ use std::mem::zeroed;
 use std::ptr::null_mut;
 
 use windows::{
+    Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
     core::*,
-    Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        UI::WindowsAndMessaging::*,
-    },
 };
 
 #[derive(Clone, Debug)]
@@ -124,7 +120,6 @@ impl DoubleBuffer {
         self.fill_rect(0, 0, thickness, h, color);
         self.fill_rect(w - thickness, 0, thickness, h, color);
     }
-
 }
 
 pub fn update_layered_window(hwnd: HWND, buffer: &DoubleBuffer) -> Result<()> {
@@ -168,7 +163,11 @@ pub fn set_window_visible(hwnd: HWND, visible: bool) {
 #[allow(dead_code)]
 pub fn set_topmost(hwnd: HWND, topmost: bool) {
     unsafe {
-        let hwnd_insert = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let hwnd_insert = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         let _ = SetWindowPos(
             hwnd,
             Some(hwnd_insert),

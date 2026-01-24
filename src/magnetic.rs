@@ -4,12 +4,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::{
+    Win32::{Foundation::*, UI::Accessibility::*, UI::WindowsAndMessaging::*},
     core::*,
-    Win32::{
-        Foundation::*,
-        UI::Accessibility::*,
-        UI::WindowsAndMessaging::*,
-    },
 };
 
 use crate::config::Config;
@@ -86,7 +82,9 @@ impl MagneticManager {
 
         let target = unsafe { GetForegroundWindow() };
         if target.is_invalid() || target == self.main_hwnd {
-            return Err(Error::from_hresult(HRESULT::from_win32(ERROR_INVALID_WINDOW_HANDLE.0)));
+            return Err(Error::from_hresult(HRESULT::from_win32(
+                ERROR_INVALID_WINDOW_HANDLE.0,
+            )));
         }
 
         let (offset_x, offset_y) = self.calculate_offset(target)?;
@@ -128,7 +126,9 @@ impl MagneticManager {
         }
 
         if self.event_hook.0.is_null() {
-            return Err(Error::from_hresult(HRESULT::from_win32(unsafe { GetLastError().0 })));
+            return Err(Error::from_hresult(HRESULT::from_win32(unsafe {
+                GetLastError().0
+            })));
         }
 
         Ok(())
@@ -297,8 +297,7 @@ impl MagneticManager {
                     }
                 }
 
-                EVENT_SYSTEM_FOREGROUND => {
-                }
+                EVENT_SYSTEM_FOREGROUND => {}
 
                 _ => {}
             }

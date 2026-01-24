@@ -1,23 +1,23 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::{
-    core::*,
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::Controls::BST_CHECKED,
         UI::Controls::Dialogs::{
-            GetOpenFileNameW, GetSaveFileNameW, OPENFILENAMEW, OFN_ALLOWMULTISELECT,
-            OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+            GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER,
+            OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
         },
-        UI::WindowsAndMessaging::*,
         UI::Input::KeyboardAndMouse::EnableWindow,
+        UI::WindowsAndMessaging::*,
     },
+    core::*,
 };
 
 use crate::config::Config;
@@ -177,10 +177,7 @@ impl FileTransDialog {
                 w!("EDIT"),
                 w!(""),
                 WINDOW_STYLE(
-                    WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | ES_AUTOHSCROLL as u32
-                        | ES_READONLY as u32,
+                    WS_CHILD.0 | WS_VISIBLE.0 | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
                 ),
                 75,
                 27,
@@ -209,10 +206,7 @@ impl FileTransDialog {
                 w!("EDIT"),
                 w!(""),
                 WINDOW_STYLE(
-                    WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | ES_AUTOHSCROLL as u32
-                        | ES_READONLY as u32,
+                    WS_CHILD.0 | WS_VISIBLE.0 | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
                 ),
                 75,
                 102,
@@ -313,14 +307,7 @@ impl FileTransDialog {
         }
     }
 
-    unsafe fn create_group_box(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        text: &str,
-    ) -> Result<HWND> {
+    unsafe fn create_group_box(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
             let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -699,16 +686,14 @@ impl FileTransDialog {
 
         self.cancel_token.store(false, Ordering::SeqCst);
 
-        let progress_hwnd = match FileTransProgressDialog::show(
-            self.hwnd,
-            self.cancel_token.clone(),
-        ) {
-            Ok(hwnd) => hwnd,
-            Err(e) => {
-                eprintln!("Failed to create progress dialog: {:?}", e);
-                return;
-            }
-        };
+        let progress_hwnd =
+            match FileTransProgressDialog::show(self.hwnd, self.cancel_token.clone()) {
+                Ok(hwnd) => hwnd,
+                Err(e) => {
+                    eprintln!("Failed to create progress dialog: {:?}", e);
+                    return;
+                }
+            };
 
         let job_data = Arc::new(FileTransJobData {
             input_files: self.input_files.clone(),

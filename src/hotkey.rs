@@ -1,9 +1,6 @@
 use windows::{
+    Win32::{Foundation::*, UI::Input::KeyboardAndMouse::*},
     core::*,
-    Win32::{
-        Foundation::*,
-        UI::Input::KeyboardAndMouse::*,
-    },
 };
 
 use crate::menu;
@@ -28,17 +25,9 @@ impl HotkeyManager {
     }
 
     pub fn register_defaults(&mut self) -> Result<()> {
-        self.register(
-            id::TOGGLE_WINDOW,
-            MOD_CONTROL | MOD_SHIFT,
-            VK_A.0 as u32,
-        )?;
+        self.register(id::TOGGLE_WINDOW, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32)?;
 
-        self.register(
-            id::TEXT_SIZE_UP,
-            MOD_CONTROL | MOD_SHIFT,
-            VK_UP.0 as u32,
-        )?;
+        self.register(id::TEXT_SIZE_UP, MOD_CONTROL | MOD_SHIFT, VK_UP.0 as u32)?;
 
         self.register(
             id::TEXT_SIZE_DOWN,

@@ -1,17 +1,13 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::{
-    core::*,
     Win32::{
-        Foundation::*,
-        Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::Controls::*,
-        UI::WindowsAndMessaging::*,
-        UI::Input::KeyboardAndMouse::EnableWindow,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::Controls::*,
+        UI::Input::KeyboardAndMouse::EnableWindow, UI::WindowsAndMessaging::*,
     },
+    core::*,
 };
 
 const SS_LEFT: u32 = 0x00000000;
@@ -282,14 +278,7 @@ impl FileTransProgressDialog {
         }
     }
 
-    unsafe fn create_group_box(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        text: &str,
-    ) -> Result<HWND> {
+    unsafe fn create_group_box(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
             let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -399,7 +388,10 @@ impl FileTransProgressDialog {
                 }
                 WM_PROGRESS_CURRENT => {
                     self.state.current_line = lparam.0 as i32;
-                    let text = format!("전체: {}/{}", self.state.current_line, self.state.total_lines);
+                    let text = format!(
+                        "전체: {}/{}",
+                        self.state.current_line, self.state.total_lines
+                    );
                     Self::set_text(self.total_text, &text);
                 }
                 WM_PROGRESS_COMPLETE => {
