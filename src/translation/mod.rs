@@ -1,12 +1,13 @@
-mod eztrans;
-mod google;
 mod deepl;
 mod detect;
+mod eztrans;
+mod google;
 
-pub use eztrans::EzTransTranslator;
-pub use google::GoogleTranslator;
 pub use deepl::DeepLTranslator;
 pub use detect::{detect_language, is_source_language};
+pub use eztrans::EzTransTranslator;
+pub use google::GoogleTranslator;
+pub use isolang::Language;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -28,65 +29,173 @@ impl TranslationEngine {
         }
     }
 
-    pub fn name(&self) -> &'static str {
+    pub fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "eztrans" => Self::EzTrans,
+            "google" => Self::Google,
+            "deepl" => Self::DeepL,
+            _ => Self::EzTrans,
+        }
+    }
+
+    pub fn to_str(&self) -> &'static str {
+        match self {
+            Self::EzTrans => "eztrans",
+            Self::Google => "google",
+            Self::DeepL => "deepl",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
         match self {
             Self::EzTrans => "EzTrans",
             Self::Google => "Google",
             Self::DeepL => "DeepL",
         }
     }
+
+    pub fn supported_source_languages(&self) -> &'static [Language] {
+        match self {
+            Self::EzTrans => &[Language::Jpn],
+            Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
+            Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
+        }
+    }
+
+    pub fn supported_target_languages(&self) -> &'static [Language] {
+        match self {
+            Self::EzTrans => &[Language::Kor],
+            Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
+            Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
+        }
+    }
+
+    pub fn supports_language_pair(&self, source: Language, target: Language) -> bool {
+        self.supported_source_languages().contains(&source)
+            && self.supported_target_languages().contains(&target)
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Language {
-    #[default]
-    Japanese = 0,
-    Korean = 1,
-    English = 2,
-    ChineseSimplified = 3,
-    ChineseTraditional = 4,
-}
+pub static GOOGLE_SUPPORTED_LANGUAGES: &[Language] = &[
+    Language::Jpn,
+    Language::Kor,
+    Language::Eng,
+    Language::Zho,
+    Language::Spa,
+    Language::Fra,
+    Language::Deu,
+    Language::Ita,
+    Language::Por,
+    Language::Rus,
+    Language::Ara,
+    Language::Hin,
+    Language::Tha,
+    Language::Vie,
+    Language::Ind,
+    Language::Msa,
+    Language::Nld,
+    Language::Pol,
+    Language::Tur,
+    Language::Ukr,
+];
 
-impl Language {
-    pub fn from_u8(value: u8) -> Self {
-        match value {
-            0 => Self::Japanese,
-            1 => Self::Korean,
-            2 => Self::English,
-            3 => Self::ChineseSimplified,
-            4 => Self::ChineseTraditional,
-            _ => Self::Japanese,
+pub static DEEPL_SUPPORTED_LANGUAGES: &[Language] = &[
+    Language::Jpn,
+    Language::Kor,
+    Language::Eng,
+    Language::Zho,
+    Language::Spa,
+    Language::Fra,
+    Language::Deu,
+    Language::Ita,
+    Language::Por,
+    Language::Rus,
+    Language::Nld,
+    Language::Pol,
+    Language::Tur,
+    Language::Ukr,
+];
+
+pub mod lang_utils {
+    use isolang::Language;
+
+    pub fn from_code(code: &str) -> Option<Language> {
+        if let Some(lang) = Language::from_639_1(code) {
+            return Some(lang);
+        }
+        if let Some(lang) = Language::from_639_3(code) {
+            return Some(lang);
+        }
+        match code.to_lowercase().as_str() {
+            "zh-cn" | "zh-hans" | "zhs" => Some(Language::Zho),
+            "zh-tw" | "zh-hant" | "zht" => Some(Language::Zho),
+            _ => None,
         }
     }
 
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Japanese => "일본어",
-            Self::Korean => "한국어",
-            Self::English => "영어",
-            Self::ChineseSimplified => "중국어(간체)",
-            Self::ChineseTraditional => "중국어(번체)",
+    pub fn to_code(lang: Language) -> &'static str {
+        lang.to_639_1().unwrap_or(lang.to_639_3())
+    }
+
+    pub fn to_korean_name(lang: Language) -> &'static str {
+        match lang {
+            Language::Jpn => "일본어",
+            Language::Kor => "한국어",
+            Language::Eng => "영어",
+            Language::Zho => "중국어",
+            Language::Spa => "스페인어",
+            Language::Fra => "프랑스어",
+            Language::Deu => "독일어",
+            Language::Ita => "이탈리아어",
+            Language::Por => "포르투갈어",
+            Language::Rus => "러시아어",
+            Language::Ara => "아랍어",
+            Language::Hin => "힌디어",
+            Language::Tha => "태국어",
+            Language::Vie => "베트남어",
+            Language::Ind => "인도네시아어",
+            Language::Msa => "말레이어",
+            Language::Nld => "네덜란드어",
+            Language::Pol => "폴란드어",
+            Language::Tur => "터키어",
+            Language::Ukr => "우크라이나어",
+            _ => lang.to_name(),
         }
     }
 
-    pub fn google_code(&self) -> &'static str {
-        match self {
-            Self::Japanese => "ja",
-            Self::Korean => "ko",
-            Self::English => "en",
-            Self::ChineseSimplified => "zh-CN",
-            Self::ChineseTraditional => "zh-TW",
+    pub fn to_google_code(lang: Language) -> &'static str {
+        match lang {
+            Language::Zho => "zh-CN",
+            _ => lang.to_639_1().unwrap_or("en"),
         }
     }
 
-    pub fn deepl_code(&self) -> &'static str {
-        match self {
-            Self::Japanese => "JA",
-            Self::Korean => "KO",
-            Self::English => "EN",
-            Self::ChineseSimplified => "ZH",
-            Self::ChineseTraditional => "ZH",
+    pub fn to_deepl_code(lang: Language) -> &'static str {
+        match lang {
+            Language::Jpn => "JA",
+            Language::Kor => "KO",
+            Language::Eng => "EN",
+            Language::Zho => "ZH",
+            Language::Spa => "ES",
+            Language::Fra => "FR",
+            Language::Deu => "DE",
+            Language::Ita => "IT",
+            Language::Por => "PT",
+            Language::Rus => "RU",
+            Language::Nld => "NL",
+            Language::Pol => "PL",
+            Language::Tur => "TR",
+            Language::Ukr => "UK",
+            _ => "EN",
         }
+    }
+
+    pub fn default_source() -> Language {
+        Language::Jpn
+    }
+
+    pub fn default_target() -> Language {
+        Language::Kor
     }
 }
 
@@ -120,8 +229,8 @@ impl TranslationManager {
             google: GoogleTranslator::new(),
             deepl: DeepLTranslator::new(String::new()),
             current_engine: TranslationEngine::EzTrans,
-            source_lang: Language::Japanese,
-            target_lang: Language::Korean,
+            source_lang: Language::Jpn,
+            target_lang: Language::Kor,
         }
     }
 
@@ -173,10 +282,12 @@ impl TranslationManager {
                 }
             }
             TranslationEngine::Google => {
-                self.google.translate(text, self.source_lang, self.target_lang)
+                self.google
+                    .translate(text, self.source_lang, self.target_lang)
             }
             TranslationEngine::DeepL => {
-                self.deepl.translate(text, self.source_lang, self.target_lang)
+                self.deepl
+                    .translate(text, self.source_lang, self.target_lang)
             }
         }
     }

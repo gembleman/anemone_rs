@@ -98,7 +98,7 @@ impl App {
             let d2d_renderer = D2DRenderer::new()?;
             println!("Direct2D renderer initialized");
 
-            let config = Rc::new(RefCell::new(Config::default()));
+            let config = Rc::new(RefCell::new(Config::load_or_default()));
             let app = Rc::new(RefCell::new(App {
                 hwnd,
                 hwnd_parent,
@@ -448,7 +448,7 @@ impl App {
             return text.to_string();
         }
 
-        let source_lang = crate::translation::Language::from_u8(config.translation.source_lang);
+        let source_lang = config.translation.get_source_language();
         drop(config);
 
         if !crate::translation::is_source_language(text, source_lang) {
@@ -459,17 +459,15 @@ impl App {
     }
 
     fn translate_text(&self, text: &str) -> String {
-        use crate::translation::{
-            get_translation_manager, Language, TranslationEngine, TranslationResult,
-        };
+        use crate::translation::{get_translation_manager, TranslationResult};
 
         let config = self.config.borrow();
         let manager = get_translation_manager();
 
         if let Ok(mut mgr) = manager.lock() {
-            mgr.set_engine(TranslationEngine::from_u8(config.translation.engine));
-            mgr.set_source_language(Language::from_u8(config.translation.source_lang));
-            mgr.set_target_language(Language::from_u8(config.translation.target_lang));
+            mgr.set_engine(config.translation.get_engine());
+            mgr.set_source_language(config.translation.get_source_language());
+            mgr.set_target_language(config.translation.get_target_language());
 
             if !config.translation.eztrans_dll_path.is_empty() {
                 let _ = mgr.init_eztrans(
@@ -527,6 +525,11 @@ impl App {
             unsafe {
                 match msg {
                     WM_DESTROY => {
+                        if let Ok(app_ref) = app.try_borrow() {
+                            if let Err(e) = app_ref.config.borrow().save() {
+                                eprintln!("설정 저장 실패: {}", e);
+                            }
+                        }
                         PostQuitMessage(0);
                         return LRESULT(0);
                     }

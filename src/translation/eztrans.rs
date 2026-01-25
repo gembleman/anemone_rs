@@ -1,5 +1,6 @@
-use super::{Language, TranslationResult, Translator};
+use super::{TranslationResult, Translator};
 use eztrans_rs::EzTransEngine;
+use isolang::Language;
 use std::sync::Mutex;
 
 pub struct EzTransTranslator {
@@ -26,7 +27,7 @@ impl EzTransTranslator {
 
 impl Translator for EzTransTranslator {
     fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult {
-        if source != Language::Japanese || target != Language::Korean {
+        if source != Language::Jpn || target != Language::Kor {
             return TranslationResult::Error(
                 "EzTrans는 일본어→한국어 번역만 지원합니다.".to_string(),
             );
