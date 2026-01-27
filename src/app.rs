@@ -18,6 +18,9 @@ use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, a
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
+use crate::translation::{
+    TranslationWorker, WM_TRANSLATION_COMPLETE, take_all_responses,
+};
 use crate::tray::{self, TrayIcon};
 use crate::window::{self, DoubleBuffer, TextRenderStyle};
 
@@ -49,6 +52,8 @@ pub struct App {
     magnetic: Option<MagneticManager>,
     current_text: String,
     d2d_renderer: Option<D2DRenderer>,
+    translation_worker: Option<TranslationWorker>,
+    pending_original_text: Option<String>,
 }
 
 thread_local! {
@@ -99,6 +104,9 @@ impl App {
             println!("Direct2D renderer initialized");
 
             let config = Rc::new(RefCell::new(Config::load_or_default()));
+
+            let translation_worker = TranslationWorker::spawn(hwnd);
+
             let app = Rc::new(RefCell::new(App {
                 hwnd,
                 hwnd_parent,
@@ -117,6 +125,8 @@ impl App {
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
                 d2d_renderer: Some(d2d_renderer),
+                translation_worker: Some(translation_worker),
+                pending_original_text: None,
             }));
 
             APP.with(|cell| {
@@ -339,8 +349,15 @@ impl App {
         Ok(())
     }
 
-    fn open_settings_dialog(&mut self) {
-        if let Some(hwnd) = self.settings_hwnd {
+    fn open_dialog_generic<F, E>(
+        hwnd_storage: &mut Option<HWND>,
+        dialog_name: &str,
+        create_fn: F,
+    ) where
+        F: FnOnce() -> std::result::Result<HWND, E>,
+        E: std::fmt::Display,
+    {
+        if let Some(hwnd) = *hwnd_storage {
             unsafe {
                 if IsWindow(Some(hwnd)).as_bool() {
                     let _ = SetForegroundWindow(hwnd);
@@ -349,54 +366,44 @@ impl App {
             }
         }
 
-        match SettingsDialog::show(self.hwnd, self.config.clone(), None) {
+        match create_fn() {
             Ok(hwnd) => {
-                self.settings_hwnd = Some(hwnd);
+                *hwnd_storage = Some(hwnd);
             }
             Err(e) => {
-                eprintln!("Failed to open settings dialog: {e}");
+                eprintln!("Failed to open {} dialog: {}", dialog_name, e);
             }
         }
+    }
+
+    fn open_settings_dialog(&mut self) {
+        let main_hwnd = self.hwnd;
+        let config = self.config.clone();
+        Self::open_dialog_generic(
+            &mut self.settings_hwnd,
+            "settings",
+            || SettingsDialog::show(main_hwnd, config, None),
+        );
     }
 
     fn open_translate_dialog(&mut self) {
-        if let Some(hwnd) = self.translate_hwnd {
-            unsafe {
-                if IsWindow(Some(hwnd)).as_bool() {
-                    let _ = SetForegroundWindow(hwnd);
-                    return;
-                }
-            }
-        }
-
-        match TranslateDialog::show(self.hwnd, self.config.clone()) {
-            Ok(hwnd) => {
-                self.translate_hwnd = Some(hwnd);
-            }
-            Err(e) => {
-                eprintln!("Failed to open translate dialog: {e}");
-            }
-        }
+        let main_hwnd = self.hwnd;
+        let config = self.config.clone();
+        Self::open_dialog_generic(
+            &mut self.translate_hwnd,
+            "translate",
+            || TranslateDialog::show(main_hwnd, config),
+        );
     }
 
     fn open_backlog_dialog(&mut self) {
-        if let Some(hwnd) = self.backlog_hwnd {
-            unsafe {
-                if IsWindow(Some(hwnd)).as_bool() {
-                    let _ = SetForegroundWindow(hwnd);
-                    return;
-                }
-            }
-        }
-
-        match BacklogDialog::show(self.hwnd, self.config.clone()) {
-            Ok(hwnd) => {
-                self.backlog_hwnd = Some(hwnd);
-            }
-            Err(e) => {
-                eprintln!("Failed to open backlog dialog: {e}");
-            }
-        }
+        let main_hwnd = self.hwnd;
+        let config = self.config.clone();
+        Self::open_dialog_generic(
+            &mut self.backlog_hwnd,
+            "backlog",
+            || BacklogDialog::show(main_hwnd, config),
+        );
     }
 
     fn toggle_magnetic_mode(&mut self) {
@@ -431,34 +438,110 @@ impl App {
         if let Some(text) = self.clipboard.on_draw_clipboard() {
             println!("Clipboard: {}", text);
 
-            let translated_text = self.process_clipboard_text(&text);
-
-            self.current_text = translated_text;
-            let _ = self.paint();
-
-            let entry = LogEntry::new(text);
-            add_to_backlog(entry);
+            self.process_clipboard_text_async(&text);
         }
     }
 
-    fn process_clipboard_text(&self, text: &str) -> String {
+    fn process_clipboard_text_async(&mut self, text: &str) {
         let config = self.config.borrow();
 
         if !config.translation.auto_detect {
-            return text.to_string();
+            drop(config);
+            self.current_text = text.to_string();
+            let _ = self.paint();
+
+            let entry = LogEntry::new(text.to_string());
+            add_to_backlog(entry);
+            return;
         }
 
         let source_lang = config.translation.get_source_language();
         drop(config);
 
         if !crate::translation::is_source_language(text, source_lang) {
-            return text.to_string();
+            self.current_text = text.to_string();
+            let _ = self.paint();
+
+            let entry = LogEntry::new(text.to_string());
+            add_to_backlog(entry);
+            return;
         }
 
-        self.translate_text(text)
+        self.request_translation_async(text);
     }
 
-    fn translate_text(&self, text: &str) -> String {
+    fn request_translation_async(&mut self, text: &str) {
+        use crate::translation::{get_translation_manager, TranslationEngine};
+
+        let config = self.config.borrow();
+        let engine = config.translation.get_engine();
+        let source_lang = config.translation.get_source_language();
+        let target_lang = config.translation.get_target_language();
+        let deepl_api_key = if engine == TranslationEngine::DeepL {
+            Some(config.translation.deepl_api_key.clone())
+        } else {
+            None
+        };
+
+        if engine == TranslationEngine::EzTrans {
+            if !config.translation.eztrans_dll_path.is_empty() {
+                let manager = get_translation_manager();
+                if let Ok(mut mgr) = manager.lock() {
+                    let _ = mgr.init_eztrans(
+                        &config.translation.eztrans_dll_path,
+                        &config.translation.eztrans_dat_path,
+                    );
+                }
+            }
+        }
+
+        drop(config);
+
+        self.pending_original_text = Some(text.to_string());
+
+        self.current_text = format!("[번역 중...]\n{}", text);
+        let _ = self.paint();
+
+        if let Some(ref mut worker) = self.translation_worker {
+            worker.translate(
+                text.to_string(),
+                engine,
+                source_lang,
+                target_lang,
+                deepl_api_key,
+            );
+        }
+    }
+
+    fn handle_translation_complete(&mut self) {
+        use crate::translation::TranslationResult;
+
+        let responses = take_all_responses();
+
+        for response in responses {
+            match response.result {
+                TranslationResult::Success(translated) => {
+                    self.current_text = translated;
+                }
+                TranslationResult::Error(err) => {
+                    eprintln!("Translation error: {}", err);
+                    if let Some(ref original) = self.pending_original_text {
+                        self.current_text = original.clone();
+                    }
+                }
+            }
+
+            if let Some(original) = self.pending_original_text.take() {
+                let entry = LogEntry::new(original);
+                add_to_backlog(entry);
+            }
+        }
+
+        let _ = self.paint();
+    }
+
+    #[allow(dead_code)]
+    fn translate_text_sync(&self, text: &str) -> String {
         use crate::translation::{get_translation_manager, TranslationResult};
 
         let config = self.config.borrow();
@@ -637,6 +720,13 @@ impl App {
                     WM_CHANGECBCHAIN => {
                         if let Ok(mut app_ref) = app.try_borrow_mut() {
                             app_ref.clipboard.on_change_chain(wparam, lparam);
+                        }
+                        return LRESULT(0);
+                    }
+
+                    msg if msg == WM_TRANSLATION_COMPLETE => {
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            app_ref.handle_translation_complete();
                         }
                         return LRESULT(0);
                     }

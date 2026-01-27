@@ -1,13 +1,17 @@
-mod deepl;
+pub mod deepl;
 mod detect;
 mod eztrans;
-mod google;
+pub mod google;
+pub mod worker;
 
 pub use deepl::DeepLTranslator;
-pub use detect::{detect_language, is_source_language};
+pub use detect::is_source_language;
 pub use eztrans::EzTransTranslator;
 pub use google::GoogleTranslator;
 pub use isolang::Language;
+pub use worker::{
+    TranslationWorker, WM_TRANSLATION_COMPLETE, take_all_responses,
+};
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -199,7 +203,7 @@ pub mod lang_utils {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum TranslationResult {
     Success(String),
     Error(String),
@@ -313,4 +317,14 @@ pub fn get_translation_manager() -> Arc<Mutex<TranslationManager>> {
     TRANSLATION_MANAGER
         .get_or_init(|| Arc::new(Mutex::new(TranslationManager::new())))
         .clone()
+}
+
+pub fn translate_with_eztrans(text: &str, source: Language, target: Language) -> TranslationResult {
+    let manager = get_translation_manager();
+    if let Ok(mgr) = manager.lock() {
+        if let Some(ref engine) = mgr.eztrans {
+            return engine.translate(text, source, target);
+        }
+    }
+    TranslationResult::Error("EzTrans 엔진이 초기화되지 않았습니다.".to_string())
 }
