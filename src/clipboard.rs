@@ -5,7 +5,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-const CF_UNICODETEXT: u32 = 13;
+use crate::constants::CF_UNICODETEXT;
 
 pub struct ClipboardWatcher {
     hwnd: HWND,
@@ -27,7 +27,9 @@ impl ClipboardWatcher {
     pub fn start(&mut self) {
         if !self.watching {
             unsafe {
-                self.next_viewer = SetClipboardViewer(self.hwnd).unwrap_or_default();
+                self.next_viewer = SetClipboardViewer(self.hwnd)
+                    .inspect_err(|e| tracing::warn!("SetClipboardViewer failed: {e}"))
+                    .unwrap_or_default();
             }
             self.watching = true;
             self.ignore_next = true;
@@ -44,13 +46,11 @@ impl ClipboardWatcher {
         }
     }
 
-    #[allow(dead_code)]
     pub fn restart(&mut self) {
         self.stop();
         self.start();
     }
 
-    #[allow(dead_code)]
     pub fn is_watching(&self) -> bool {
         self.watching
     }
@@ -127,7 +127,6 @@ impl ClipboardWatcher {
         }
     }
 
-    #[allow(dead_code)]
     pub fn ignore_next_change(&mut self) {
         self.ignore_next = true;
     }

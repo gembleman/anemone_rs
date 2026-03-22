@@ -59,7 +59,6 @@ impl FontResult {
         }
     }
 
-    #[allow(dead_code)]
     pub fn to_logfont(&self, hdc: HDC) -> LOGFONTW {
         let mut lf: LOGFONTW = unsafe { zeroed() };
 
@@ -94,7 +93,6 @@ impl FontDialog {
         unsafe { Self::show_impl(hwnd, config) }
     }
 
-    #[allow(dead_code)]
     pub fn show_simple(hwnd: HWND) -> Option<FontResult> {
         Self::show(hwnd, FontDialogConfig::default())
     }

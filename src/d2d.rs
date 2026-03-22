@@ -1,3 +1,4 @@
+use crate::util::to_wide;
 use windows::{
     Win32::{
         Foundation::*,
@@ -12,6 +13,31 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::window::TextRenderStyle;
+
+#[inline]
+fn argb_to_color_f(color: u32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        a: ((color >> 24) & 0xFF) as f32 / 255.0,
+        r: ((color >> 16) & 0xFF) as f32 / 255.0,
+        g: ((color >> 8) & 0xFF) as f32 / 255.0,
+        b: (color & 0xFF) as f32 / 255.0,
+    }
+}
+
+#[inline]
+fn font_style_to_dwrite(bits: u8) -> (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE) {
+    let weight = if bits & 1 != 0 {
+        DWRITE_FONT_WEIGHT_BOLD
+    } else {
+        DWRITE_FONT_WEIGHT_NORMAL
+    };
+    let style = if bits & 2 != 0 {
+        DWRITE_FONT_STYLE_ITALIC
+    } else {
+        DWRITE_FONT_STYLE_NORMAL
+    };
+    (weight, style)
+}
 
 #[windows::core::implement(IDWriteTextRenderer, IDWritePixelSnapping)]
 struct OutlineTextRenderer {
@@ -156,7 +182,6 @@ impl D2DRenderer {
         unsafe {
             let d2d_factory: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-
             let dwrite_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
 
             Ok(Self {
@@ -166,6 +191,58 @@ impl D2DRenderer {
                 bound_width: 0,
                 bound_height: 0,
             })
+        }
+    }
+
+    #[inline]
+    fn target(&self) -> Option<&ID2D1DCRenderTarget> {
+        self.render_target.as_ref()
+    }
+
+    fn create_solid_brush(
+        &self,
+        target: &ID2D1DCRenderTarget,
+        color: u32,
+    ) -> Result<ID2D1SolidColorBrush> {
+        unsafe {
+            target.CreateSolidColorBrush(
+                &argb_to_color_f(color),
+                Some(&D2D1_BRUSH_PROPERTIES {
+                    opacity: 1.0,
+                    transform: Matrix3x2::identity(),
+                }),
+            )
+        }
+    }
+
+    fn create_text_layout(
+        &self,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<IDWriteTextLayout> {
+        unsafe {
+            let font_face_wide = to_wide(&style.font_face);
+            let (font_weight, font_style_dw) = font_style_to_dwrite(style.font_style);
+
+            let text_format = self.dwrite_factory.CreateTextFormat(
+                PCWSTR(font_face_wide.as_ptr()),
+                None,
+                font_weight,
+                font_style_dw,
+                DWRITE_FONT_STRETCH_NORMAL,
+                style.font_size as f32,
+                w!(""),
+            )?;
+
+            let text_wide: Vec<u16> = text.encode_utf16().collect();
+            self.dwrite_factory.CreateTextLayout(
+                &text_wide,
+                &text_format,
+                max_width,
+                max_height,
+            )
         }
     }
 
@@ -207,7 +284,7 @@ impl D2DRenderer {
     }
 
     pub fn begin_draw(&self) {
-        if let Some(ref target) = self.render_target {
+        if let Some(target) = self.target() {
             unsafe {
                 target.BeginDraw();
                 target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -216,7 +293,7 @@ impl D2DRenderer {
     }
 
     pub fn end_draw(&self) -> Result<()> {
-        if let Some(ref target) = self.render_target {
+        if let Some(target) = self.target() {
             unsafe {
                 target.EndDraw(None, None)?;
             }
@@ -225,20 +302,15 @@ impl D2DRenderer {
     }
 
     pub fn clear(&self, color: u32) {
-        if let Some(ref target) = self.render_target {
-            let a = ((color >> 24) & 0xFF) as f32 / 255.0;
-            let r = ((color >> 16) & 0xFF) as f32 / 255.0;
-            let g = ((color >> 8) & 0xFF) as f32 / 255.0;
-            let b = (color & 0xFF) as f32 / 255.0;
-
+        if let Some(target) = self.target() {
             unsafe {
-                target.Clear(Some(&D2D1_COLOR_F { r, g, b, a }));
+                target.Clear(Some(&argb_to_color_f(color)));
             }
         }
     }
 
     pub fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, color: u32) -> Result<()> {
-        let target = match &self.render_target {
+        let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
         };
@@ -258,7 +330,7 @@ impl D2DRenderer {
     }
 
     pub fn draw_border(&self, thickness: i32, color: u32) -> Result<()> {
-        let target = match &self.render_target {
+        let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
         };
@@ -271,39 +343,19 @@ impl D2DRenderer {
             let brush = self.create_solid_brush(target, color)?;
 
             target.FillRectangle(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: w,
-                    bottom: t,
-                },
+                &D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: t },
                 &brush,
             );
             target.FillRectangle(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: h - t,
-                    right: w,
-                    bottom: h,
-                },
+                &D2D_RECT_F { left: 0.0, top: h - t, right: w, bottom: h },
                 &brush,
             );
             target.FillRectangle(
-                &D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: t,
-                    bottom: h,
-                },
+                &D2D_RECT_F { left: 0.0, top: 0.0, right: t, bottom: h },
                 &brush,
             );
             target.FillRectangle(
-                &D2D_RECT_F {
-                    left: w - t,
-                    top: 0.0,
-                    right: w,
-                    bottom: h,
-                },
+                &D2D_RECT_F { left: w - t, top: 0.0, right: w, bottom: h },
                 &brush,
             );
         }
@@ -320,7 +372,7 @@ impl D2DRenderer {
         radius: f32,
         color: u32,
     ) -> Result<()> {
-        let target = match &self.render_target {
+        let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
         };
@@ -353,7 +405,7 @@ impl D2DRenderer {
         stroke_width: f32,
         color: u32,
     ) -> Result<()> {
-        let target = match &self.render_target {
+        let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
         };
@@ -385,48 +437,15 @@ impl D2DRenderer {
         max_height: f32,
         style: &TextRenderStyle,
     ) -> Result<()> {
-        let target = match &self.render_target {
+        let target = match self.target() {
             Some(t) => t,
             None => return Err(Error::from_hresult(HRESULT(-1))),
         };
 
+        let text_layout = self.create_text_layout(text, style, max_width, max_height)?;
+        let outline_total = style.outline1_size + style.outline2_size;
+
         unsafe {
-            let font_face_wide: Vec<u16> = style
-                .font_face
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
-            let font_weight = if style.font_style & 1 != 0 {
-                DWRITE_FONT_WEIGHT_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            let font_style_dw = if style.font_style & 2 != 0 {
-                DWRITE_FONT_STYLE_ITALIC
-            } else {
-                DWRITE_FONT_STYLE_NORMAL
-            };
-
-            let text_format = self.dwrite_factory.CreateTextFormat(
-                PCWSTR(font_face_wide.as_ptr()),
-                None,
-                font_weight,
-                font_style_dw,
-                DWRITE_FONT_STRETCH_NORMAL,
-                style.font_size as f32,
-                w!(""),
-            )?;
-
-            let text_wide: Vec<u16> = text.encode_utf16().collect();
-            let text_layout = self.dwrite_factory.CreateTextLayout(
-                &text_wide,
-                &text_format,
-                max_width,
-                max_height,
-            )?;
-
-            let outline_total = style.outline1_size + style.outline2_size;
-
             if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
                 let shadow_x = x + style.shadow_offset_x as f32;
                 let shadow_y = y + style.shadow_offset_y as f32;
@@ -532,27 +551,6 @@ impl D2DRenderer {
         Ok(())
     }
 
-    fn create_solid_brush(
-        &self,
-        target: &ID2D1DCRenderTarget,
-        color: u32,
-    ) -> Result<ID2D1SolidColorBrush> {
-        let a = ((color >> 24) & 0xFF) as f32 / 255.0;
-        let r = ((color >> 16) & 0xFF) as f32 / 255.0;
-        let g = ((color >> 8) & 0xFF) as f32 / 255.0;
-        let b = (color & 0xFF) as f32 / 255.0;
-
-        unsafe {
-            target.CreateSolidColorBrush(
-                &D2D1_COLOR_F { r, g, b, a },
-                Some(&D2D1_BRUSH_PROPERTIES {
-                    opacity: 1.0,
-                    transform: Matrix3x2::identity(),
-                }),
-            )
-        }
-    }
-
     pub fn get_text_metrics(
         &self,
         text: &str,
@@ -560,44 +558,11 @@ impl D2DRenderer {
         max_width: f32,
         max_height: f32,
     ) -> Result<(f32, f32)> {
+        let text_layout = self.create_text_layout(text, style, max_width, max_height)?;
+
         unsafe {
-            let font_face_wide: Vec<u16> = style
-                .font_face
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
-            let font_weight = if style.font_style & 1 != 0 {
-                DWRITE_FONT_WEIGHT_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            let font_style_dw = if style.font_style & 2 != 0 {
-                DWRITE_FONT_STYLE_ITALIC
-            } else {
-                DWRITE_FONT_STYLE_NORMAL
-            };
-
-            let text_format = self.dwrite_factory.CreateTextFormat(
-                PCWSTR(font_face_wide.as_ptr()),
-                None,
-                font_weight,
-                font_style_dw,
-                DWRITE_FONT_STRETCH_NORMAL,
-                style.font_size as f32,
-                w!(""),
-            )?;
-
-            let text_wide: Vec<u16> = text.encode_utf16().collect();
-            let text_layout = self.dwrite_factory.CreateTextLayout(
-                &text_wide,
-                &text_format,
-                max_width,
-                max_height,
-            )?;
-
             let mut metrics: DWRITE_TEXT_METRICS = std::mem::zeroed();
             text_layout.GetMetrics(&mut metrics)?;
-
             Ok((metrics.width, metrics.height))
         }
     }

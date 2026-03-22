@@ -160,7 +160,6 @@ pub fn set_window_visible(hwnd: HWND, visible: bool) {
     }
 }
 
-#[allow(dead_code)]
 pub fn set_topmost(hwnd: HWND, topmost: bool) {
     unsafe {
         let hwnd_insert = if topmost {

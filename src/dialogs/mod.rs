@@ -1,3 +1,5 @@
+pub mod helpers;
+
 pub mod backlog;
 pub mod color;
 pub mod file_trans;

@@ -9,7 +9,6 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::Controls::BST_CHECKED,
         UI::Controls::Dialogs::{
             GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER,
             OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
@@ -21,8 +20,10 @@ use windows::{
 };
 
 use crate::config::Config;
-
+use crate::impl_dialog;
+use crate::util::to_wide;
 use super::file_trans_progress::FileTransProgressDialog;
+use super::helpers::DialogControls;
 
 mod ctrl_id {
     pub const LOAD_EDIT: u16 = 4001;
@@ -37,10 +38,6 @@ mod ctrl_id {
     pub const BTN_TRANSLATE: u16 = 4030;
     pub const BTN_CLOSE: u16 = 4031;
 }
-
-const FILE_TRANS_CLASS_NAME: PCWSTR = w!("AnemoneFileTransClass");
-const FILE_TRANS_WIDTH: i32 = 550;
-const FILE_TRANS_HEIGHT: i32 = 420;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum WriteType {
@@ -64,9 +61,7 @@ unsafe impl Sync for FileTransJobData {}
 
 pub struct FileTransDialog {
     hwnd: HWND,
-    #[allow(dead_code)]
     main_hwnd: HWND,
-    #[allow(dead_code)]
     config: Rc<RefCell<Config>>,
     load_edit: HWND,
     save_edit: HWND,
@@ -79,90 +74,38 @@ pub struct FileTransDialog {
     cancel_token: Arc<AtomicBool>,
 }
 
-thread_local! {
-    static FILE_TRANS_INSTANCE: RefCell<Option<Rc<RefCell<FileTransDialog>>>> = const { RefCell::new(None) };
+impl DialogControls for FileTransDialog {
+    fn dialog_hwnd(&self) -> HWND { self.hwnd }
+}
+
+impl_dialog! {
+    dialog: FileTransDialog,
+    instance: FILE_TRANS_INSTANCE,
+    class_name: w!("AnemoneFileTransClass"),
+    title: w!("파일 번역"),
+    width: 550,
+    height: 420,
+    extra_style: WINDOW_STYLE::default(),
+    params: (parent: HWND, config: Rc<RefCell<Config>>),
+    init: |hwnd, parent, config| {
+        FileTransDialog {
+            hwnd,
+            main_hwnd: parent,
+            config,
+            load_edit: HWND::default(),
+            save_edit: HWND::default(),
+            save_browser_btn: HWND::default(),
+            preview_edit: HWND::default(),
+            input_files: Vec::new(),
+            output_files: Vec::new(),
+            write_type: WriteType::TranslationOnly,
+            no_trans_linefeed: false,
+            cancel_token: Arc::new(AtomicBool::new(false)),
+        }
+    },
 }
 
 impl FileTransDialog {
-    pub fn show(main_hwnd: HWND, config: Rc<RefCell<Config>>) -> Result<HWND> {
-        unsafe { Self::show_impl(main_hwnd, config) }
-    }
-
-    unsafe fn show_impl(main_hwnd: HWND, config: Rc<RefCell<Config>>) -> Result<HWND> {
-        unsafe {
-            let instance = GetModuleHandleW(None)?;
-
-            let wc = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                style: CS_HREDRAW | CS_VREDRAW,
-                lpfnWndProc: Some(Self::wndproc),
-                cbClsExtra: 0,
-                cbWndExtra: 0,
-                hInstance: instance.into(),
-                hIcon: LoadIconW(None, IDI_APPLICATION)?,
-                hCursor: LoadCursorW(None, IDC_ARROW)?,
-                hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as *mut _),
-                lpszMenuName: PCWSTR::null(),
-                lpszClassName: FILE_TRANS_CLASS_NAME,
-                hIconSm: HICON::default(),
-            };
-
-            let atom = RegisterClassExW(&wc);
-            if atom == 0 {
-                let err = GetLastError();
-                if err != ERROR_CLASS_ALREADY_EXISTS {
-                    return Err(Error::from_hresult(HRESULT::from_win32(err.0)));
-                }
-            }
-
-            let cx = GetSystemMetrics(SM_CXSCREEN);
-            let cy = GetSystemMetrics(SM_CYSCREEN);
-            let x = (cx - FILE_TRANS_WIDTH) / 2;
-            let y = (cy - FILE_TRANS_HEIGHT) / 2;
-
-            let hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                FILE_TRANS_CLASS_NAME,
-                w!("파일 번역"),
-                WS_POPUP | WS_CAPTION | WS_SYSMENU,
-                x,
-                y,
-                FILE_TRANS_WIDTH,
-                FILE_TRANS_HEIGHT,
-                Some(main_hwnd),
-                None,
-                Some(instance.into()),
-                None,
-            )?;
-
-            let dialog = Rc::new(RefCell::new(FileTransDialog {
-                hwnd,
-                main_hwnd,
-                config,
-                load_edit: HWND::default(),
-                save_edit: HWND::default(),
-                save_browser_btn: HWND::default(),
-                preview_edit: HWND::default(),
-                input_files: Vec::new(),
-                output_files: Vec::new(),
-                write_type: WriteType::TranslationOnly,
-                no_trans_linefeed: false,
-                cancel_token: Arc::new(AtomicBool::new(false)),
-            }));
-
-            FILE_TRANS_INSTANCE.with(|cell| {
-                *cell.borrow_mut() = Some(dialog.clone());
-            });
-
-            dialog.borrow_mut().create_controls()?;
-
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = UpdateWindow(hwnd);
-
-            Ok(hwnd)
-        }
-    }
-
     fn create_controls(&mut self) -> Result<()> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
@@ -179,10 +122,7 @@ impl FileTransDialog {
                 WINDOW_STYLE(
                     WS_CHILD.0 | WS_VISIBLE.0 | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
                 ),
-                75,
-                27,
-                370,
-                24,
+                75, 27, 370, 24,
                 Some(self.hwnd),
                 Some(HMENU(ctrl_id::LOAD_EDIT as isize as *mut _)),
                 Some(hinst.into()),
@@ -208,10 +148,7 @@ impl FileTransDialog {
                 WINDOW_STYLE(
                     WS_CHILD.0 | WS_VISIBLE.0 | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
                 ),
-                75,
-                102,
-                370,
-                24,
+                75, 102, 370, 24,
                 Some(self.hwnd),
                 Some(HMENU(ctrl_id::SAVE_EDIT as isize as *mut _)),
                 Some(hinst.into()),
@@ -242,10 +179,7 @@ impl FileTransDialog {
                         | ES_AUTOVSCROLL as u32
                         | ES_READONLY as u32,
                 ),
-                20,
-                175,
-                505,
-                100,
+                20, 175, 505, 100,
                 Some(self.hwnd),
                 Some(HMENU(ctrl_id::PREVIEW_EDIT as isize as *mut _)),
                 Some(hinst.into()),
@@ -260,46 +194,17 @@ impl FileTransDialog {
 
             self.create_group_box(10, 290, 350, 55, "출력 형식")?;
 
-            self.create_radio(
-                20,
-                310,
-                80,
-                20,
-                ctrl_id::OUTPUT_1,
-                "번역만",
-                self.write_type == WriteType::TranslationOnly,
-            )?;
-            self.create_radio(
-                105,
-                310,
-                90,
-                20,
-                ctrl_id::OUTPUT_2,
-                "원문+번역",
-                self.write_type == WriteType::OriginalAndTrans,
-            )?;
-            self.create_radio(
-                200,
-                310,
-                120,
-                20,
-                ctrl_id::OUTPUT_3,
-                "원문+번역+개행",
-                self.write_type == WriteType::OriginalTransNewline,
-            )?;
+            self.create_radio(20, 310, 80, 20, ctrl_id::OUTPUT_1, "번역만",
+                self.write_type == WriteType::TranslationOnly)?;
+            self.create_radio(105, 310, 90, 20, ctrl_id::OUTPUT_2, "원문+번역",
+                self.write_type == WriteType::OriginalAndTrans)?;
+            self.create_radio(200, 310, 120, 20, ctrl_id::OUTPUT_3, "원문+번역+개행",
+                self.write_type == WriteType::OriginalTransNewline)?;
 
-            self.create_checkbox(
-                20,
-                332,
-                180,
-                20,
-                ctrl_id::NO_TRANS_LINEFEED,
-                "줄바꿈만 있는 라인 번역 안함",
-                self.no_trans_linefeed,
-            )?;
+            self.create_checkbox(20, 332, 180, 20, ctrl_id::NO_TRANS_LINEFEED,
+                "줄바꿈만 있는 라인 번역 안함", self.no_trans_linefeed)?;
 
             self.create_group_box(370, 290, 165, 55, "동작")?;
-
             self.create_button(385, 310, 65, 28, ctrl_id::BTN_TRANSLATE, "번역 시작")?;
             self.create_button(460, 310, 60, 28, ctrl_id::BTN_CLOSE, "닫기")?;
 
@@ -307,227 +212,23 @@ impl FileTransDialog {
         }
     }
 
-    unsafe fn create_group_box(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
-        unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                PCWSTR(text_wide.as_ptr()),
-                WINDOW_STYLE(BS_GROUPBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-                x,
-                y,
-                w,
-                h,
-                Some(self.hwnd),
-                None,
-                Some(hinst.into()),
-                None,
-            )?;
-
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            Ok(hwnd)
-        }
-    }
-
-    unsafe fn create_label(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
-        unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                PCWSTR(text_wide.as_ptr()),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
-                x,
-                y,
-                w,
-                h,
-                Some(self.hwnd),
-                None,
-                Some(hinst.into()),
-                None,
-            )?;
-
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            Ok(hwnd)
-        }
-    }
-
-    unsafe fn create_button(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-    ) -> Result<HWND> {
-        unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                PCWSTR(text_wide.as_ptr()),
-                WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-                x,
-                y,
-                w,
-                h,
-                Some(self.hwnd),
-                Some(HMENU(id as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            Ok(hwnd)
-        }
-    }
-
-    unsafe fn create_checkbox(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-        checked: bool,
-    ) -> Result<HWND> {
-        unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                PCWSTR(text_wide.as_ptr()),
-                WINDOW_STYLE(BS_AUTOCHECKBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-                x,
-                y,
-                w,
-                h,
-                Some(self.hwnd),
-                Some(HMENU(id as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            if checked {
-                let _ = SendMessageW(
-                    hwnd,
-                    BM_SETCHECK,
-                    Some(WPARAM(BST_CHECKED.0 as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
-
-            Ok(hwnd)
-        }
-    }
-
-    unsafe fn create_radio(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-        checked: bool,
-    ) -> Result<HWND> {
-        unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                PCWSTR(text_wide.as_ptr()),
-                WINDOW_STYLE(BS_AUTORADIOBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-                x,
-                y,
-                w,
-                h,
-                Some(self.hwnd),
-                Some(HMENU(id as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let _ = SendMessageW(
-                hwnd,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            if checked {
-                let _ = SendMessageW(
-                    hwnd,
-                    BM_SETCHECK,
-                    Some(WPARAM(BST_CHECKED.0 as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
-
-            Ok(hwnd)
-        }
+    fn handle_message(&mut self, _msg: u32, _wparam: WPARAM, _lparam: LPARAM) -> Option<LRESULT> {
+        None
     }
 
     unsafe fn set_edit_text(hwnd: HWND, text: &str) {
         unsafe {
-            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            let wide = to_wide(text);
             let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
         }
     }
 
     fn parse_multi_select_paths(buffer: &[u16]) -> Vec<PathBuf> {
         let mut paths = Vec::new();
-
         let first_null = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
-        if first_null == 0 {
-            return paths;
-        }
+        if first_null == 0 { return paths; }
 
         let directory = String::from_utf16_lossy(&buffer[..first_null]);
-
         let second_start = first_null + 1;
         if second_start >= buffer.len() || buffer[second_start] == 0 {
             paths.push(PathBuf::from(&directory));
@@ -536,30 +237,23 @@ impl FileTransDialog {
 
         let dir = PathBuf::from(&directory);
         let mut pos = second_start;
-
         while pos < buffer.len() && buffer[pos] != 0 {
             let end = buffer[pos..]
                 .iter()
                 .position(|&c| c == 0)
                 .map(|i| pos + i)
                 .unwrap_or(buffer.len());
-
             let filename = String::from_utf16_lossy(&buffer[pos..end]);
             paths.push(dir.join(&filename));
-
             pos = end + 1;
-            if pos >= buffer.len() || buffer[pos] == 0 {
-                break;
-            }
+            if pos >= buffer.len() || buffer[pos] == 0 { break; }
         }
-
         paths
     }
 
     fn browse_input_files(&mut self) {
         unsafe {
             let mut file_buffer: Vec<u16> = vec![0; 32767];
-
             let filter: Vec<u16> = "텍스트 파일 (*.txt)\0*.txt\0모든 파일 (*.*)\0*.*\0\0"
                 .encode_utf16()
                 .collect();
@@ -585,16 +279,10 @@ impl FileTransDialog {
                     self.output_files.push(output);
                 }
 
-                let input_display: Vec<String> = self
-                    .input_files
-                    .iter()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .collect();
-                let output_display: Vec<String> = self
-                    .output_files
-                    .iter()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .collect();
+                let input_display: Vec<String> = self.input_files.iter()
+                    .map(|p| p.to_string_lossy().to_string()).collect();
+                let output_display: Vec<String> = self.output_files.iter()
+                    .map(|p| p.to_string_lossy().to_string()).collect();
 
                 Self::set_edit_text(self.load_edit, &input_display.join(", "));
                 Self::set_edit_text(self.save_edit, &output_display.join(", "));
@@ -609,13 +297,10 @@ impl FileTransDialog {
     }
 
     fn browse_output_file(&mut self) {
-        if self.input_files.len() != 1 {
-            return;
-        }
+        if self.input_files.len() != 1 { return; }
 
         unsafe {
             let mut file_buffer: [u16; 260] = [0; 260];
-
             if let Some(current) = self.output_files.first() {
                 let current_wide: Vec<u16> = current
                     .to_string_lossy()
@@ -642,10 +327,7 @@ impl FileTransDialog {
             };
 
             if GetSaveFileNameW(&mut ofn).as_bool() {
-                let len = file_buffer
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(file_buffer.len());
+                let len = file_buffer.iter().position(|&c| c == 0).unwrap_or(file_buffer.len());
                 let path = String::from_utf16_lossy(&file_buffer[..len]);
                 self.output_files[0] = PathBuf::from(&path);
                 Self::set_edit_text(self.save_edit, &path);
@@ -666,9 +348,7 @@ impl FileTransDialog {
             Err(_) => "! 파일을 열 수 없습니다.".to_string(),
         };
 
-        unsafe {
-            Self::set_edit_text(self.preview_edit, &content);
-        }
+        unsafe { Self::set_edit_text(self.preview_edit, &content); }
     }
 
     fn start_translation(&mut self) {
@@ -709,82 +389,19 @@ impl FileTransDialog {
         });
     }
 
-    fn handle_command(&mut self, cmd: u16) {
+    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
         use ctrl_id::*;
 
         match cmd {
-            LOAD_BROWSER => {
-                self.browse_input_files();
-            }
-            SAVE_BROWSER => {
-                self.browse_output_file();
-            }
-            OUTPUT_1 => {
-                self.write_type = WriteType::TranslationOnly;
-            }
-            OUTPUT_2 => {
-                self.write_type = WriteType::OriginalAndTrans;
-            }
-            OUTPUT_3 => {
-                self.write_type = WriteType::OriginalTransNewline;
-            }
-            NO_TRANS_LINEFEED => {
-                self.no_trans_linefeed = !self.no_trans_linefeed;
-            }
-            BTN_TRANSLATE => {
-                self.start_translation();
-            }
-            BTN_CLOSE => unsafe {
-                let _ = DestroyWindow(self.hwnd);
-            },
+            LOAD_BROWSER => self.browse_input_files(),
+            SAVE_BROWSER => self.browse_output_file(),
+            OUTPUT_1 => self.write_type = WriteType::TranslationOnly,
+            OUTPUT_2 => self.write_type = WriteType::OriginalAndTrans,
+            OUTPUT_3 => self.write_type = WriteType::OriginalTransNewline,
+            NO_TRANS_LINEFEED => self.no_trans_linefeed = !self.no_trans_linefeed,
+            BTN_TRANSLATE => self.start_translation(),
+            BTN_CLOSE => unsafe { let _ = DestroyWindow(self.hwnd); },
             _ => {}
-        }
-    }
-
-    unsafe extern "system" fn wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        unsafe {
-            let instance = FILE_TRANS_INSTANCE.with(|cell| cell.borrow().clone());
-
-            if let Some(dialog) = instance {
-                match msg {
-                    WM_COMMAND => {
-                        let id = (wparam.0 & 0xFFFF) as u16;
-                        dialog.borrow_mut().handle_command(id);
-                        return LRESULT(0);
-                    }
-
-                    WM_CLOSE => {
-                        let _ = DestroyWindow(hwnd);
-                        return LRESULT(0);
-                    }
-
-                    WM_DESTROY => {
-                        FILE_TRANS_INSTANCE.with(|cell| {
-                            *cell.borrow_mut() = None;
-                        });
-                        return LRESULT(0);
-                    }
-
-                    WM_LBUTTONDOWN => {
-                        let _ = SendMessageW(
-                            hwnd,
-                            WM_NCLBUTTONDOWN,
-                            Some(WPARAM(HTCAPTION as usize)),
-                            Some(LPARAM(0)),
-                        );
-                        return LRESULT(0);
-                    }
-
-                    _ => {}
-                }
-            }
-
-            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
     }
 }

@@ -9,14 +9,11 @@ use windows::{
     core::*,
 };
 
-const COLOR_RED_EDIT: u16 = 0x2C2;
-const COLOR_GREEN_EDIT: u16 = 0x2C3;
-const COLOR_BLUE_EDIT: u16 = 0x2C4;
+use crate::constants::{COLOR_BLUE_EDIT, COLOR_GREEN_EDIT, COLOR_RED_EDIT, TBM_GETPOS_VAL};
+use crate::util::to_wide;
 
 const IDC_ALPHA_TRACKBAR: u16 = 10001;
 const IDC_ALPHA_EDIT: u16 = 10002;
-
-const TBM_GETPOS_VAL: u32 = 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ColorResult {
@@ -37,7 +34,6 @@ impl ColorResult {
         (self.argb & 0xFF) as u8
     }
 
-    #[allow(dead_code)]
     pub fn to_colorref(&self) -> u32 {
         ((self.blue() as u32) << 16) | ((self.green() as u32) << 8) | (self.red() as u32)
     }
@@ -52,17 +48,14 @@ impl ColorResult {
     }
 }
 
-#[allow(dead_code)]
 pub type ColorChangeCallback = Box<dyn Fn(u32)>;
 
-#[allow(dead_code)]
 pub struct ColorDialogConfig {
     pub initial_color: u32,
     pub on_color_change: Option<ColorChangeCallback>,
     pub no_activate: bool,
 }
 
-#[allow(dead_code)]
 impl Default for ColorDialogConfig {
     fn default() -> Self {
         Self {
@@ -87,7 +80,6 @@ thread_local! {
 pub struct ColorDialog;
 
 impl ColorDialog {
-    #[allow(dead_code)]
     pub fn show(hwnd: HWND, config: ColorDialogConfig) -> Option<ColorResult> {
         unsafe { Self::show_impl(hwnd, config) }
     }
@@ -112,14 +104,18 @@ impl ColorDialog {
             let initial_colorref = ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
 
             HOOK_CONTEXT.with(|ctx| {
-                *ctx.borrow_mut() = Some(HookContext {
-                    alpha,
-                    callback: config.on_color_change,
-                    no_activate: config.no_activate,
-                });
+                if let Ok(mut guard) = ctx.try_borrow_mut() {
+                    *guard = Some(HookContext {
+                        alpha,
+                        callback: config.on_color_change,
+                        no_activate: config.no_activate,
+                    });
+                }
             });
 
-            let mut custom_colors = CUSTOM_COLORS.with(|c| *c.borrow());
+            let mut custom_colors = CUSTOM_COLORS.with(|c| {
+                c.try_borrow().map(|g| *g).unwrap_or([COLORREF(0xFFFFFF); 16])
+            });
 
             let mut cc: CHOOSECOLORW = zeroed();
             cc.lStructSize = std::mem::size_of::<CHOOSECOLORW>() as u32;
@@ -133,18 +129,22 @@ impl ColorDialog {
             let result = ChooseColorW(&mut cc);
 
             CUSTOM_COLORS.with(|c| {
-                *c.borrow_mut() = custom_colors;
+                if let Ok(mut guard) = c.try_borrow_mut() {
+                    *guard = custom_colors;
+                }
             });
 
             let final_alpha = HOOK_CONTEXT.with(|ctx| {
-                ctx.borrow()
-                    .as_ref()
-                    .map(|c| c.alpha as u8)
+                ctx.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|c| c.alpha as u8))
                     .unwrap_or(alpha as u8)
             });
 
             HOOK_CONTEXT.with(|ctx| {
-                *ctx.borrow_mut() = None;
+                if let Ok(mut guard) = ctx.try_borrow_mut() {
+                    *guard = None;
+                }
             });
 
             if result.as_bool() {
@@ -266,7 +266,11 @@ impl ColorDialog {
                     );
 
                     let initial_alpha = HOOK_CONTEXT
-                        .with(|ctx| ctx.borrow().as_ref().map(|c| c.alpha).unwrap_or(255));
+                        .with(|ctx| {
+                            ctx.try_borrow().ok()
+                                .and_then(|g| g.as_ref().map(|c| c.alpha))
+                                .unwrap_or(255)
+                        });
 
                     let _ = SendDlgItemMessageW(
                         hdlg,
@@ -284,11 +288,10 @@ impl ColorDialog {
                         LPARAM(initial_alpha as isize),
                     );
 
-                    let alpha_str: Vec<u16> = format!("{}", initial_alpha)
-                        .encode_utf16()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr())).ok();
+                    let alpha_str = to_wide(&format!("{}", initial_alpha));
+                    if let Err(e) = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr())) {
+                        tracing::warn!("SetDlgItemTextW failed: {e}");
+                    }
 
                     if let Ok(trackbar) = trackbar {
                         let _ = SendMessageW(
@@ -316,7 +319,11 @@ impl ColorDialog {
                     }
 
                     let no_activate = HOOK_CONTEXT
-                        .with(|ctx| ctx.borrow().as_ref().map(|c| c.no_activate).unwrap_or(true));
+                        .with(|ctx| {
+                            ctx.try_borrow().ok()
+                                .and_then(|g| g.as_ref().map(|c| c.no_activate))
+                                .unwrap_or(true)
+                        });
 
                     if no_activate {
                         let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
@@ -344,24 +351,25 @@ impl ColorDialog {
                         _ => return 0,
                     };
 
-                    let alpha_str: Vec<u16> = format!("{}", alpha)
-                        .encode_utf16()
-                        .chain(std::iter::once(0))
-                        .collect();
+                    let alpha_str = to_wide(&format!("{}", alpha));
                     let _ =
                         SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr()));
 
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Some(ref mut c) = *ctx.borrow_mut() {
-                            c.alpha = alpha;
+                        if let Ok(mut guard) = ctx.try_borrow_mut() {
+                            if let Some(ref mut c) = *guard {
+                                c.alpha = alpha;
+                            }
                         }
                     });
 
                     let color = Self::read_dialog_argb(hdlg);
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Some(ref c) = *ctx.borrow() {
-                            if let Some(ref cb) = c.callback {
-                                cb(color);
+                        if let Ok(guard) = ctx.try_borrow() {
+                            if let Some(ref c) = *guard {
+                                if let Some(ref cb) = c.callback {
+                                    cb(color);
+                                }
                             }
                         }
                     });
@@ -371,9 +379,11 @@ impl ColorDialog {
                 | WM_RBUTTONUP | WM_MOUSEMOVE => {
                     let color = Self::read_dialog_argb(hdlg);
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Some(ref c) = *ctx.borrow() {
-                            if let Some(ref cb) = c.callback {
-                                cb(color);
+                        if let Ok(guard) = ctx.try_borrow() {
+                            if let Some(ref c) = *guard {
+                                if let Some(ref cb) = c.callback {
+                                    cb(color);
+                                }
                             }
                         }
                     });

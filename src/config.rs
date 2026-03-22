@@ -226,7 +226,6 @@ impl Default for TranslationConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[allow(dead_code)]
 pub struct Config {
     pub window_visible: bool,
     pub window_topmost: bool,
@@ -287,7 +286,6 @@ pub struct Config {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
-#[allow(dead_code)]
 pub enum TextAlign {
     Left = 0,
     Center = 1,

@@ -1,6 +1,8 @@
 use std::mem::zeroed;
 use std::ptr::{addr_of_mut, write_unaligned};
 
+use crate::constants::WM_TRAY_ICON;
+use crate::util::to_wide;
 use windows::{
     Win32::{
         Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::Shell::*,
@@ -8,8 +10,6 @@ use windows::{
     },
     core::*,
 };
-
-pub const WM_TRAY_ICON: u32 = WM_USER + 1;
 
 pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
@@ -39,7 +39,7 @@ impl TrayIcon {
                 icon.unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
 
             let tip = "아네모네";
-            let tip_wide: Vec<u16> = tip.encode_utf16().chain(std::iter::once(0)).collect();
+            let tip_wide = to_wide(tip);
             let sz_tip_ptr = addr_of_mut!(self.nid.szTip) as *mut u16;
             let sz_tip_len = 128;
             let copy_len = tip_wide.len().min(sz_tip_len);
@@ -47,7 +47,9 @@ impl TrayIcon {
                 write_unaligned(sz_tip_ptr.add(i), tip_wide[i]);
             }
 
-            let _ = Shell_NotifyIconW(NIM_ADD, &self.nid);
+            if !Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() {
+                tracing::warn!("Shell_NotifyIconW(NIM_ADD) failed during create");
+            }
             self.registered = true;
 
             Ok(())
@@ -66,15 +68,16 @@ impl TrayIcon {
     pub fn restore(&mut self) {
         if self.registered {
             unsafe {
-                let _ = Shell_NotifyIconW(NIM_ADD, &self.nid);
+                if !Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() {
+                    tracing::warn!("Shell_NotifyIconW(NIM_ADD) failed during restore");
+                }
             }
         }
     }
 
-    #[allow(dead_code)]
     pub fn update_tooltip(&mut self, tip: &str) {
         unsafe {
-            let tip_wide: Vec<u16> = tip.encode_utf16().chain(std::iter::once(0)).collect();
+            let tip_wide = to_wide(tip);
             let sz_tip_ptr = addr_of_mut!(self.nid.szTip) as *mut u16;
             let sz_tip_len = 128;
             let copy_len = tip_wide.len().min(sz_tip_len);
@@ -85,7 +88,9 @@ impl TrayIcon {
 
         if self.registered {
             unsafe {
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &self.nid);
+                if !Shell_NotifyIconW(NIM_MODIFY, &self.nid).as_bool() {
+                    tracing::warn!("Shell_NotifyIconW(NIM_MODIFY) failed");
+                }
             }
         }
     }

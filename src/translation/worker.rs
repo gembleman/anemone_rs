@@ -7,9 +7,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::Win32::Foundation::{WPARAM, LPARAM};
 
-use super::{TranslationEngine, TranslationError, TranslationResult};
+use crate::constants::{MAX_RESPONSE_STORAGE, WM_TRANSLATION_COMPLETE};
 
-pub const WM_TRANSLATION_COMPLETE: u32 = 0x0400 + 100;
+use super::{TranslationEngine, TranslationError, TranslationResult};
 
 #[derive(Debug, Clone)]
 pub struct TranslationRequest {
@@ -39,6 +39,15 @@ fn get_response_storage() -> Arc<Mutex<Vec<TranslationResponse>>> {
 pub fn store_response(response: TranslationResponse) {
     if let Ok(mut storage) = get_response_storage().lock() {
         storage.push(response);
+        if storage.len() > MAX_RESPONSE_STORAGE {
+            let excess = storage.len() - MAX_RESPONSE_STORAGE;
+            tracing::warn!(
+                "응답 저장소가 최대 크기({})를 초과하여 {}개의 오래된 항목을 제거합니다",
+                MAX_RESPONSE_STORAGE,
+                excess
+            );
+            storage.drain(..excess);
+        }
     }
 }
 
@@ -61,7 +70,6 @@ pub fn take_all_responses() -> Vec<TranslationResponse> {
 
 pub struct TranslationWorker {
     sender: Sender<TranslationRequest>,
-    #[allow(dead_code)]
     handle: JoinHandle<()>,
     next_id: u64,
 }

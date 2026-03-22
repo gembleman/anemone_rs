@@ -13,14 +13,17 @@ use windows::{
 
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
+use crate::constants::{
+    INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
+    MIN_WINDOW_SIZE, RESIZE_BORDER_WIDTH, TRANSPARENT_ALPHA,
+    WM_DEFERRED_CLIPBOARD, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
+};
 use crate::d2d::D2DRenderer;
 use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, add_to_backlog};
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
-use crate::translation::{
-    TranslationWorker, WM_TRANSLATION_COMPLETE, take_all_responses,
-};
+use crate::translation::{TranslationWorker, take_all_responses};
 use crate::tray::{self, TrayIcon};
 use crate::window::{self, DoubleBuffer, TextRenderStyle};
 
@@ -28,14 +31,8 @@ const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
 const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
 const WINDOW_TITLE: PCWSTR = w!("아네모네");
 
-const MIN_WINDOW_SIZE: i32 = 100;
-const RESIZE_BORDER_WIDTH: i32 = 8;
-
-const WM_DEFERRED_CLIPBOARD: u32 = WM_USER + 200;
-
 pub struct App {
     hwnd: HWND,
-    #[allow(dead_code)]
     hwnd_parent: HWND,
     width: i32,
     height: i32,
@@ -88,10 +85,10 @@ impl App {
                 CLASS_NAME,
                 WINDOW_TITLE,
                 WS_POPUP,
-                100,
-                100,
-                400,
-                200,
+                INITIAL_WINDOW_X,
+                INITIAL_WINDOW_Y,
+                INITIAL_WINDOW_WIDTH,
+                INITIAL_WINDOW_HEIGHT,
                 Some(hwnd_parent),
                 None,
                 Some(instance.into()),
@@ -110,8 +107,8 @@ impl App {
             let app = Rc::new(RefCell::new(App {
                 hwnd,
                 hwnd_parent,
-                width: 400,
-                height: 200,
+                width: INITIAL_WINDOW_WIDTH,
+                height: INITIAL_WINDOW_HEIGHT,
                 buffer: None,
                 config,
                 tray: TrayIcon::new(),
@@ -137,7 +134,7 @@ impl App {
                 let mut app_ref = app.borrow_mut();
 
                 let hdc = GetDC(Some(hwnd));
-                app_ref.buffer = Some(DoubleBuffer::new(hdc, 400, 200)?);
+                app_ref.buffer = Some(DoubleBuffer::new(hdc, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_HEIGHT)?);
                 ReleaseDC(Some(hwnd), hdc);
 
                 app_ref.tray.create(hwnd, 0)?;
@@ -244,7 +241,7 @@ impl App {
             if background_visible {
                 renderer.clear(background_color);
             } else {
-                renderer.clear(0x01000000);
+                renderer.clear(TRANSPARENT_ALPHA);
             }
 
             if border_visible {
@@ -342,7 +339,9 @@ impl App {
                 self.open_backlog_dialog();
             }
             menu::id::EXIT => unsafe {
-                DestroyWindow(self.hwnd).ok();
+                if let Err(e) = DestroyWindow(self.hwnd) {
+                    tracing::error!("DestroyWindow failed: {e}");
+                }
             },
             _ => {}
         }
@@ -448,7 +447,9 @@ impl App {
         if !config.translation.auto_detect {
             drop(config);
             self.current_text = text.to_string();
-            let _ = self.paint();
+            if let Err(e) = self.paint() {
+                tracing::warn!("paint failed after clipboard text: {e}");
+            }
 
             let entry = LogEntry::new(text.to_string());
             add_to_backlog(entry);
@@ -460,7 +461,9 @@ impl App {
 
         if !crate::translation::is_source_language(text, source_lang) {
             self.current_text = text.to_string();
-            let _ = self.paint();
+            if let Err(e) = self.paint() {
+                tracing::warn!("paint failed after non-source text: {e}");
+            }
 
             let entry = LogEntry::new(text.to_string());
             add_to_backlog(entry);
@@ -487,10 +490,12 @@ impl App {
             if !config.translation.eztrans_dll_path.is_empty() {
                 let manager = get_translation_manager();
                 if let Ok(mut mgr) = manager.lock() {
-                    let _ = mgr.init_eztrans(
+                    if let Err(e) = mgr.init_eztrans(
                         &config.translation.eztrans_dll_path,
                         &config.translation.eztrans_dat_path,
-                    );
+                    ) {
+                        tracing::warn!("EzTrans init failed: {e}");
+                    }
                 }
             }
         }
@@ -500,7 +505,9 @@ impl App {
         self.pending_original_text = Some(text.to_string());
 
         self.current_text = format!("[번역 중...]\n{}", text);
-        let _ = self.paint();
+        if let Err(e) = self.paint() {
+            tracing::warn!("paint failed during translation: {e}");
+        }
 
         if let Some(ref mut worker) = self.translation_worker {
             worker.translate(
@@ -535,42 +542,8 @@ impl App {
             }
         }
 
-        let _ = self.paint();
-    }
-
-    #[allow(dead_code)]
-    fn translate_text_sync(&self, text: &str) -> String {
-        use crate::translation::get_translation_manager;
-
-        let config = self.config.borrow();
-        let manager = get_translation_manager();
-
-        if let Ok(mut mgr) = manager.lock() {
-            mgr.set_engine(config.translation.get_engine());
-            mgr.set_source_language(config.translation.get_source_language());
-            mgr.set_target_language(config.translation.get_target_language());
-
-            if !config.translation.eztrans_dll_path.is_empty() {
-                let _ = mgr.init_eztrans(
-                    &config.translation.eztrans_dll_path,
-                    &config.translation.eztrans_dat_path,
-                );
-            }
-            if !config.translation.deepl_api_key.is_empty() {
-                mgr.set_deepl_api_key(config.translation.deepl_api_key.clone());
-            }
-
-            drop(config);
-
-            match mgr.translate(text) {
-                Ok(translated) => translated,
-                Err(err) => {
-                    tracing::error!("Translation error: {}", err);
-                    text.to_string()
-                }
-            }
-        } else {
-            text.to_string()
+        if let Err(e) = self.paint() {
+            tracing::warn!("paint failed after translation complete: {e}");
         }
     }
 
@@ -589,7 +562,9 @@ impl App {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        let app = APP.with(|cell| cell.borrow().clone());
+        let app = APP.with(|cell| {
+            cell.try_borrow().ok().and_then(|g| g.clone())
+        });
 
         if let Some(app) = app {
             if let Ok(app_ref) = app.try_borrow() {
@@ -637,12 +612,20 @@ impl App {
                     WM_SIZE => {
                         let width = (lparam.0 & 0xFFFF) as i32;
                         let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
-                        let _ = app.borrow_mut().resize(width, height);
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            if let Err(e) = app_ref.resize(width, height) {
+                                tracing::warn!("resize failed: {e}");
+                            }
+                        }
                         return LRESULT(0);
                     }
 
                     WM_DISPLAYCHANGE => {
-                        let _ = app.borrow_mut().paint();
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            if let Err(e) = app_ref.paint() {
+                                tracing::warn!("paint failed on display change: {e}");
+                            }
+                        }
                         return LRESULT(0);
                     }
 
@@ -654,33 +637,50 @@ impl App {
                         if msg == WM_RBUTTONUP {
                             let _ = ClientToScreen(hwnd, &mut pt);
                         }
-                        let _ = app.borrow_mut().show_context_menu(pt.x, pt.y);
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            if let Err(e) = app_ref.show_context_menu(pt.x, pt.y) {
+                                tracing::warn!("show_context_menu failed: {e}");
+                            }
+                        }
                         return LRESULT(0);
                     }
 
                     WM_COMMAND => {
                         let cmd = (wparam.0 & 0xFFFF) as u16;
-                        let _ = app.borrow_mut().handle_menu_command(cmd);
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            if let Err(e) = app_ref.handle_menu_command(cmd) {
+                                tracing::warn!("handle_menu_command failed: {e}");
+                            }
+                        }
                         return LRESULT(0);
                     }
 
                     WM_HOTKEY => {
                         let id = wparam.0 as i32;
-                        let _ = app.borrow_mut().handle_hotkey(id);
+                        if let Ok(mut app_ref) = app.try_borrow_mut() {
+                            if let Err(e) = app_ref.handle_hotkey(id) {
+                                tracing::warn!("handle_hotkey failed: {e}");
+                            }
+                        }
                         return LRESULT(0);
                     }
 
-                    tray::WM_TRAY_ICON => {
+                    WM_TRAY_ICON => {
                         match lparam.0 as u32 {
                             WM_LBUTTONUP => {
-                                let app_ref = app.borrow_mut();
-                                app_ref.config.borrow_mut().window_visible = true;
-                                window::set_window_visible(app_ref.hwnd, true);
+                                if let Ok(app_ref) = app.try_borrow_mut() {
+                                    app_ref.config.borrow_mut().window_visible = true;
+                                    window::set_window_visible(app_ref.hwnd, true);
+                                }
                             }
                             WM_RBUTTONUP => {
                                 let mut pt: POINT = zeroed();
                                 GetCursorPos(&mut pt).ok();
-                                let _ = app.borrow_mut().show_context_menu(pt.x, pt.y);
+                                if let Ok(mut app_ref) = app.try_borrow_mut() {
+                                    if let Err(e) = app_ref.show_context_menu(pt.x, pt.y) {
+                                        tracing::warn!("tray show_context_menu failed: {e}");
+                                    }
+                                }
                             }
                             _ => {}
                         }
@@ -689,7 +689,11 @@ impl App {
 
                     WM_PAINT => {
                         if lparam.0 == 1 {
-                            let _ = app.borrow_mut().paint();
+                            if let Ok(mut app_ref) = app.try_borrow_mut() {
+                                if let Err(e) = app_ref.paint() {
+                                    tracing::warn!("paint failed on WM_PAINT: {e}");
+                                }
+                            }
                         }
                         return LRESULT(0);
                     }

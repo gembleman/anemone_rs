@@ -7,8 +7,6 @@ use crate::config::Config;
 
 pub mod id {
     pub const WINDOW_SHOW: u16 = 101;
-    #[allow(dead_code)]
-    pub const WINDOW_HIDE: u16 = 102;
     pub const CLICK_THROUGH: u16 = 103;
     pub const CLIPBOARD_WATCH: u16 = 104;
     pub const BACKGROUND_TOGGLE: u16 = 105;
@@ -145,7 +143,6 @@ impl ContextMenu {
         }
     }
 
-    #[allow(dead_code)]
     pub fn handle(&self) -> HMENU {
         self.hmenu
     }

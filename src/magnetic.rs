@@ -9,13 +9,10 @@ use windows::{
 };
 
 use crate::config::Config;
-
-const EVENT_SYSTEM_MINIMIZESTART: u32 = 0x0016;
-const EVENT_SYSTEM_MINIMIZEEND: u32 = 0x0017;
-const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
-const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
-const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
-const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+use crate::constants::{
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+};
 
 pub struct MagnetState {
     pub target_hwnd: HWND,
@@ -45,7 +42,6 @@ pub struct MagneticManager {
     main_hwnd: HWND,
     state: Rc<RefCell<MagnetState>>,
     event_hook: HWINEVENTHOOK,
-    #[allow(dead_code)]
     config: Rc<RefCell<Config>>,
 }
 
@@ -100,17 +96,19 @@ impl MagneticManager {
 
         let minimize_with_target = self.config.borrow().magnetic_minimize;
         MAGNETIC_INSTANCE.with(|cell| {
-            *cell.borrow_mut() = Some(MagneticManagerData {
-                main_hwnd: self.main_hwnd,
-                target_hwnd: target,
-                is_attached: true,
-                is_minimized: false,
-                offset_x,
-                offset_y,
-                saved_x: 0,
-                saved_y: 0,
-                minimize_with_target,
-            });
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = Some(MagneticManagerData {
+                    main_hwnd: self.main_hwnd,
+                    target_hwnd: target,
+                    is_attached: true,
+                    is_minimized: false,
+                    offset_x,
+                    offset_y,
+                    saved_x: 0,
+                    saved_y: 0,
+                    minimize_with_target,
+                });
+            }
         });
 
         unsafe {
@@ -149,7 +147,9 @@ impl MagneticManager {
         }
 
         MAGNETIC_INSTANCE.with(|cell| {
-            *cell.borrow_mut() = None;
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = None;
+            }
         });
 
         unsafe {
@@ -161,7 +161,6 @@ impl MagneticManager {
         self.state.borrow().is_attached.load(Ordering::SeqCst)
     }
 
-    #[allow(dead_code)]
     pub fn target_hwnd(&self) -> HWND {
         self.state.borrow().target_hwnd
     }
@@ -220,7 +219,7 @@ impl MagneticManager {
         }
 
         MAGNETIC_INSTANCE.with(|cell| {
-            let mut data = cell.borrow_mut();
+            let Ok(mut data) = cell.try_borrow_mut() else { return; };
             let data = match data.as_mut() {
                 Some(d) => d,
                 None => return,
@@ -297,7 +296,8 @@ impl MagneticManager {
                     }
                 }
 
-                EVENT_SYSTEM_FOREGROUND => {}
+                EVENT_SYSTEM_FOREGROUND => {
+                }
 
                 _ => {}
             }
