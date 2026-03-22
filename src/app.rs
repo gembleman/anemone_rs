@@ -101,7 +101,7 @@ impl App {
             let taskbar_created_msg = tray::register_taskbar_created_message();
 
             let d2d_renderer = D2DRenderer::new()?;
-            println!("Direct2D renderer initialized");
+            tracing::info!("Direct2D renderer initialized");
 
             let config = Rc::new(RefCell::new(Config::load_or_default()));
 
@@ -144,7 +144,7 @@ impl App {
 
                 let mut hotkey = HotkeyManager::new(hwnd);
                 if let Err(e) = hotkey.register_defaults() {
-                    eprintln!("Failed to register hotkeys: {e}");
+                    tracing::warn!("Failed to register hotkeys: {e}");
                 }
                 app_ref.hotkey = Some(hotkey);
 
@@ -235,7 +235,7 @@ impl App {
 
         if let Some(ref mut renderer) = self.d2d_renderer {
             if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
-                eprintln!("D2D bind_dc failed: {e}");
+                tracing::error!("D2D bind_dc failed: {e}");
                 return Ok(());
             }
 
@@ -249,7 +249,7 @@ impl App {
 
             if border_visible {
                 if let Err(e) = renderer.draw_border(border_width, border_color) {
-                    eprintln!("D2D draw_border failed: {e}");
+                    tracing::error!("D2D draw_border failed: {e}");
                 }
             }
 
@@ -264,12 +264,12 @@ impl App {
                     max_height,
                     &render_style,
                 ) {
-                    eprintln!("D2D draw_text failed: {e}");
+                    tracing::error!("D2D draw_text failed: {e}");
                 }
             }
 
             if let Err(e) = renderer.end_draw() {
-                eprintln!("D2D end_draw failed: {e}");
+                tracing::error!("D2D end_draw failed: {e}");
             }
         }
 
@@ -371,7 +371,7 @@ impl App {
                 *hwnd_storage = Some(hwnd);
             }
             Err(e) => {
-                eprintln!("Failed to open {} dialog: {}", dialog_name, e);
+                tracing::error!("Failed to open {} dialog: {}", dialog_name, e);
             }
         }
     }
@@ -414,7 +414,7 @@ impl App {
         if is_enabled && !was_enabled {
             let mut magnetic = MagneticManager::new(self.hwnd, self.config.clone());
             if let Err(e) = magnetic.start() {
-                eprintln!("Failed to start magnetic mode: {e}");
+                tracing::error!("Failed to start magnetic mode: {e}");
                 self.config.borrow_mut().toggle_magnetic_mode();
                 return;
             }
@@ -436,7 +436,7 @@ impl App {
 
     fn handle_clipboard_change(&mut self) {
         if let Some(text) = self.clipboard.on_draw_clipboard() {
-            println!("Clipboard: {}", text);
+            tracing::debug!("Clipboard: {}", text);
 
             self.process_clipboard_text_async(&text);
         }
@@ -514,17 +514,15 @@ impl App {
     }
 
     fn handle_translation_complete(&mut self) {
-        use crate::translation::TranslationResult;
-
         let responses = take_all_responses();
 
         for response in responses {
             match response.result {
-                TranslationResult::Success(translated) => {
+                Ok(translated) => {
                     self.current_text = translated;
                 }
-                TranslationResult::Error(err) => {
-                    eprintln!("Translation error: {}", err);
+                Err(err) => {
+                    tracing::error!("Translation error: {}", err);
                     if let Some(ref original) = self.pending_original_text {
                         self.current_text = original.clone();
                     }
@@ -542,7 +540,7 @@ impl App {
 
     #[allow(dead_code)]
     fn translate_text_sync(&self, text: &str) -> String {
-        use crate::translation::{get_translation_manager, TranslationResult};
+        use crate::translation::get_translation_manager;
 
         let config = self.config.borrow();
         let manager = get_translation_manager();
@@ -565,9 +563,9 @@ impl App {
             drop(config);
 
             match mgr.translate(text) {
-                TranslationResult::Success(translated) => translated,
-                TranslationResult::Error(err) => {
-                    eprintln!("Translation error: {}", err);
+                Ok(translated) => translated,
+                Err(err) => {
+                    tracing::error!("Translation error: {}", err);
                     text.to_string()
                 }
             }
@@ -610,7 +608,7 @@ impl App {
                     WM_DESTROY => {
                         if let Ok(app_ref) = app.try_borrow() {
                             if let Err(e) = app_ref.config.borrow().save() {
-                                eprintln!("설정 저장 실패: {}", e);
+                                tracing::error!("설정 저장 실패: {}", e);
                             }
                         }
                         PostQuitMessage(0);

@@ -12,7 +12,7 @@ use windows::{
 
 use crate::config::Config;
 use crate::translation::{
-    get_translation_manager, Language, TranslationEngine, TranslationResult,
+    get_translation_manager, Language, TranslationEngine,
     TranslationWorker, WM_TRANSLATION_COMPLETE, take_all_responses,
 };
 
@@ -823,7 +823,7 @@ impl TranslateDialog {
 
         for response in responses {
             let result = match response.result {
-                TranslationResult::Success(translated) => {
+                Ok(translated) => {
                     match self.output_format {
                         OutputFormat::Normal => translated,
                         OutputFormat::Brackets => format!("「{}」", translated),
@@ -836,7 +836,7 @@ impl TranslateDialog {
                         }
                     }
                 }
-                TranslationResult::Error(err) => {
+                Err(err) => {
                     format!("[오류] {}", err)
                 }
             };
