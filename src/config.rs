@@ -86,25 +86,6 @@ impl TextStyle {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ScreenshotConfig {
-    pub path: String,
-    pub format: u8,
-    pub compression: u8,
-    pub jpeg_quality: u8,
-}
-
-impl Default for ScreenshotConfig {
-    fn default() -> Self {
-        Self {
-            path: String::new(),
-            format: 0,
-            compression: 1,
-            jpeg_quality: 85,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HookConfig {
     pub active_hooks: Vec<String>,
     pub inactive_hooks: Vec<String>,
@@ -287,8 +268,6 @@ pub struct Config {
     pub revise_name: bool,
     pub middle_bracket_recognize: bool,
 
-    pub screenshot: ScreenshotConfig,
-
     #[serde(default)]
     pub hook: HookConfig,
 
@@ -357,8 +336,6 @@ impl Default for Config {
             separate_name: true,
             revise_name: false,
             middle_bracket_recognize: false,
-
-            screenshot: ScreenshotConfig::default(),
 
             hook: HookConfig::default(),
 
