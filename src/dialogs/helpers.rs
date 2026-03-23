@@ -9,8 +9,21 @@ use windows::{
     core::*,
 };
 
-use crate::constants::{CB_ADDSTRING, CB_SETCURSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY};
+use crate::constants::{CB_ADDSTRING, CB_SETCURSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, TCM_INSERTITEMW};
 use crate::util::to_wide;
+
+#[repr(C)]
+pub struct TCITEMW {
+    pub mask: u32,
+    pub dw_state: u32,
+    pub dw_state_mask: u32,
+    pub psz_text: *mut u16,
+    pub cch_text_max: i32,
+    pub i_image: i32,
+    pub l_param: isize,
+}
+
+pub const TCIF_TEXT: u32 = 0x0001;
 
 pub unsafe fn register_dialog_class(
     class_name: PCWSTR,
@@ -426,6 +439,10 @@ pub trait DialogControls {
     unsafe fn create_trackbar(&self, x: i32, y: i32, w: i32, h: i32, id: u16, min: i32, max: i32) -> Result<HWND> {
         unsafe { create_trackbar(self.dialog_hwnd(), x, y, w, h, id, min, max) }
     }
+
+    unsafe fn create_tab_control(&self, x: i32, y: i32, w: i32, h: i32, id: u16, tabs: &[&str]) -> Result<HWND> {
+        unsafe { create_tab_control(self.dialog_hwnd(), x, y, w, h, id, tabs) }
+    }
 }
 
 #[macro_export]
@@ -545,6 +562,48 @@ macro_rules! impl_dialog {
             }
         }
     };
+}
+
+pub unsafe fn create_tab_control(
+    parent: HWND,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    id: u16,
+    tabs: &[&str],
+) -> Result<HWND> {
+    unsafe {
+        let hwnd = create_child(
+            parent,
+            w!("SysTabControl32"),
+            w!(""),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0),
+            WINDOW_EX_STYLE::default(),
+            x, y, w, h, id,
+        )?;
+
+        for (i, tab_text) in tabs.iter().enumerate() {
+            let mut text_wide = to_wide(tab_text);
+            let item = TCITEMW {
+                mask: TCIF_TEXT,
+                dw_state: 0,
+                dw_state_mask: 0,
+                psz_text: text_wide.as_mut_ptr(),
+                cch_text_max: 0,
+                i_image: -1,
+                l_param: 0,
+            };
+            let _ = SendMessageW(
+                hwnd,
+                TCM_INSERTITEMW,
+                Some(WPARAM(i)),
+                Some(LPARAM(&item as *const TCITEMW as isize)),
+            );
+        }
+
+        Ok(hwnd)
+    }
 }
 
 pub unsafe fn create_trackbar(
