@@ -54,9 +54,12 @@ impl HotkeyManager {
     }
 
     pub fn unregister_all(&mut self) {
-        for &id in &self.registered.clone() {
-            self.unregister(id);
+        for &id in &self.registered {
+            unsafe {
+                let _ = UnregisterHotKey(Some(self.hwnd), id);
+            }
         }
+        self.registered.clear();
     }
 
     pub fn to_menu_command(hotkey_id: i32) -> Option<u16> {
