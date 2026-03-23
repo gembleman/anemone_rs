@@ -430,13 +430,17 @@ impl Config {
         Ok(())
     }
 
-    pub fn default_config_path() -> PathBuf {
-        if let Ok(exe_path) = std::env::current_exe() {
-            if let Some(exe_dir) = exe_path.parent() {
-                return exe_dir.join("config.toml");
+    pub fn default_config_path() -> &'static PathBuf {
+        use std::sync::OnceLock;
+        static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
+        CONFIG_PATH.get_or_init(|| {
+            if let Ok(exe_path) = std::env::current_exe() {
+                if let Some(exe_dir) = exe_path.parent() {
+                    return exe_dir.join("config.toml");
+                }
             }
-        }
-        PathBuf::from("config.toml")
+            PathBuf::from("config.toml")
+        })
     }
 
     pub fn load_or_default() -> Self {

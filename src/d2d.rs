@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::util::to_wide;
 use windows::{
     Win32::{
@@ -175,6 +177,8 @@ pub struct D2DRenderer {
     render_target: Option<ID2D1DCRenderTarget>,
     bound_width: i32,
     bound_height: i32,
+    brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
+    stroke_style: Option<ID2D1StrokeStyle>,
 }
 
 impl D2DRenderer {
@@ -184,35 +188,55 @@ impl D2DRenderer {
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
 
+            let stroke_style = d2d_factory.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 1.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?;
+
             Ok(Self {
                 d2d_factory,
                 dwrite_factory,
                 render_target: None,
                 bound_width: 0,
                 bound_height: 0,
+                brush_cache: HashMap::new(),
+                stroke_style: Some(stroke_style),
             })
         }
     }
 
     #[inline]
-    fn target(&self) -> Option<&ID2D1DCRenderTarget> {
-        self.render_target.as_ref()
+    fn target(&self) -> Option<ID2D1DCRenderTarget> {
+        self.render_target.clone()
     }
 
-    fn create_solid_brush(
-        &self,
+    fn get_or_create_brush(
+        &mut self,
         target: &ID2D1DCRenderTarget,
         color: u32,
     ) -> Result<ID2D1SolidColorBrush> {
-        unsafe {
+        if let Some(brush) = self.brush_cache.get(&color) {
+            return Ok(brush.clone());
+        }
+        let brush = unsafe {
             target.CreateSolidColorBrush(
                 &argb_to_color_f(color),
                 Some(&D2D1_BRUSH_PROPERTIES {
                     opacity: 1.0,
                     transform: Matrix3x2::identity(),
                 }),
-            )
-        }
+            )?
+        };
+        self.brush_cache.insert(color, brush.clone());
+        Ok(brush)
     }
 
     fn create_text_layout(
@@ -283,7 +307,9 @@ impl D2DRenderer {
         }
     }
 
-    pub fn begin_draw(&self) {
+    pub fn begin_draw(&mut self) {
+        self.brush_cache.clear();
+
         if let Some(target) = self.target() {
             unsafe {
                 target.BeginDraw();
@@ -292,10 +318,17 @@ impl D2DRenderer {
         }
     }
 
-    pub fn end_draw(&self) -> Result<()> {
+    pub fn end_draw(&mut self) -> Result<()> {
         if let Some(target) = self.target() {
             unsafe {
-                target.EndDraw(None, None)?;
+                let hr = target.EndDraw(None, None);
+                if let Err(ref e) = hr {
+                    if e.code() == HRESULT(0x8899000Cu32 as i32) {
+                        tracing::warn!("D2D device lost — render target will be recreated");
+                        self.render_target = None;
+                    }
+                    return hr;
+                }
             }
         }
         Ok(())
@@ -309,14 +342,14 @@ impl D2DRenderer {
         }
     }
 
-    pub fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, color: u32) -> Result<()> {
+    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) -> Result<()> {
         let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
         };
 
         unsafe {
-            let brush = self.create_solid_brush(target, color)?;
+            let brush = self.get_or_create_brush(&target, color)?;
             let rect = D2D_RECT_F {
                 left: x,
                 top: y,
@@ -329,7 +362,7 @@ impl D2DRenderer {
         Ok(())
     }
 
-    pub fn draw_border(&self, thickness: i32, color: u32) -> Result<()> {
+    pub fn draw_border(&mut self, thickness: i32, color: u32) -> Result<()> {
         let target = match self.target() {
             Some(t) => t,
             None => return Ok(()),
@@ -340,7 +373,7 @@ impl D2DRenderer {
         let t = thickness as f32;
 
         unsafe {
-            let brush = self.create_solid_brush(target, color)?;
+            let brush = self.get_or_create_brush(&target, color)?;
 
             target.FillRectangle(
                 &D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: t },
@@ -364,7 +397,7 @@ impl D2DRenderer {
     }
 
     pub fn fill_rounded_rect(
-        &self,
+        &mut self,
         x: f32,
         y: f32,
         w: f32,
@@ -378,7 +411,7 @@ impl D2DRenderer {
         };
 
         unsafe {
-            let brush = self.create_solid_brush(target, color)?;
+            let brush = self.get_or_create_brush(&target, color)?;
             let rounded_rect = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: x,
@@ -396,7 +429,7 @@ impl D2DRenderer {
     }
 
     pub fn draw_rounded_rect(
-        &self,
+        &mut self,
         x: f32,
         y: f32,
         w: f32,
@@ -411,7 +444,7 @@ impl D2DRenderer {
         };
 
         unsafe {
-            let brush = self.create_solid_brush(target, color)?;
+            let brush = self.get_or_create_brush(&target, color)?;
             let rounded_rect = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: x,
@@ -429,7 +462,7 @@ impl D2DRenderer {
     }
 
     pub fn draw_text(
-        &self,
+        &mut self,
         text: &str,
         x: f32,
         y: f32,
@@ -452,7 +485,7 @@ impl D2DRenderer {
 
                 if outline_total > 0 {
                     self.draw_text_outline(
-                        target,
+                        &target,
                         &text_layout,
                         shadow_x,
                         shadow_y,
@@ -461,7 +494,7 @@ impl D2DRenderer {
                     )?;
                 }
 
-                let shadow_brush = self.create_solid_brush(target, style.shadow_color)?;
+                let shadow_brush = self.get_or_create_brush(&target, style.shadow_color)?;
                 target.DrawTextLayout(
                     Vector2::new(shadow_x, shadow_y),
                     &text_layout,
@@ -472,7 +505,7 @@ impl D2DRenderer {
 
             if style.outline2_size > 0 && outline_total > 0 {
                 self.draw_text_outline(
-                    target,
+                    &target,
                     &text_layout,
                     x,
                     y,
@@ -483,7 +516,7 @@ impl D2DRenderer {
 
             if style.outline1_size > 0 {
                 self.draw_text_outline(
-                    target,
+                    &target,
                     &text_layout,
                     x,
                     y,
@@ -492,7 +525,7 @@ impl D2DRenderer {
                 )?;
             }
 
-            let text_brush = self.create_solid_brush(target, style.color)?;
+            let text_brush = self.get_or_create_brush(&target, style.color)?;
             target.DrawTextLayout(
                 Vector2::new(x, y),
                 &text_layout,
@@ -505,7 +538,7 @@ impl D2DRenderer {
     }
 
     fn draw_text_outline(
-        &self,
+        &mut self,
         target: &ID2D1DCRenderTarget,
         text_layout: &IDWriteTextLayout,
         x: f32,
@@ -524,25 +557,12 @@ impl D2DRenderer {
 
             sink.Close()?;
 
-            let stroke_style = self.d2d_factory.CreateStrokeStyle(
-                &D2D1_STROKE_STYLE_PROPERTIES {
-                    startCap: D2D1_CAP_STYLE_ROUND,
-                    endCap: D2D1_CAP_STYLE_ROUND,
-                    dashCap: D2D1_CAP_STYLE_ROUND,
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    miterLimit: 1.0,
-                    dashStyle: D2D1_DASH_STYLE_SOLID,
-                    dashOffset: 0.0,
-                },
-                None,
-            )?;
-
-            let brush = self.create_solid_brush(target, color)?;
+            let brush = self.get_or_create_brush(target, color)?;
             target.DrawGeometry(
                 &path_geometry,
                 &brush,
                 thickness as f32 * 2.0,
-                Some(&stroke_style),
+                self.stroke_style.as_ref(),
             );
 
             target.FillGeometry(&path_geometry, &brush, None);
@@ -565,6 +585,11 @@ impl D2DRenderer {
             text_layout.GetMetrics(&mut metrics)?;
             Ok((metrics.width, metrics.height))
         }
+    }
+
+    pub fn invalidate_target(&mut self) {
+        self.render_target = None;
+        self.brush_cache.clear();
     }
 
     pub fn get_size(&self) -> (i32, i32) {
