@@ -1,4 +1,5 @@
 use super::{TranslationError, TranslationResult, Translator, lang_utils};
+use super::http_common::{block_on_async, send_and_read_body, validate_not_empty};
 use isolang::Language;
 
 pub struct DeepLTranslator {
@@ -21,18 +22,12 @@ impl DeepLTranslator {
 
 impl Translator for DeepLTranslator {
     fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult {
-        if text.is_empty() {
-            return Err(TranslationError::EmptyText);
-        }
-
+        validate_not_empty(text)?;
         if self.api_key.is_empty() {
             return Err(TranslationError::MissingApiKey);
         }
-
-        let rt = tokio::runtime::Runtime::new()
-            .map_err(|e| TranslationError::Engine(format!("런타임 생성 실패: {}", e)))?;
-
-        rt.block_on(translate_async(text, source, target, &self.api_key))
+        let api_key = self.api_key.clone();
+        block_on_async(|| translate_async(text, source, target, &api_key))
     }
 
     fn engine_name(&self) -> &'static str {
@@ -50,9 +45,7 @@ pub async fn translate_async(
     target: Language,
     api_key: &str,
 ) -> TranslationResult {
-    if text.is_empty() {
-        return Err(TranslationError::EmptyText);
-    }
+    validate_not_empty(text)?;
 
     if api_key.is_empty() {
         return Err(TranslationError::MissingApiKey);
@@ -61,15 +54,6 @@ pub async fn translate_async(
     let source_code = lang_utils::to_deepl_code(source);
     let target_code = lang_utils::to_deepl_code(target);
 
-    call_deepl_api(text, source_code, target_code, api_key).await
-}
-
-async fn call_deepl_api(
-    text: &str,
-    source_lang: &str,
-    target_lang: &str,
-    api_key: &str,
-) -> TranslationResult {
     let base_url = if api_key.ends_with(":fx") {
         "https://api-free.deepl.com"
     } else {
@@ -77,16 +61,14 @@ async fn call_deepl_api(
     };
 
     let url = format!("{}/v2/translate", base_url);
-
     let params = [
         ("auth_key", api_key),
         ("text", text),
-        ("source_lang", source_lang),
-        ("target_lang", target_lang),
+        ("source_lang", source_code),
+        ("target_lang", target_code),
     ];
 
-    let client = reqwest::Client::new();
-    let response = client
+    let response = reqwest::Client::new()
         .post(&url)
         .form(&params)
         .header("User-Agent", "AnemoneRS/1.0")
@@ -94,19 +76,7 @@ async fn call_deepl_api(
         .await
         .map_err(|e| TranslationError::Network(e.to_string()))?;
 
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| TranslationError::Network(e.to_string()))?;
-
-    if !status.is_success() {
-        return Err(TranslationError::Api {
-            code: status.as_u16(),
-            message: body,
-        });
-    }
-
+    let body = send_and_read_body(response).await?;
     parse_deepl_response(&body)
 }
 

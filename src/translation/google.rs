@@ -1,4 +1,5 @@
 use super::{TranslationError, TranslationResult, Translator, lang_utils};
+use super::http_common::{block_on_async, send_and_read_body, validate_not_empty};
 use isolang::Language;
 
 pub struct GoogleTranslator;
@@ -17,14 +18,8 @@ impl Default for GoogleTranslator {
 
 impl Translator for GoogleTranslator {
     fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult {
-        if text.is_empty() {
-            return Err(TranslationError::EmptyText);
-        }
-
-        let rt = tokio::runtime::Runtime::new()
-            .map_err(|e| TranslationError::Engine(format!("런타임 생성 실패: {}", e)))?;
-
-        rt.block_on(translate_async(text, source, target))
+        validate_not_empty(text)?;
+        block_on_async(|| translate_async(text, source, target))
     }
 
     fn engine_name(&self) -> &'static str {
@@ -41,49 +36,25 @@ pub async fn translate_async(
     source: Language,
     target: Language,
 ) -> TranslationResult {
-    if text.is_empty() {
-        return Err(TranslationError::EmptyText);
-    }
+    validate_not_empty(text)?;
 
     let source_code = lang_utils::to_google_code(source);
     let target_code = lang_utils::to_google_code(target);
 
-    call_google_api(text, source_code, target_code).await
-}
-
-async fn call_google_api(
-    text: &str,
-    source_lang: &str,
-    target_lang: &str,
-) -> TranslationResult {
     let encoded_text = url_encode(text);
-
     let url = format!(
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}",
-        source_lang, target_lang, encoded_text
+        source_code, target_code, encoded_text
     );
 
-    let client = reqwest::Client::new();
-    let response = client
+    let response = reqwest::Client::new()
         .get(&url)
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
         .send()
         .await
         .map_err(|e| TranslationError::Network(e.to_string()))?;
 
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| TranslationError::Network(e.to_string()))?;
-
-    if !status.is_success() {
-        return Err(TranslationError::Api {
-            code: status.as_u16(),
-            message: body,
-        });
-    }
-
+    let body = send_and_read_body(response).await?;
     parse_google_response(&body)
 }
 

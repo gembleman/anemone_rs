@@ -547,6 +547,133 @@ impl App {
         }
     }
 
+    unsafe fn handle_tray_event(&mut self, lparam: LPARAM) {
+        unsafe {
+            match lparam.0 as u32 {
+                WM_LBUTTONUP => {
+                    self.config.borrow_mut().window_visible = true;
+                    window::set_window_visible(self.hwnd, true);
+                }
+                WM_RBUTTONUP => {
+                    let mut pt: POINT = zeroed();
+                    GetCursorPos(&mut pt).ok();
+                    if let Err(e) = self.show_context_menu(pt.x, pt.y) {
+                        tracing::warn!("tray show_context_menu failed: {e}");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    unsafe fn handle_right_click(&mut self, hwnd: HWND, msg: u32, lparam: LPARAM) {
+        unsafe {
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            if msg == WM_RBUTTONUP {
+                let _ = ClientToScreen(hwnd, &mut pt);
+            }
+            if let Err(e) = self.show_context_menu(pt.x, pt.y) {
+                tracing::warn!("show_context_menu failed: {e}");
+            }
+        }
+    }
+
+    unsafe fn dispatch_message(
+        &mut self,
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
+        unsafe {
+            match msg {
+                WM_DESTROY => {
+                    if let Err(e) = self.config.borrow().save() {
+                        tracing::error!("설정 저장 실패: {}", e);
+                    }
+                    PostQuitMessage(0);
+                    Some(LRESULT(0))
+                }
+
+                WM_SIZE => {
+                    let width = (lparam.0 & 0xFFFF) as i32;
+                    let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
+                    if let Err(e) = self.resize(width, height) {
+                        tracing::warn!("resize failed: {e}");
+                    }
+                    Some(LRESULT(0))
+                }
+
+                WM_DISPLAYCHANGE => {
+                    if let Err(e) = self.paint() {
+                        tracing::warn!("paint failed on display change: {e}");
+                    }
+                    Some(LRESULT(0))
+                }
+
+                WM_RBUTTONUP | WM_NCRBUTTONUP => {
+                    self.handle_right_click(hwnd, msg, lparam);
+                    Some(LRESULT(0))
+                }
+
+                WM_COMMAND => {
+                    let cmd = (wparam.0 & 0xFFFF) as u16;
+                    if let Err(e) = self.handle_menu_command(cmd) {
+                        tracing::warn!("handle_menu_command failed: {e}");
+                    }
+                    Some(LRESULT(0))
+                }
+
+                WM_HOTKEY => {
+                    let id = wparam.0 as i32;
+                    if let Err(e) = self.handle_hotkey(id) {
+                        tracing::warn!("handle_hotkey failed: {e}");
+                    }
+                    Some(LRESULT(0))
+                }
+
+                WM_TRAY_ICON => {
+                    self.handle_tray_event(lparam);
+                    Some(LRESULT(0))
+                }
+
+                WM_PAINT => {
+                    if lparam.0 == 1 {
+                        if let Err(e) = self.paint() {
+                            tracing::warn!("paint failed on WM_PAINT: {e}");
+                        }
+                    }
+                    Some(LRESULT(0))
+                }
+
+                WM_DRAWCLIPBOARD => {
+                    self.handle_clipboard_change();
+                    Some(LRESULT(0))
+                }
+
+                WM_CHANGECBCHAIN => {
+                    self.clipboard.on_change_chain(wparam, lparam);
+                    Some(LRESULT(0))
+                }
+
+                _ if msg == WM_DEFERRED_CLIPBOARD => {
+                    self.handle_clipboard_change();
+                    Some(LRESULT(0))
+                }
+
+                _ if msg == WM_TRANSLATION_COMPLETE => {
+                    self.handle_translation_complete();
+                    Some(LRESULT(0))
+                }
+
+                _ => None,
+            }
+        }
+    }
+
     unsafe extern "system" fn parent_wndproc(
         hwnd: HWND,
         msg: u32,
@@ -580,160 +707,42 @@ impl App {
 
             unsafe {
                 match msg {
-                    WM_DESTROY => {
-                        if let Ok(app_ref) = app.try_borrow() {
-                            if let Err(e) = app_ref.config.borrow().save() {
-                                tracing::error!("설정 저장 실패: {}", e);
-                            }
-                        }
-                        PostQuitMessage(0);
-                        return LRESULT(0);
-                    }
-
                     WM_NCHITTEST => {
                         let x = (lparam.0 & 0xFFFF) as i16 as i32;
                         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-
-                        if let Some(hit) =
-                            window::hit_test_resize_border(hwnd, x, y, RESIZE_BORDER_WIDTH)
-                        {
+                        if let Some(hit) = window::hit_test_resize_border(hwnd, x, y, RESIZE_BORDER_WIDTH) {
                             return LRESULT(hit as isize);
                         }
-
                         return LRESULT(HTCAPTION as isize);
                     }
-
                     WM_GETMINMAXINFO => {
                         let mm = &mut *(lparam.0 as *mut MINMAXINFO);
                         window::set_min_track_size(mm, MIN_WINDOW_SIZE, MIN_WINDOW_SIZE);
                         return LRESULT(0);
                     }
-
-                    WM_SIZE => {
-                        let width = (lparam.0 & 0xFFFF) as i32;
-                        let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            if let Err(e) = app_ref.resize(width, height) {
-                                tracing::warn!("resize failed: {e}");
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_DISPLAYCHANGE => {
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            if let Err(e) = app_ref.paint() {
-                                tracing::warn!("paint failed on display change: {e}");
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_RBUTTONUP | WM_NCRBUTTONUP => {
-                        let mut pt = POINT {
-                            x: (lparam.0 & 0xFFFF) as i16 as i32,
-                            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-                        };
-                        if msg == WM_RBUTTONUP {
-                            let _ = ClientToScreen(hwnd, &mut pt);
-                        }
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            if let Err(e) = app_ref.show_context_menu(pt.x, pt.y) {
-                                tracing::warn!("show_context_menu failed: {e}");
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_COMMAND => {
-                        let cmd = (wparam.0 & 0xFFFF) as u16;
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            if let Err(e) = app_ref.handle_menu_command(cmd) {
-                                tracing::warn!("handle_menu_command failed: {e}");
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_HOTKEY => {
-                        let id = wparam.0 as i32;
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            if let Err(e) = app_ref.handle_hotkey(id) {
-                                tracing::warn!("handle_hotkey failed: {e}");
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_TRAY_ICON => {
-                        match lparam.0 as u32 {
-                            WM_LBUTTONUP => {
-                                if let Ok(app_ref) = app.try_borrow_mut() {
-                                    app_ref.config.borrow_mut().window_visible = true;
-                                    window::set_window_visible(app_ref.hwnd, true);
-                                }
-                            }
-                            WM_RBUTTONUP => {
-                                let mut pt: POINT = zeroed();
-                                GetCursorPos(&mut pt).ok();
-                                if let Ok(mut app_ref) = app.try_borrow_mut() {
-                                    if let Err(e) = app_ref.show_context_menu(pt.x, pt.y) {
-                                        tracing::warn!("tray show_context_menu failed: {e}");
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_PAINT => {
-                        if lparam.0 == 1 {
-                            if let Ok(mut app_ref) = app.try_borrow_mut() {
-                                if let Err(e) = app_ref.paint() {
-                                    tracing::warn!("paint failed on WM_PAINT: {e}");
-                                }
-                            }
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_DRAWCLIPBOARD => {
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            app_ref.handle_clipboard_change();
-                        } else {
-                            let _ = PostMessageW(
-                                Some(hwnd),
-                                WM_DEFERRED_CLIPBOARD,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                        return LRESULT(0);
-                    }
-
-                    msg if msg == WM_DEFERRED_CLIPBOARD => {
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            app_ref.handle_clipboard_change();
-                        }
-                        return LRESULT(0);
-                    }
-
-                    WM_CHANGECBCHAIN => {
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            app_ref.clipboard.on_change_chain(wparam, lparam);
-                        }
-                        return LRESULT(0);
-                    }
-
-                    msg if msg == WM_TRANSLATION_COMPLETE => {
-                        if let Ok(mut app_ref) = app.try_borrow_mut() {
-                            app_ref.handle_translation_complete();
-                        }
-                        return LRESULT(0);
-                    }
-
                     _ => {}
+                }
+            }
+
+            if msg == WM_DRAWCLIPBOARD {
+                if let Ok(mut app_ref) = app.try_borrow_mut() {
+                    if let Some(result) = unsafe { app_ref.dispatch_message(hwnd, msg, wparam, lparam) } {
+                        return result;
+                    }
+                } else {
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(hwnd),
+                            WM_DEFERRED_CLIPBOARD,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                    return LRESULT(0);
+                }
+            } else if let Ok(mut app_ref) = app.try_borrow_mut() {
+                if let Some(result) = unsafe { app_ref.dispatch_message(hwnd, msg, wparam, lparam) } {
+                    return result;
                 }
             }
         }
