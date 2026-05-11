@@ -12,6 +12,37 @@ use windows::{
 use crate::constants::{CB_ADDSTRING, CB_SETCURSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, TCM_INSERTITEMW};
 use crate::util::to_wide;
 
+pub fn dialog_font() -> HFONT {
+    thread_local! {
+        static CACHED: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+    CACHED.with(|c| {
+        let cur = c.get();
+        if cur != 0 {
+            return HFONT(cur as *mut _);
+        }
+        let hfont = unsafe {
+            let face = to_wide("맑은 고딕");
+            CreateFontW(
+                -12, 0, 0, 0,
+                FW_NORMAL.0 as i32, 0, 0, 0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                PCWSTR(face.as_ptr()),
+            )
+        };
+        if hfont.0.is_null() {
+            let stock = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+            return HFONT(stock.0 as *mut _);
+        }
+        c.set(hfont.0 as isize);
+        hfont
+    })
+}
+
 #[repr(C)]
 pub struct TCITEMW {
     pub mask: u32,
@@ -163,7 +194,7 @@ unsafe fn create_child(
             None,
         )?;
 
-        let hfont = GetStockObject(DEFAULT_GUI_FONT);
+        let hfont = dialog_font();
         let _ = SendMessageW(
             hwnd,
             WM_SETFONT,
@@ -374,6 +405,31 @@ pub unsafe fn create_edit(
     }
 }
 
+pub unsafe fn create_edit_numeric(
+    parent: HWND,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    id: u16,
+    text: &str,
+) -> Result<HWND> {
+    let text_wide = to_wide(text);
+    unsafe {
+        create_child(
+            parent,
+            w!("EDIT"),
+            PCWSTR(text_wide.as_ptr()),
+            WINDOW_STYLE(
+                ES_AUTOHSCROLL as u32 | ES_NUMBER as u32
+                    | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0,
+            ),
+            WS_EX_CLIENTEDGE,
+            x, y, w, h, id,
+        )
+    }
+}
+
 pub unsafe fn create_multiline_edit(
     parent: HWND,
     x: i32,
@@ -460,6 +516,10 @@ pub trait DialogControls {
 
     unsafe fn create_edit(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
         unsafe { create_edit(self.dialog_hwnd(), x, y, w, h, id, text) }
+    }
+
+    unsafe fn create_edit_numeric(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
+        unsafe { create_edit_numeric(self.dialog_hwnd(), x, y, w, h, id, text) }
     }
 
     unsafe fn create_multiline_edit(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {

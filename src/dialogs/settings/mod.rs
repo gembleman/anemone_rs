@@ -7,14 +7,16 @@ use std::rc::Rc;
 use windows::{
     Win32::{
         Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
-        UI::Controls::*, UI::WindowsAndMessaging::*,
+        UI::Controls::*, UI::Input::KeyboardAndMouse::EnableWindow, UI::WindowsAndMessaging::*,
     },
     core::*,
 };
 
 use crate::config::{Config, TextAlign};
-use crate::constants::{TBM_GETPOS_VAL, TCM_GETCURSEL, TCN_SELCHANGE};
+use crate::constants::{CB_ADDSTRING, CB_RESETCONTENT, CB_SETCURSEL, TBM_GETPOS_VAL, TCM_GETCURSEL, TCN_SELCHANGE};
 use crate::impl_dialog;
+use crate::translation::{TranslationEngine, lang_utils};
+use crate::util::to_wide;
 use super::helpers::DialogControls;
 
 pub type SettingsChangeCallback = Box<dyn Fn(&Config)>;
@@ -23,6 +25,26 @@ const TAB_APPEARANCE: usize = 0;
 const TAB_DISPLAY: usize = 1;
 const TAB_TRANSLATION: usize = 2;
 
+#[derive(Clone, Copy)]
+pub(super) enum EngineGroup {
+    EzTrans = 0,
+    DeepL = 1,
+    Papago = 2,
+    Llm = 3,
+}
+
+pub(super) fn repeat_mode_label(mode: u8) -> String {
+    let name = match mode {
+        0 => "끄기",
+        1 => "한 번",
+        2 => "계속",
+        3 => "역순",
+        4 => "랜덤",
+        _ => "?",
+    };
+    format!("반복: {}", name)
+}
+
 pub struct SettingsDialog {
     hwnd: HWND,
     config: Rc<RefCell<Config>>,
@@ -30,6 +52,7 @@ pub struct SettingsDialog {
     on_change: Option<SettingsChangeCallback>,
     tab_controls: [Vec<HWND>; 3],
     current_tab: usize,
+    pub(super) engine_controls: [Vec<HWND>; 4],
 }
 
 impl DialogControls for SettingsDialog {
@@ -50,17 +73,134 @@ impl_dialog! {
             hwnd, config, main_hwnd: parent, on_change,
             tab_controls: [Vec::new(), Vec::new(), Vec::new()],
             current_tab: TAB_APPEARANCE,
+            engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
         }
     },
 }
 
 impl SettingsDialog {
     unsafe fn create_color_button(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
-        unsafe { self.create_button(x, y, w, h, id, text) }
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        unsafe {
+            let hinst = GetModuleHandleW(None)?;
+            let text_wide = crate::util::to_wide(text);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("BUTTON"),
+                PCWSTR(text_wide.as_ptr()),
+                WINDOW_STYLE(
+                    BS_OWNERDRAW as u32 | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0,
+                ),
+                x, y, w, h,
+                Some(self.hwnd),
+                Some(HMENU(id as isize as *mut _)),
+                Some(hinst.into()),
+                None,
+            )?;
+            let hfont = super::helpers::dialog_font();
+            let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
+            Ok(hwnd)
+        }
+    }
+
+    fn color_for_button(&self, id: u16) -> Option<u32> {
+        use crate::config::{ColorType, TextType};
+        let cfg = self.config.borrow();
+        let argb = match id {
+            ctrl_id::BACKGROUND_COLOR => cfg.background_color,
+            ctrl_id::BORDER_COLOR => cfg.border_color,
+            ctrl_id::NAME_COLOR => cfg.get_text_color(TextType::Name, ColorType::Primary),
+            ctrl_id::NAME_OUTLINE1 => cfg.get_text_color(TextType::Name, ColorType::Outline1),
+            ctrl_id::NAME_OUTLINE2 => cfg.get_text_color(TextType::Name, ColorType::Outline2),
+            ctrl_id::NAME_SHADOW_COLOR => cfg.get_text_color(TextType::Name, ColorType::Shadow),
+            ctrl_id::ORG_COLOR => cfg.get_text_color(TextType::Original, ColorType::Primary),
+            ctrl_id::ORG_OUTLINE1 => cfg.get_text_color(TextType::Original, ColorType::Outline1),
+            ctrl_id::ORG_OUTLINE2 => cfg.get_text_color(TextType::Original, ColorType::Outline2),
+            ctrl_id::ORG_SHADOW_COLOR => cfg.get_text_color(TextType::Original, ColorType::Shadow),
+            ctrl_id::TRANS_COLOR => cfg.get_text_color(TextType::Translation, ColorType::Primary),
+            ctrl_id::TRANS_OUTLINE1 => cfg.get_text_color(TextType::Translation, ColorType::Outline1),
+            ctrl_id::TRANS_OUTLINE2 => cfg.get_text_color(TextType::Translation, ColorType::Outline2),
+            ctrl_id::TRANS_SHADOW_COLOR => cfg.get_text_color(TextType::Translation, ColorType::Shadow),
+            _ => return None,
+        };
+        Some(argb)
+    }
+
+    fn draw_color_button(&self, dis: &DRAWITEMSTRUCT) {
+        let id = dis.CtlID as u16;
+        let Some(argb) = self.color_for_button(id) else { return; };
+        unsafe {
+            let hdc = dis.hDC;
+            let rc = dis.rcItem;
+
+            let bg_brush = GetSysColorBrush(COLOR_BTNFACE);
+            let _ = FillRect(hdc, &rc, bg_brush);
+
+            let pressed = (dis.itemState.0 & ODS_SELECTED.0) != 0;
+            if pressed {
+                let _ = DrawEdge(hdc, &mut { rc }, EDGE_SUNKEN, BF_RECT);
+            } else {
+                let _ = DrawEdge(hdc, &mut { rc }, EDGE_RAISED, BF_RECT);
+            }
+
+            let pad = 4;
+            let swatch_w = ((rc.right - rc.left - pad * 3) / 3).max(12);
+            let swatch_rc = RECT {
+                left: rc.left + pad,
+                top: rc.top + pad,
+                right: rc.left + pad + swatch_w,
+                bottom: rc.bottom - pad,
+            };
+            let r = (argb >> 16) & 0xFF;
+            let g = (argb >> 8) & 0xFF;
+            let b = argb & 0xFF;
+            let colorref = COLORREF((b << 16) | (g << 8) | r);
+            let brush = CreateSolidBrush(colorref);
+            let _ = FillRect(hdc, &swatch_rc, brush);
+            let pen_color = COLORREF(0x00808080);
+            let pen = CreatePen(PS_SOLID, 1, pen_color);
+            let old_pen = SelectObject(hdc, pen.into());
+            let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            let _ = Rectangle(hdc, swatch_rc.left, swatch_rc.top, swatch_rc.right, swatch_rc.bottom);
+            SelectObject(hdc, old_pen);
+            SelectObject(hdc, old_brush);
+            let _ = DeleteObject(pen.into());
+            let _ = DeleteObject(brush.into());
+
+            let mut text_rc = RECT {
+                left: swatch_rc.right + pad,
+                top: rc.top,
+                right: rc.right - pad,
+                bottom: rc.bottom,
+            };
+            let mut buf = [0u16; 64];
+            let len = GetWindowTextW(dis.hwndItem, &mut buf);
+            if len > 0 {
+                let _ = SetBkMode(hdc, TRANSPARENT);
+                let _ = DrawTextW(hdc, &mut buf[..len as usize], &mut text_rc,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            if (dis.itemState.0 & ODS_FOCUS.0) != 0 {
+                let _ = DrawFocusRect(hdc, &rc);
+            }
+        }
+    }
+
+    pub(super) fn invalidate_color_button(&self, id: u16) {
+        unsafe {
+            if let Ok(h) = GetDlgItem(Some(self.hwnd), id as i32) {
+                let _ = InvalidateRect(Some(h), None, true);
+            }
+        }
     }
 
     fn register_control(&mut self, tab: usize, hwnd: HWND) {
         self.tab_controls[tab].push(hwnd);
+    }
+
+    fn register_engine_control(&mut self, group: EngineGroup, hwnd: HWND) {
+        self.engine_controls[group as usize].push(hwnd);
     }
 
     fn switch_tab(&mut self, new_tab: usize) {
@@ -76,6 +216,90 @@ impl SettingsDialog {
             }
         }
         self.current_tab = new_tab;
+        self.adjust_dialog_size_for_tab(new_tab);
+    }
+
+    fn adjust_dialog_size_for_tab(&self, tab: usize) {
+        let target_height = match tab {
+            TAB_APPEARANCE => 470,
+            TAB_DISPLAY => 270,
+            TAB_TRANSLATION => 830,
+            _ => 470,
+        };
+        unsafe {
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut rect);
+            let cur_w = rect.right - rect.left;
+            let _ = SetWindowPos(
+                self.hwnd, None,
+                0, 0,
+                cur_w, target_height,
+                SWP_NOMOVE | SWP_NOZORDER,
+            );
+            if let Ok(tab_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::TAB_CONTROL as i32) {
+                let _ = SetWindowPos(
+                    tab_hwnd, None,
+                    0, 0,
+                    485, target_height - 70,
+                    SWP_NOMOVE | SWP_NOZORDER,
+                );
+            }
+            if let Ok(close_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::CLOSE as i32) {
+                let _ = SetWindowPos(
+                    close_hwnd, None,
+                    385, target_height - 65,
+                    0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
+
+    fn update_engine_enable(&self, engine: TranslationEngine) {
+        let active = match engine {
+            TranslationEngine::EzTrans => EngineGroup::EzTrans as usize,
+            TranslationEngine::DeepL => EngineGroup::DeepL as usize,
+            TranslationEngine::Papago => EngineGroup::Papago as usize,
+            TranslationEngine::Llm => EngineGroup::Llm as usize,
+            TranslationEngine::Google => usize::MAX,
+        };
+        unsafe {
+            for (idx, group) in self.engine_controls.iter().enumerate() {
+                let enable = idx == active;
+                for &h in group {
+                    let _ = EnableWindow(h, enable);
+                }
+            }
+        }
+    }
+
+    pub(super) fn refresh_language_combos(&self, engine: TranslationEngine) {
+        unsafe {
+            let src_combo = GetDlgItem(Some(self.hwnd), ctrl_id::TRANS_SOURCE_LANG as i32);
+            let tgt_combo = GetDlgItem(Some(self.hwnd), ctrl_id::TRANS_TARGET_LANG as i32);
+            let (Ok(src), Ok(tgt)) = (src_combo, tgt_combo) else { return; };
+
+            let _ = SendMessageW(src, CB_RESETCONTENT, Some(WPARAM(0)), Some(LPARAM(0)));
+            for &lang in engine.supported_source_languages() {
+                let w = to_wide(lang_utils::to_korean_name(lang));
+                let _ = SendMessageW(src, CB_ADDSTRING, Some(WPARAM(0)), Some(LPARAM(w.as_ptr() as isize)));
+            }
+            let src_sel = self.config.borrow().translation.source_lang_index(engine);
+            let _ = SendMessageW(src, CB_SETCURSEL, Some(WPARAM(src_sel)), Some(LPARAM(0)));
+
+            let _ = SendMessageW(tgt, CB_RESETCONTENT, Some(WPARAM(0)), Some(LPARAM(0)));
+            for &lang in engine.supported_target_languages() {
+                let w = to_wide(lang_utils::to_korean_name(lang));
+                let _ = SendMessageW(tgt, CB_ADDSTRING, Some(WPARAM(0)), Some(LPARAM(w.as_ptr() as isize)));
+            }
+            let tgt_sel = self.config.borrow().translation.target_lang_index(engine);
+            let _ = SendMessageW(tgt, CB_SETCURSEL, Some(WPARAM(tgt_sel)), Some(LPARAM(0)));
+        }
+    }
+
+    pub(super) fn apply_engine_state(&self, engine: TranslationEngine) {
+        self.update_engine_enable(engine);
+        self.refresh_language_combos(engine);
     }
 
     fn create_controls(&mut self) -> Result<()> {
@@ -84,7 +308,7 @@ impl SettingsDialog {
             let _hfont = GetStockObject(DEFAULT_GUI_FONT);
 
             let tabs = ["외관", "표시·윈도우", "번역"];
-            self.create_tab_control(5, 5, 485, 710, ctrl_id::TAB_CONTROL, &tabs)?;
+            self.create_tab_control(5, 5, 485, 400, ctrl_id::TAB_CONTROL, &tabs)?;
 
             let tx = 15;
             let ty = 35;
@@ -102,7 +326,12 @@ impl SettingsDialog {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
 
-            self.create_button(385, 722, 100, 30, ctrl_id::CLOSE, "닫기")?;
+            self.create_button(385, 405, 100, 30, ctrl_id::CLOSE, "닫기")?;
+
+            self.adjust_dialog_size_for_tab(TAB_APPEARANCE);
+
+            let engine = self.config.borrow().translation.get_engine();
+            self.apply_engine_state(engine);
 
             Ok(())
         }
@@ -264,11 +493,11 @@ impl SettingsDialog {
             self.register_control(tab, h);
             let h = self.create_color_button(x + 5, y + 47, bw, 22, outline2_id, "외곽2")?;
             self.register_control(tab, h);
-            let h = self.create_color_button(x + 5 + bw + 5, y + 47, bw, 22, shadow_id, "그림자")?;
+            let h = self.create_color_button(x + 5 + bw + 5, y + 47, bw, 22, shadow_id, "그림자색")?;
             self.register_control(tab, h);
             let h = self.create_button(x + 5, y + 74, w - 10, 22, font_id, "폰트 선택")?;
             self.register_control(tab, h);
-            let h = self.create_checkbox(x + 5, y + 100, 100, 20, shadow_check_id, "그림자", shadow_enabled)?;
+            let h = self.create_checkbox(x + 5, y + 100, 110, 20, shadow_check_id, "그림자 사용", shadow_enabled)?;
             self.register_control(tab, h);
 
             Ok(())
@@ -292,19 +521,19 @@ impl SettingsDialog {
             let h = self.create_checkbox(tx + 245, ty + 25, 100, 20, ctrl_id::PRINT_ORGNAME, "이름 표시", show_name)?;
             self.register_control(tab, h);
             let sep_name = self.config.borrow().separate_name;
-            let h = self.create_checkbox(tx + 360, ty + 25, 100, 20, ctrl_id::SEPERATE_NAME, "이름 분리", sep_name)?;
+            let h = self.create_checkbox(tx + 360, ty + 25, 100, 20, ctrl_id::SEPERATE_NAME, "이름 줄바꿈", sep_name)?;
             self.register_control(tab, h);
 
             let repeat_mode = self.config.borrow().repeat_text_mode;
-            let h = self.create_button(tx + 15, ty + 55, 65, 24, ctrl_id::REPEAT_TEXT, &format!("반복:{}", repeat_mode))?;
+            let h = self.create_button(tx + 15, ty + 55, 90, 24, ctrl_id::REPEAT_TEXT, &repeat_mode_label(repeat_mode))?;
             self.register_control(tab, h);
 
             let align = self.config.borrow().text_align;
-            let h = self.create_radio(tx + 100, ty + 58, 55, 20, ctrl_id::TEXTALIGN_LEFT, "왼쪽", align == TextAlign::Left)?;
+            let h = self.create_radio(tx + 120, ty + 58, 55, 20, ctrl_id::TEXTALIGN_LEFT, "왼쪽", align == TextAlign::Left)?;
             self.register_control(tab, h);
-            let h = self.create_radio(tx + 165, ty + 58, 55, 20, ctrl_id::TEXTALIGN_MID, "중앙", align == TextAlign::Center)?;
+            let h = self.create_radio(tx + 185, ty + 58, 55, 20, ctrl_id::TEXTALIGN_MID, "중앙", align == TextAlign::Center)?;
             self.register_control(tab, h);
-            let h = self.create_radio(tx + 230, ty + 58, 55, 20, ctrl_id::TEXTALIGN_RIGHT, "오른쪽", align == TextAlign::Right)?;
+            let h = self.create_radio(tx + 250, ty + 58, 65, 20, ctrl_id::TEXTALIGN_RIGHT, "오른쪽", align == TextAlign::Right)?;
             self.register_control(tab, h);
 
             let wy = ty + 110;
@@ -318,7 +547,7 @@ impl SettingsDialog {
             let h = self.create_checkbox(tx + 110, wy + 25, 70, 20, ctrl_id::USE_MAGNETIC, "자석", magnetic)?;
             self.register_control(tab, h);
             let magnetic_min = self.config.borrow().magnetic_minimize;
-            let h = self.create_checkbox(tx + 195, wy + 25, 70, 20, ctrl_id::MAGNETIC_MINIMIZE, "최소", magnetic_min)?;
+            let h = self.create_checkbox(tx + 195, wy + 25, 110, 20, ctrl_id::MAGNETIC_MINIMIZE, "자석 최소화", magnetic_min)?;
             self.register_control(tab, h);
 
             let hide_win = self.config.borrow().temp_window_hide;
@@ -351,20 +580,12 @@ impl SettingsDialog {
 
             let h = self.create_label(tx + 160, ty + 25, 40, 18, "소스:")?;
             self.register_control(tab, h);
-            let lang_items = vec!["일본어", "한국어", "영어", "중국어"];
-            let config = self.config.borrow();
-            let engine = config.translation.get_engine();
-            let source_sel = config.translation.source_lang_index(engine);
-            drop(config);
-            let h = self.create_combobox(tx + 200, ty + 23, 80, 100, ctrl_id::TRANS_SOURCE_LANG, &lang_items, source_sel)?;
+            let h = self.create_combobox(tx + 200, ty + 23, 80, 200, ctrl_id::TRANS_SOURCE_LANG, &[], 0)?;
             self.register_control(tab, h);
 
             let h = self.create_label(tx + 295, ty + 25, 40, 18, "타겟:")?;
             self.register_control(tab, h);
-            let config = self.config.borrow();
-            let target_sel = config.translation.target_lang_index(engine);
-            drop(config);
-            let h = self.create_combobox(tx + 335, ty + 23, 80, 100, ctrl_id::TRANS_TARGET_LANG, &lang_items, target_sel)?;
+            let h = self.create_combobox(tx + 335, ty + 23, 80, 200, ctrl_id::TRANS_TARGET_LANG, &[], 0)?;
             self.register_control(tab, h);
 
             let auto_detect = self.config.borrow().translation.auto_detect;
@@ -373,139 +594,184 @@ impl SettingsDialog {
 
             let h = self.create_label(tx + 15, ty + 60, 80, 18, "EzTrans DLL:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
             let dll_path = self.config.borrow().translation.eztrans_dll_path.clone();
             let h = self.create_edit(tx + 95, ty + 58, 280, 22, ctrl_id::EZTRANS_DLL_EDIT, &dll_path)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
             let h = self.create_button(tx + 380, ty + 58, 70, 22, ctrl_id::EZTRANS_DLL_BROWSE, "찾아보기")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
 
             let h = self.create_label(tx + 15, ty + 90, 80, 18, "EzTrans Dat:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
             let dat_path = self.config.borrow().translation.eztrans_dat_path.clone();
             let h = self.create_edit(tx + 95, ty + 88, 280, 22, ctrl_id::EZTRANS_DAT_EDIT, &dat_path)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
             let h = self.create_button(tx + 380, ty + 88, 70, 22, ctrl_id::EZTRANS_DAT_BROWSE, "찾아보기")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::EzTrans, h);
 
             let dy = ty + 140;
-            let h = self.create_group_box(tx, dy, 460, 135, "DeepL")?;
+            let h = self.create_group_box(tx, dy, 460, 155, "DeepL")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
 
             let h = self.create_label(tx + 15, dy + 25, 80, 18, "API 키 (단일):")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
             let api_key = self.config.borrow().translation.deepl_api_key.clone();
             let h = self.create_edit(tx + 100, dy + 23, 345, 22, ctrl_id::DEEPL_API_KEY_EDIT, &api_key)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
 
-            let h = self.create_label(tx + 15, dy + 53, 100, 18, "보조 키 목록:")?;
+            let h = self.create_label(tx + 15, dy + 50, 430, 16, "* 보조 키 목록이 비어있을 때만 단일 키를 사용합니다.")?;
             self.register_control(tab, h);
-            let h = self.create_label(tx + 305, dy + 53, 50, 18, "전략:")?;
+            self.register_engine_control(EngineGroup::DeepL, h);
+
+            let h = self.create_label(tx + 15, dy + 70, 100, 18, "보조 키 목록:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
+            let h = self.create_label(tx + 305, dy + 70, 50, 18, "전략:")?;
+            self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
             let strategy_items = vec!["failover", "round-robin"];
             let strategy_sel: usize = match self.config.borrow().translation.deepl_strategy.to_lowercase().as_str() {
                 "round-robin" | "roundrobin" | "rr" => 1,
                 _ => 0,
             };
-            let h = self.create_combobox(tx + 345, dy + 51, 100, 120, ctrl_id::DEEPL_STRATEGY_COMBO, &strategy_items, strategy_sel)?;
+            let h = self.create_combobox(tx + 345, dy + 68, 100, 120, ctrl_id::DEEPL_STRATEGY_COMBO, &strategy_items, strategy_sel)?;
+            let _ = SendMessageW(h, CB_SETCURSEL, Some(WPARAM(strategy_sel)), Some(LPARAM(0)));
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
 
-            let h = self.create_listbox(tx + 15, dy + 75, 285, 50, ctrl_id::DEEPL_KEYS_LIST)?;
-            self.register_control(tab, h);
+            let listbox = self.create_listbox(tx + 15, dy + 92, 285, 55, ctrl_id::DEEPL_KEYS_LIST)?;
+            self.register_control(tab, listbox);
+            self.register_engine_control(EngineGroup::DeepL, listbox);
             {
                 let cfg = self.config.borrow();
                 use crate::constants::LB_ADDSTRING;
-                use crate::util::to_wide;
                 for k in &cfg.translation.deepl_keys {
                     let kw = to_wide(k);
-                    let _ = SendMessageW(h, LB_ADDSTRING, Some(WPARAM(0)), Some(LPARAM(kw.as_ptr() as isize)));
+                    let _ = SendMessageW(listbox, LB_ADDSTRING, Some(WPARAM(0)), Some(LPARAM(kw.as_ptr() as isize)));
                 }
             }
 
-            let h = self.create_edit(tx + 305, dy + 75, 140, 22, ctrl_id::DEEPL_KEY_ADD_EDIT, "")?;
+            let h = self.create_edit(tx + 305, dy + 92, 140, 22, ctrl_id::DEEPL_KEY_ADD_EDIT, "")?;
             self.register_control(tab, h);
-            let h = self.create_button(tx + 305, dy + 100, 65, 22, ctrl_id::DEEPL_KEY_ADD_BTN, "추가")?;
+            self.register_engine_control(EngineGroup::DeepL, h);
+            let h = self.create_button(tx + 305, dy + 120, 65, 22, ctrl_id::DEEPL_KEY_ADD_BTN, "추가")?;
             self.register_control(tab, h);
-            let h = self.create_button(tx + 380, dy + 100, 65, 22, ctrl_id::DEEPL_KEY_REMOVE_BTN, "삭제")?;
+            self.register_engine_control(EngineGroup::DeepL, h);
+            let h = self.create_button(tx + 380, dy + 120, 65, 22, ctrl_id::DEEPL_KEY_REMOVE_BTN, "삭제")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::DeepL, h);
 
-            let py = ty + 285;
+            let py = ty + 305;
             let h = self.create_group_box(tx, py, 460, 70, "Papago")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Papago, h);
 
             let h = self.create_label(tx + 15, py + 22, 80, 18, "Client ID:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Papago, h);
             let papago_id = self.config.borrow().translation.papago_client_id.clone();
             let h = self.create_edit(tx + 100, py + 20, 345, 22, ctrl_id::PAPAGO_ID_EDIT, &papago_id)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Papago, h);
 
             let h = self.create_label(tx + 15, py + 47, 80, 18, "Secret:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Papago, h);
             let papago_secret = self.config.borrow().translation.papago_client_secret.clone();
             let h = self.create_edit(tx + 100, py + 45, 345, 22, ctrl_id::PAPAGO_SECRET_EDIT, &papago_secret)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Papago, h);
 
-            let ly = ty + 365;
-            let h = self.create_group_box(tx, ly, 460, 305, "LLM 번역")?;
+            let ly = ty + 385;
+            let h = self.create_group_box(tx, ly, 460, 345, "LLM 번역")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let h = self.create_label(tx + 15, ly + 25, 50, 18, "제공자:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let provider_items = vec!["OpenAI", "Anthropic", "Gemini", "Grok", "OpenRouter"];
             let provider_sel = self.config.borrow().translation.llm.get_provider() as u8 as usize;
             let h = self.create_combobox(tx + 65, ly + 23, 100, 150, ctrl_id::LLM_PROVIDER, &provider_items, provider_sel)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let h = self.create_label(tx + 180, ly + 25, 40, 18, "모델:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let model = self.config.borrow().translation.llm.model.clone();
             let h = self.create_edit(tx + 220, ly + 23, 230, 22, ctrl_id::LLM_MODEL_EDIT, &model)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let h = self.create_label(tx + 15, ly + 55, 50, 18, "API 키:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let api_key = self.config.borrow().translation.llm.api_key.clone();
             let h = self.create_edit(tx + 65, ly + 53, 385, 22, ctrl_id::LLM_API_KEY_EDIT, &api_key)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let h = self.create_label(tx + 15, ly + 85, 60, 18, "Base URL:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let base_url = self.config.borrow().translation.llm.base_url.clone();
             let h = self.create_edit(tx + 80, ly + 83, 370, 22, ctrl_id::LLM_BASE_URL_EDIT, &base_url)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let h = self.create_label(tx + 15, ly + 115, 100, 18, "시스템 프롬프트:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let system_prompt = self.config.borrow().translation.llm.system_prompt.clone();
-            let h = self.create_multiline_edit(tx + 15, ly + 135, 435, 60, ctrl_id::LLM_SYSTEM_PROMPT_EDIT, &system_prompt)?;
+            let h = self.create_multiline_edit(tx + 15, ly + 135, 435, 110, ctrl_id::LLM_SYSTEM_PROMPT_EDIT, &system_prompt)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let temperature_value = self.config.borrow().translation.llm.temperature;
-            let h = self.create_label(tx + 15, ly + 205, 90, 18, "Temperature:")?;
+            let h = self.create_label(tx + 15, ly + 255, 90, 18, "Temperature:")?;
             self.register_control(tab, h);
-            let temp_tb = self.create_trackbar(tx + 105, ly + 203, 180, 22, ctrl_id::LLM_TEMPERATURE_TRACKBAR, 0, 200)?;
+            self.register_engine_control(EngineGroup::Llm, h);
+            let temp_tb = self.create_trackbar(tx + 105, ly + 253, 180, 22, ctrl_id::LLM_TEMPERATURE_TRACKBAR, 0, 200)?;
             self.register_control(tab, temp_tb);
+            self.register_engine_control(EngineGroup::Llm, temp_tb);
             let temp_pos = (temperature_value * 100.0).clamp(0.0, 200.0) as isize;
             let _ = SendMessageW(temp_tb, TBM_SETPOS, Some(WPARAM(1)), Some(LPARAM(temp_pos)));
-            let h = self.create_label_with_id(tx + 290, ly + 207, 70, 18, ctrl_id::LLM_TEMPERATURE_LABEL, &format!("{:.2}", temperature_value))?;
+            let h = self.create_label_with_id(tx + 290, ly + 257, 50, 18, ctrl_id::LLM_TEMPERATURE_LABEL, &format!("{:.2}", temperature_value))?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
-            let h = self.create_label(tx + 365, ly + 207, 30, 18, "Max:")?;
+            let h = self.create_label(tx + 345, ly + 257, 42, 18, "Max:")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let max_tokens = format!("{}", self.config.borrow().translation.llm.max_tokens);
-            let h = self.create_edit(tx + 395, ly + 205, 55, 22, ctrl_id::LLM_MAX_TOKENS_EDIT, &max_tokens)?;
+            let h = self.create_edit_numeric(tx + 390, ly + 255, 60, 22, ctrl_id::LLM_MAX_TOKENS_EDIT, &max_tokens)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
-            let h = self.create_label(tx + 15, ly + 237, 90, 18, "디바운스(ms):")?;
+            let h = self.create_label(tx + 15, ly + 287, 90, 18, "디바운스(ms):")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
             let debounce = format!("{}", self.config.borrow().translation.llm.debounce_ms);
-            let h = self.create_edit(tx + 105, ly + 235, 70, 22, ctrl_id::LLM_DEBOUNCE_EDIT, &debounce)?;
+            let h = self.create_edit_numeric(tx + 105, ly + 285, 70, 22, ctrl_id::LLM_DEBOUNCE_EDIT, &debounce)?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             let glossary_count = self.config.borrow().translation.llm.glossary.len();
-            let h = self.create_label_with_id(tx + 195, ly + 237, 120, 18, ctrl_id::LLM_GLOSSARY_COUNT_LABEL, &format!("사전 항목: {}", glossary_count))?;
+            let h = self.create_label_with_id(tx + 195, ly + 287, 120, 18, ctrl_id::LLM_GLOSSARY_COUNT_LABEL, &format!("사전 항목: {}", glossary_count))?;
             self.register_control(tab, h);
-            let h = self.create_button(tx + 325, ly + 235, 125, 22, ctrl_id::LLM_GLOSSARY_EDIT_BTN, "사전 편집...")?;
+            self.register_engine_control(EngineGroup::Llm, h);
+            let h = self.create_button(tx + 325, ly + 285, 125, 22, ctrl_id::LLM_GLOSSARY_EDIT_BTN, "사전 편집...")?;
             self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
 
             Ok(())
         }
@@ -513,6 +779,16 @@ impl SettingsDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_DRAWITEM => {
+                unsafe {
+                    let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                    if dis.CtlType == ODT_BUTTON {
+                        self.draw_color_button(dis);
+                        return Some(LRESULT(1));
+                    }
+                }
+                None
+            }
             WM_HSCROLL => {
                 unsafe {
                     let code = (wparam.0 & 0xFFFF) as u32;
