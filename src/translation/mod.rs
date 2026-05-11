@@ -11,7 +11,10 @@ pub use detect::is_source_language;
 pub use eztrans::EzTransTranslator;
 pub use isolang::Language;
 pub use llm::LlmProvider;
-pub use worker::{EngineCredentials, TranslationWorker, take_all_responses};
+pub use worker::{
+    EngineCredentials, take_response, translate as request_translation,
+    unregister_hwnd as unregister_translation_hwnd,
+};
 
 use std::sync::{Arc, Mutex, OnceLock};
 use thiserror::Error;

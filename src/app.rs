@@ -23,7 +23,7 @@ use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, a
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
-use crate::translation::{TranslationWorker, take_all_responses};
+use crate::translation::{request_translation, take_response};
 use crate::tray::{self, TrayIcon};
 use crate::window::{self, DoubleBuffer, TextRenderStyle};
 
@@ -48,7 +48,6 @@ pub struct App {
     magnetic: Option<MagneticManager>,
     current_text: String,
     d2d_renderer: Option<D2DRenderer>,
-    translation_worker: Option<TranslationWorker>,
     pending_original_text: Option<String>,
 }
 
@@ -101,8 +100,6 @@ impl App {
 
             let config = Rc::new(RefCell::new(Config::load_or_default()));
 
-            let translation_worker = TranslationWorker::spawn(hwnd);
-
             let app = Rc::new(RefCell::new(App {
                 hwnd,
                 width: INITIAL_WINDOW_WIDTH,
@@ -120,7 +117,6 @@ impl App {
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
                 d2d_renderer: Some(d2d_renderer),
-                translation_worker: Some(translation_worker),
                 pending_original_text: None,
             }));
 
@@ -561,42 +557,41 @@ impl App {
             tracing::warn!("paint failed during translation: {e}");
         }
 
-        if let Some(ref mut worker) = self.translation_worker {
-            worker.translate(
-                text.to_string(),
-                engine,
-                source_lang,
-                target_lang,
-                credentials,
-            );
-        }
+        request_translation(
+            self.hwnd,
+            text.to_string(),
+            engine,
+            source_lang,
+            target_lang,
+            credentials,
+        );
     }
 
-    fn handle_translation_complete(&mut self) {
-        let responses = take_all_responses();
+    fn handle_translation_complete(&mut self, req_id: u64) {
+        let Some(response) = take_response(req_id) else {
+            return;
+        };
 
-        for response in responses {
-            let translation = match response.result {
-                Ok(translated) => {
-                    self.current_text = translated.clone();
-                    Some(translated)
-                }
-                Err(err) => {
-                    tracing::error!("Translation error: {}", err);
-                    if let Some(ref original) = self.pending_original_text {
-                        self.current_text = original.clone();
-                    }
-                    None
-                }
-            };
-
-            if let Some(original) = self.pending_original_text.take() {
-                let mut entry = LogEntry::new(original);
-                if let Some(trans) = translation {
-                    entry = entry.with_translation(trans);
-                }
-                add_to_backlog(entry);
+        let translation = match response.result {
+            Ok(translated) => {
+                self.current_text = translated.clone();
+                Some(translated)
             }
+            Err(err) => {
+                tracing::error!("Translation error: {}", err);
+                if let Some(ref original) = self.pending_original_text {
+                    self.current_text = original.clone();
+                }
+                None
+            }
+        };
+
+        if let Some(original) = self.pending_original_text.take() {
+            let mut entry = LogEntry::new(original);
+            if let Some(trans) = translation {
+                entry = entry.with_translation(trans);
+            }
+            add_to_backlog(entry);
         }
 
         if let Err(e) = self.paint() {
@@ -745,7 +740,7 @@ impl App {
                 }
 
                 _ if msg == WM_TRANSLATION_COMPLETE => {
-                    self.handle_translation_complete();
+                    self.handle_translation_complete(wparam.0 as u64);
                     Some(LRESULT(0))
                 }
 

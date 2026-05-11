@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
 
 use isolang::Language;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows::Win32::Foundation::{WPARAM, LPARAM};
 
 use crate::constants::{MAX_RESPONSE_STORAGE, WM_TRANSLATION_COMPLETE};
 
@@ -50,69 +50,150 @@ pub struct TranslationResponse {
     pub result: TranslationResult,
 }
 
-static RESPONSE_STORAGE: std::sync::OnceLock<Mutex<Vec<TranslationResponse>>> =
-    std::sync::OnceLock::new();
-
-fn get_response_storage() -> &'static Mutex<Vec<TranslationResponse>> {
-    RESPONSE_STORAGE.get_or_init(|| Mutex::new(Vec::new()))
+struct DispatchJob {
+    hwnd_raw: usize,
+    req: TranslationRequest,
 }
 
-pub fn store_response(response: TranslationResponse) {
-    if let Ok(mut storage) = get_response_storage().lock() {
-        storage.push(response);
-        if storage.len() > MAX_RESPONSE_STORAGE {
-            let excess = storage.len() - MAX_RESPONSE_STORAGE;
+struct DispatchState {
+    next_id: u64,
+    pending: Vec<PendingEntry>,
+}
+
+struct PendingEntry {
+    req_id: u64,
+    hwnd_raw: usize,
+    response: TranslationResponse,
+}
+
+impl DispatchState {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            pending: Vec::new(),
+        }
+    }
+
+    fn assign_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn push_response(&mut self, entry: PendingEntry) {
+        self.pending.push(entry);
+        if self.pending.len() > MAX_RESPONSE_STORAGE {
+            let excess = self.pending.len() - MAX_RESPONSE_STORAGE;
             tracing::warn!(
                 "응답 저장소가 최대 크기({})를 초과하여 {}개의 오래된 항목을 제거합니다",
                 MAX_RESPONSE_STORAGE,
                 excess
             );
-            storage.drain(..excess);
+            self.pending.drain(..excess);
         }
     }
-}
 
-pub fn take_all_responses() -> Vec<TranslationResponse> {
-    if let Ok(mut storage) = get_response_storage().lock() {
-        std::mem::take(&mut *storage)
-    } else {
-        Vec::new()
+    fn take_response(&mut self, req_id: u64) -> Option<TranslationResponse> {
+        let idx = self.pending.iter().position(|e| e.req_id == req_id)?;
+        Some(self.pending.remove(idx).response)
+    }
+
+    fn drop_hwnd(&mut self, hwnd_raw: usize) {
+        self.pending.retain(|e| e.hwnd_raw != hwnd_raw);
     }
 }
 
-pub struct TranslationWorker {
-    sender: Sender<TranslationRequest>,
-    _handle: JoinHandle<()>,
-    next_id: u64,
-    latest_id: Arc<AtomicU64>,
+pub struct TranslationDispatch {
+    sender: Sender<DispatchJob>,
+    state: Mutex<DispatchState>,
+    latest_snapshot: Mutex<Vec<(usize, std::sync::Arc<AtomicU64>)>>,
 }
 
-impl TranslationWorker {
-    pub fn spawn(hwnd: HWND) -> Self {
-        let (tx, rx) = mpsc::channel::<TranslationRequest>();
+static DISPATCH: OnceLock<TranslationDispatch> = OnceLock::new();
 
-        let hwnd_raw = hwnd.0 as usize;
-        let latest_id = Arc::new(AtomicU64::new(0));
-        let latest_for_worker = latest_id.clone();
+pub fn dispatch() -> &'static TranslationDispatch {
+    DISPATCH.get_or_init(TranslationDispatch::spawn)
+}
 
-        let handle = thread::spawn(move || {
-            Self::worker_thread(rx, hwnd_raw, latest_for_worker);
+pub fn take_response(req_id: u64) -> Option<TranslationResponse> {
+    dispatch().take_response(req_id)
+}
+
+pub fn unregister_hwnd(hwnd: HWND) {
+    dispatch().unregister_hwnd(hwnd);
+}
+
+impl TranslationDispatch {
+    fn spawn() -> Self {
+        let (tx, rx) = mpsc::channel::<DispatchJob>();
+
+        let dispatch = Self {
+            sender: tx,
+            state: Mutex::new(DispatchState::new()),
+            latest_snapshot: Mutex::new(Vec::new()),
+        };
+
+        thread::spawn(move || {
+            Self::worker_thread(rx);
         });
 
-        Self {
-            sender: tx,
-            _handle: handle,
-            next_id: 1,
-            latest_id,
-        }
+        dispatch
     }
 
-    fn worker_thread(
-        rx: Receiver<TranslationRequest>,
-        hwnd_raw: usize,
-        latest_id: Arc<AtomicU64>,
-    ) {
-        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+    fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
+        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        if let Some((_, a)) = snap.iter().find(|(h, _)| *h == hwnd_raw) {
+            return a.clone();
+        }
+        let a = std::sync::Arc::new(AtomicU64::new(0));
+        snap.push((hwnd_raw, a.clone()));
+        a
+    }
+
+    fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<std::sync::Arc<AtomicU64>> {
+        let snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        snap.iter()
+            .find(|(h, _)| *h == hwnd_raw)
+            .map(|(_, a)| a.clone())
+    }
+
+    fn drop_latest_atomic(&self, hwnd_raw: usize) {
+        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        snap.retain(|(h, _)| *h != hwnd_raw);
+    }
+
+    pub fn request(&self, hwnd: HWND, mut req: TranslationRequest) -> u64 {
+        let hwnd_raw = hwnd.0 as usize;
+        let id = {
+            let mut st = self.state.lock().expect("dispatch state poisoned");
+            st.assign_id()
+        };
+        req.id = id;
+
+        self.latest_atomic(hwnd_raw).store(id, Ordering::Release);
+
+        if let Err(e) = self.sender.send(DispatchJob { hwnd_raw, req }) {
+            tracing::error!("Failed to send translation request: {}", e);
+        }
+
+        id
+    }
+
+    pub fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
+        let mut st = self.state.lock().expect("dispatch state poisoned");
+        st.take_response(req_id)
+    }
+
+    pub fn unregister_hwnd(&self, hwnd: HWND) {
+        let hwnd_raw = hwnd.0 as usize;
+        {
+            let mut st = self.state.lock().expect("dispatch state poisoned");
+            st.drop_hwnd(hwnd_raw);
+        }
+        self.drop_latest_atomic(hwnd_raw);
+    }
+
+    fn worker_thread(rx: Receiver<DispatchJob>) {
         let rt = match tokio::runtime::Runtime::new() {
             Ok(rt) => rt,
             Err(e) => {
@@ -123,24 +204,47 @@ impl TranslationWorker {
 
         rt.block_on(async {
             let client = super::http_common::shared_client();
-            while let Ok(req) = rx.recv() {
-                if req.id < latest_id.load(Ordering::Acquire) {
+            let d = dispatch();
+
+            while let Ok(job) = rx.recv() {
+                let DispatchJob { hwnd_raw, req } = job;
+
+                let latest = d
+                    .latest_atomic_lookup(hwnd_raw)
+                    .map(|a| a.load(Ordering::Acquire))
+                    .unwrap_or(0);
+                if req.id < latest {
                     tracing::debug!("요청 #{} 폐기 (더 최신 요청 존재)", req.id);
                     continue;
                 }
 
                 let result = Self::translate_async(&req, &client).await;
 
-                if req.id < latest_id.load(Ordering::Acquire) {
+                let latest = d
+                    .latest_atomic_lookup(hwnd_raw)
+                    .map(|a| a.load(Ordering::Acquire))
+                    .unwrap_or(0);
+                if req.id < latest {
                     tracing::debug!("응답 #{} 폐기 (stale)", req.id);
                     continue;
                 }
 
-                let response = TranslationResponse { result };
+                if d.latest_atomic_lookup(hwnd_raw).is_none() {
+                    tracing::debug!("응답 #{} 폐기 (대상 hwnd 등록 해제)", req.id);
+                    continue;
+                }
 
-                store_response(response);
+                {
+                    let mut st = d.state.lock().expect("dispatch state poisoned");
+                    st.push_response(PendingEntry {
+                        req_id: req.id,
+                        hwnd_raw,
+                        response: TranslationResponse { result },
+                    });
+                }
 
                 unsafe {
+                    let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
                     let _ = PostMessageW(
                         Some(hwnd),
                         WM_TRANSLATION_COMPLETE,
@@ -170,7 +274,7 @@ impl TranslationWorker {
         let start = match strategy {
             DeepLStrategy::Failover => 0,
             DeepLStrategy::RoundRobin => {
-                use std::sync::atomic::{AtomicUsize, Ordering};
+                use std::sync::atomic::AtomicUsize;
                 static COUNTER: AtomicUsize = AtomicUsize::new(0);
                 COUNTER.fetch_add(1, Ordering::Relaxed) % keys.len()
             }
@@ -189,11 +293,7 @@ impl TranslationWorker {
                 Ok(s) => return Ok(s),
                 Err(e) => {
                     if Self::deepl_should_fallback(&e) && offset + 1 < keys.len() {
-                        tracing::warn!(
-                            "DeepL 키 #{} 실패(폴백): {}",
-                            idx,
-                            e
-                        );
+                        tracing::warn!("DeepL 키 #{} 실패(폴백): {}", idx, e);
                         last_err = Some(e);
                         continue;
                     }
@@ -212,7 +312,10 @@ impl TranslationWorker {
         }
     }
 
-    async fn translate_async(req: &TranslationRequest, client: &reqwest::Client) -> TranslationResult {
+    async fn translate_async(
+        req: &TranslationRequest,
+        client: &reqwest::Client,
+    ) -> TranslationResult {
         let mut last_err = None;
 
         for attempt in 0..=Self::MAX_RETRIES {
@@ -243,7 +346,10 @@ impl TranslationWorker {
         Err(last_err.unwrap_or_else(|| TranslationError::Engine("알 수 없는 오류".to_string())))
     }
 
-    async fn translate_once(req: &TranslationRequest, client: &reqwest::Client) -> TranslationResult {
+    async fn translate_once(
+        req: &TranslationRequest,
+        client: &reqwest::Client,
+    ) -> TranslationResult {
         match req.engine {
             TranslationEngine::EzTrans => {
                 let text = req.text.clone();
@@ -260,7 +366,13 @@ impl TranslationWorker {
                 }
             }
             TranslationEngine::Google => {
-                super::google::translate_async_with_client(client, &req.text, req.source_lang, req.target_lang).await
+                super::google::translate_async_with_client(
+                    client,
+                    &req.text,
+                    req.source_lang,
+                    req.target_lang,
+                )
+                .await
             }
             TranslationEngine::DeepL => {
                 let (keys, strategy) = match &req.credentials {
@@ -279,9 +391,10 @@ impl TranslationWorker {
             }
             TranslationEngine::Papago => {
                 let (client_id, client_secret) = match &req.credentials {
-                    EngineCredentials::Papago { client_id, client_secret } => {
-                        (client_id.as_str(), client_secret.as_str())
-                    }
+                    EngineCredentials::Papago {
+                        client_id,
+                        client_secret,
+                    } => (client_id.as_str(), client_secret.as_str()),
                     _ => ("", ""),
                 };
                 super::papago::translate_async_with_client(
@@ -334,38 +447,25 @@ impl TranslationWorker {
             }
         }
     }
+}
 
-    pub fn request(&mut self, req: TranslationRequest) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-
-        let mut request = req;
-        request.id = id;
-
-        self.latest_id.store(id, Ordering::Release);
-
-        if let Err(e) = self.sender.send(request) {
-            tracing::error!("Failed to send translation request: {}", e);
-        }
-
-        id
-    }
-
-    pub fn translate(
-        &mut self,
-        text: String,
-        engine: TranslationEngine,
-        source_lang: Language,
-        target_lang: Language,
-        credentials: EngineCredentials,
-    ) -> u64 {
-        self.request(TranslationRequest {
+pub fn translate(
+    hwnd: HWND,
+    text: String,
+    engine: TranslationEngine,
+    source_lang: Language,
+    target_lang: Language,
+    credentials: EngineCredentials,
+) -> u64 {
+    dispatch().request(
+        hwnd,
+        TranslationRequest {
             id: 0,
             text,
             engine,
             source_lang,
             target_lang,
             credentials,
-        })
-    }
+        },
+    )
 }
