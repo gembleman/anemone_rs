@@ -2,9 +2,8 @@ use windows::Win32::{
     Foundation::*,
     System::DataExchange::*,
     System::Memory::{GlobalLock, GlobalUnlock},
+    System::Ole::CF_UNICODETEXT,
 };
-
-use crate::constants::CF_UNICODETEXT;
 
 pub struct ClipboardWatcher {
     hwnd: HWND,
@@ -66,13 +65,15 @@ impl ClipboardWatcher {
                 return None;
             }
 
+            let format = CF_UNICODETEXT.0 as u32;
             let result = (|| {
-                if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+                if IsClipboardFormatAvailable(format).is_err() {
                     return None;
                 }
 
-                let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
-                let ptr = GlobalLock(std::mem::transmute(handle)) as *const u16;
+                let handle = GetClipboardData(format).ok()?;
+                let hglobal = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let ptr = GlobalLock(hglobal) as *const u16;
                 if ptr.is_null() {
                     return None;
                 }
@@ -85,7 +86,7 @@ impl ClipboardWatcher {
                 let slice = std::slice::from_raw_parts(ptr, len);
                 let text = String::from_utf16_lossy(slice);
 
-                let _ = GlobalUnlock(std::mem::transmute(handle));
+                let _ = GlobalUnlock(hglobal);
                 Some(text)
             })();
 

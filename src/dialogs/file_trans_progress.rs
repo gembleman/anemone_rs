@@ -20,7 +20,7 @@ use crate::constants::{
     WM_PROGRESS_LIST_SIZE, WM_PROGRESS_NAME, WM_PROGRESS_TOTAL_COUNT, WM_PROGRESS_TOTAL_SIZE,
     WM_PROGRESS_UPDATE,
 };
-use crate::constants::SS_LEFT;
+use windows::Win32::System::SystemServices::SS_LEFT;
 use crate::util::to_wide;
 use super::helpers::{self, DialogWindowOptions};
 
@@ -146,7 +146,7 @@ impl FileTransProgressDialog {
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
                 w!("대기 중..."),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT as u32),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
                 s(20),
                 s(25),
                 s(405),
@@ -184,7 +184,7 @@ impl FileTransProgressDialog {
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
                 w!("0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT as u32),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
                 s(20),
                 s(105),
                 s(200),
@@ -205,7 +205,7 @@ impl FileTransProgressDialog {
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
                 w!("파일: 0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT as u32),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
                 s(230),
                 s(105),
                 s(90),
@@ -226,7 +226,7 @@ impl FileTransProgressDialog {
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
                 w!("전체: 0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT as u32),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
                 s(330),
                 s(105),
                 s(95),

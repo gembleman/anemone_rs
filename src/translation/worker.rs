@@ -51,13 +51,11 @@ pub struct TranslationResponse {
     pub result: TranslationResult,
 }
 
-static RESPONSE_STORAGE: std::sync::OnceLock<Arc<Mutex<Vec<TranslationResponse>>>> =
+static RESPONSE_STORAGE: std::sync::OnceLock<Mutex<Vec<TranslationResponse>>> =
     std::sync::OnceLock::new();
 
-fn get_response_storage() -> Arc<Mutex<Vec<TranslationResponse>>> {
-    RESPONSE_STORAGE
-        .get_or_init(|| Arc::new(Mutex::new(Vec::new())))
-        .clone()
+fn get_response_storage() -> &'static Mutex<Vec<TranslationResponse>> {
+    RESPONSE_STORAGE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 pub fn store_response(response: TranslationResponse) {

@@ -9,10 +9,6 @@ use windows::{
 };
 
 use crate::config::Config;
-use crate::constants::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-};
 
 pub struct MagnetState {
     pub target_hwnd: HWND,

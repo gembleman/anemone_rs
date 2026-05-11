@@ -38,14 +38,7 @@ impl TrayIcon {
             self.nid.hIcon =
                 icon.unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
 
-            let tip = "아네모네";
-            let tip_wide = to_wide(tip);
-            let sz_tip_ptr = addr_of_mut!(self.nid.szTip) as *mut u16;
-            let sz_tip_len = 128;
-            let copy_len = tip_wide.len().min(sz_tip_len);
-            for i in 0..copy_len {
-                write_unaligned(sz_tip_ptr.add(i), tip_wide[i]);
-            }
+            set_sz_tip(addr_of_mut!(self.nid.szTip), "아네모네");
 
             if !Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() {
                 tracing::warn!("Shell_NotifyIconW(NIM_ADD) failed during create");
@@ -76,15 +69,7 @@ impl TrayIcon {
     }
 
     pub fn update_tooltip(&mut self, tip: &str) {
-        unsafe {
-            let tip_wide = to_wide(tip);
-            let sz_tip_ptr = addr_of_mut!(self.nid.szTip) as *mut u16;
-            let sz_tip_len = 128;
-            let copy_len = tip_wide.len().min(sz_tip_len);
-            for i in 0..copy_len {
-                write_unaligned(sz_tip_ptr.add(i), tip_wide[i]);
-            }
-        }
+        unsafe { set_sz_tip(addr_of_mut!(self.nid.szTip), tip) };
 
         if self.registered {
             unsafe {
@@ -93,6 +78,19 @@ impl TrayIcon {
                 }
             }
         }
+    }
+}
+
+unsafe fn set_sz_tip(ptr: *mut [u16; 128], tip: &str) {
+    const CAP: usize = 128;
+    let base = ptr as *mut u16;
+    let tip_wide = to_wide(tip);
+    let copy_len = tip_wide.len().min(CAP - 1);
+    for i in 0..copy_len {
+        unsafe { write_unaligned(base.add(i), tip_wide[i]) };
+    }
+    for i in copy_len..CAP {
+        unsafe { write_unaligned(base.add(i), 0) };
     }
 }
 

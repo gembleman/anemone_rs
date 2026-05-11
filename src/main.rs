@@ -30,6 +30,18 @@ fn harden_dll_search_path() {
     }
 }
 
+fn init_com_sta() {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+    };
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if hr.is_err() {
+            tracing::warn!("CoInitializeEx returned {hr:?}");
+        }
+    }
+}
+
 fn main() {
     harden_dll_search_path();
 
@@ -37,6 +49,8 @@ fn main() {
         .with_max_level(tracing::Level::DEBUG)
         .with_target(false)
         .init();
+
+    init_com_sta();
 
     if let Err(e) = App::run() {
         tracing::error!("Error: {e}");
