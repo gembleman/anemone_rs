@@ -15,6 +15,10 @@ use crate::constants::{
     WM_PROGRESS_LIST_SIZE, WM_PROGRESS_NAME, WM_PROGRESS_TOTAL_COUNT, WM_PROGRESS_TOTAL_SIZE,
     WM_PROGRESS_UPDATE,
 };
+use crate::translation::{
+    TranslationEngine, get_eztrans_manager,
+    worker::{TranslationDispatch, TranslationRequest},
+};
 use crate::util::to_wide;
 use super::file_trans::{FileTransJobData, WriteType};
 
@@ -49,6 +53,33 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
         );
         return;
     }
+
+    if job_data.engine == TranslationEngine::EzTrans {
+        let manager = get_eztrans_manager();
+        let init_result = match manager.lock() {
+            Ok(mut mgr) => mgr.init(&job_data.eztrans_dll_path, &job_data.eztrans_dat_path),
+            Err(_) => Err("EzTrans 매니저 잠금 실패".to_string()),
+        };
+        if let Err(e) = init_result {
+            send_error(progress_hwnd, &format!("EzTrans 초기화 실패: {}", e));
+            return;
+        }
+    }
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            send_error(
+                progress_hwnd,
+                &format!("tokio 런타임 생성 실패: {}", e),
+            );
+            return;
+        }
+    };
+    let http_client = reqwest::Client::new();
 
     let total_lines = calculate_total_lines(&job_data.input_files);
     if total_lines < 0 {
@@ -92,6 +123,8 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
             &job_data,
             progress_hwnd,
             &mut global_current_line,
+            &rt,
+            &http_client,
         ) {
             Ok(()) => {}
             Err(e) => {
@@ -129,6 +162,8 @@ fn process_single_file(
     job_data: &FileTransJobData,
     progress_hwnd: HWND,
     global_current: &mut i32,
+    rt: &tokio::runtime::Runtime,
+    http_client: &reqwest::Client,
 ) -> Result<(), String> {
     let input_file = File::open(input_path).map_err(|e| {
         format!(
@@ -165,7 +200,7 @@ fn process_single_file(
             return Err("사용자가 취소했습니다.".to_string());
         }
 
-        let translated = translate_line(line, job_data.no_trans_linefeed);
+        let translated = translate_line(line, job_data, rt, http_client);
 
         write_output(
             &mut writer,
@@ -190,15 +225,37 @@ fn process_single_file(
     Ok(())
 }
 
-fn translate_line(line: &str, no_trans_linefeed: bool) -> String {
-    if no_trans_linefeed && line.trim().is_empty() {
+fn translate_line(
+    line: &str,
+    job_data: &FileTransJobData,
+    rt: &tokio::runtime::Runtime,
+    http_client: &reqwest::Client,
+) -> String {
+    if line.is_empty() {
         return line.to_string();
     }
 
-    if line.trim().is_empty() {
-        line.to_string()
-    } else {
-        format!("[번역] {}", line)
+    if job_data.no_trans_linefeed && line.trim().is_empty() {
+        return line.to_string();
+    }
+
+    let request = TranslationRequest {
+        id: 0,
+        text: line.to_string(),
+        engine: job_data.engine,
+        source_lang: job_data.source_lang,
+        target_lang: job_data.target_lang,
+        credentials: job_data.credentials.clone(),
+    };
+
+    let result = rt.block_on(TranslationDispatch::translate_async(&request, http_client));
+
+    match result {
+        Ok(translated) => translated,
+        Err(e) => {
+            tracing::warn!("라인 번역 실패: {} (원문: {:.60})", e, line);
+            format!("[번역 실패: {}]", e)
+        }
     }
 }
 

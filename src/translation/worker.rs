@@ -351,7 +351,7 @@ impl TranslationDispatch {
         }
     }
 
-    async fn translate_async(
+    pub(crate) async fn translate_async(
         req: &TranslationRequest,
         client: &reqwest::Client,
     ) -> TranslationResult {

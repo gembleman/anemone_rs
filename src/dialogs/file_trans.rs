@@ -17,6 +17,7 @@ use windows::{
 
 use crate::config::Config;
 use crate::impl_dialog;
+use crate::translation::{EngineCredentials, Language, TranslationEngine};
 use crate::util::to_wide;
 use super::file_dialog::{FileFilter, open_files_multi, save_file};
 use super::file_trans_progress::FileTransProgressDialog;
@@ -34,6 +35,7 @@ mod ctrl_id {
     pub const NO_TRANS_LINEFEED: u16 = 4020;
     pub const BTN_TRANSLATE: u16 = 4030;
     pub const BTN_CLOSE: u16 = 4031;
+    pub const ENGINE_LABEL: u16 = 4040;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -51,6 +53,12 @@ pub struct FileTransJobData {
     pub no_trans_linefeed: bool,
     pub progress_hwnd: isize,
     pub cancel_token: Arc<AtomicBool>,
+    pub engine: TranslationEngine,
+    pub source_lang: Language,
+    pub target_lang: Language,
+    pub credentials: EngineCredentials,
+    pub eztrans_dll_path: String,
+    pub eztrans_dat_path: String,
 }
 
 unsafe impl Send for FileTransJobData {}
@@ -58,10 +66,12 @@ unsafe impl Sync for FileTransJobData {}
 
 pub struct FileTransDialog {
     hwnd: HWND,
+    config: Rc<RefCell<Config>>,
     load_edit: HWND,
     save_edit: HWND,
     save_browser_btn: HWND,
     preview_edit: HWND,
+    engine_label: HWND,
     input_files: Vec<PathBuf>,
     output_files: Vec<PathBuf>,
     write_type: WriteType,
@@ -79,16 +89,18 @@ impl_dialog! {
     class_name: w!("AnemoneFileTransClass"),
     title: w!("파일 번역"),
     width: 550,
-    height: 420,
+    height: 450,
     extra_style: WINDOW_STYLE::default(),
-    params: (_parent: HWND, _config: Rc<RefCell<Config>>),
-    init: |hwnd, _parent, _config| {
+    params: (_parent: HWND, config: Rc<RefCell<Config>>),
+    init: |hwnd, _parent, config| {
         FileTransDialog {
             hwnd,
+            config,
             load_edit: HWND::default(),
             save_edit: HWND::default(),
             save_browser_btn: HWND::default(),
             preview_edit: HWND::default(),
+            engine_label: HWND::default(),
             input_files: Vec::new(),
             output_files: Vec::new(),
             write_type: WriteType::TranslationOnly,
@@ -203,8 +215,36 @@ impl FileTransDialog {
             self.create_button(385, 310, 65, 28, ctrl_id::BTN_TRANSLATE, "번역 시작")?;
             self.create_button(460, 310, 60, 28, ctrl_id::BTN_CLOSE, "닫기")?;
 
+            self.engine_label = self.create_label_with_id(
+                20, 355, 510, 36, ctrl_id::ENGINE_LABEL, "",
+            )?;
+            self.update_engine_label();
+
             Ok(())
         }
+    }
+
+    fn update_engine_label(&self) {
+        use crate::translation::lang_utils::to_korean_name;
+        let (engine_name, source, target) = {
+            let config = self.config.borrow();
+            let engine = config.translation.get_engine();
+            let engine_name = match engine {
+                TranslationEngine::EzTrans => "EzTrans",
+                TranslationEngine::Google => "Google",
+                TranslationEngine::DeepL => "DeepL",
+                TranslationEngine::Papago => "Papago",
+                TranslationEngine::Llm => "LLM",
+            };
+            let source = to_korean_name(config.translation.get_source_language());
+            let target = to_korean_name(config.translation.get_target_language());
+            (engine_name, source, target)
+        };
+        let text = format!(
+            "현재 번역 엔진: {} ({} → {})\r\n엔진/언어는 \"번역\" 또는 \"설정\" 다이얼로그에서 변경할 수 있습니다.",
+            engine_name, source, target,
+        );
+        unsafe { Self::set_edit_text(self.engine_label, &text); }
     }
 
     fn handle_message(&mut self, _msg: u32, _wparam: WPARAM, _lparam: LPARAM) -> Option<LRESULT> {
@@ -289,11 +329,54 @@ impl FileTransDialog {
     }
 
     fn start_translation(&mut self) {
+        self.update_engine_label();
+
         if self.input_files.is_empty() {
             unsafe {
                 let _ = MessageBoxW(
                     Some(self.hwnd),
                     w!("파일을 먼저 선택해주세요."),
+                    w!("알림"),
+                    MB_ICONINFORMATION,
+                );
+            }
+            return;
+        }
+
+        let (engine, source_lang, target_lang, credentials, dll, dat) = {
+            let config = self.config.borrow();
+            let engine = config.translation.get_engine();
+            let source_lang = config.translation.get_source_language();
+            let target_lang = config.translation.get_target_language();
+            let credentials = match engine {
+                TranslationEngine::DeepL => EngineCredentials::DeepL {
+                    keys: config.translation.deepl_effective_keys(),
+                    strategy: config.translation.deepl_strategy(),
+                },
+                TranslationEngine::Papago => EngineCredentials::Papago {
+                    client_id: config.translation.papago_client_id.clone(),
+                    client_secret: config.translation.papago_client_secret.clone(),
+                },
+                TranslationEngine::Llm => {
+                    EngineCredentials::Llm(config.translation.llm.to_call_params())
+                }
+                _ => EngineCredentials::None,
+            };
+            (
+                engine,
+                source_lang,
+                target_lang,
+                credentials,
+                config.translation.eztrans_dll_path.clone(),
+                config.translation.eztrans_dat_path.clone(),
+            )
+        };
+
+        if engine == TranslationEngine::EzTrans && (dll.is_empty() || dat.is_empty()) {
+            unsafe {
+                let _ = MessageBoxW(
+                    Some(self.hwnd),
+                    w!("EzTrans 경로가 설정되지 않았습니다. 번역 설정에서 DLL/DAT 경로를 지정하세요."),
                     w!("알림"),
                     MB_ICONINFORMATION,
                 );
@@ -319,6 +402,12 @@ impl FileTransDialog {
             no_trans_linefeed: self.no_trans_linefeed,
             progress_hwnd: progress_hwnd.0 as isize,
             cancel_token: self.cancel_token.clone(),
+            engine,
+            source_lang,
+            target_lang,
+            credentials,
+            eztrans_dll_path: dll,
+            eztrans_dat_path: dat,
         });
 
         std::thread::spawn(move || {
