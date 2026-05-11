@@ -44,7 +44,7 @@ impl SettingsDialog {
             return;
         }
 
-        if notify_code == EN_KILLFOCUS as u32 {
+        if notify_code == EN_KILLFOCUS {
             self.handle_edit_killfocus(cmd);
             return;
         }

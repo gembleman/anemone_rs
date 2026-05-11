@@ -176,7 +176,7 @@ fn process_single_file(
         )?;
 
         *global_current += 1;
-        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, (i + 1) as usize, 0);
+        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, i + 1, 0);
         send_progress_message(
             progress_hwnd,
             WM_PROGRESS_CURRENT,

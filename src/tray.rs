@@ -75,8 +75,8 @@ unsafe fn set_sz_tip(ptr: *mut [u16; 128], tip: &str) {
     let base = ptr as *mut u16;
     let tip_wide = to_wide(tip);
     let copy_len = tip_wide.len().min(CAP - 1);
-    for i in 0..copy_len {
-        unsafe { write_unaligned(base.add(i), tip_wide[i]) };
+    for (i, &c) in tip_wide.iter().take(copy_len).enumerate() {
+        unsafe { write_unaligned(base.add(i), c) };
     }
     for i in copy_len..CAP {
         unsafe { write_unaligned(base.add(i), 0) };
