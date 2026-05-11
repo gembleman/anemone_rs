@@ -166,6 +166,8 @@ impl BacklogDialog {
     fn create_controls(&mut self) -> Result<()> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
+            let dpi = crate::dpi::dpi_for_window(self.hwnd);
+            let s = |v: i32| crate::dpi::scale(v, dpi);
 
             self.richedit = CreateWindowExW(
                 WS_EX_CLIENTEDGE,
@@ -176,7 +178,7 @@ impl BacklogDialog {
                         | ES_MULTILINE as u32 | ES_AUTOVSCROLL as u32
                         | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
                 ),
-                10, 10, BACKLOG_WIDTH - 30, BACKLOG_HEIGHT - 120,
+                s(10), s(10), s(BACKLOG_WIDTH - 30), s(BACKLOG_HEIGHT - 120),
                 Some(self.hwnd),
                 Some(HMENU(ctrl_id::RICHEDIT as isize as *mut _)),
                 Some(hinst.into()),
@@ -378,9 +380,11 @@ impl BacklogDialog {
 
     fn on_size(&self, width: i32, height: i32) {
         unsafe {
+            let dpi = crate::dpi::dpi_for_window(self.hwnd);
+            let s = |v: i32| crate::dpi::scale(v, dpi);
             let _ = SetWindowPos(
                 self.richedit, None,
-                10, 10, width - 30, height - 120,
+                s(10), s(10), width - s(30), height - s(120),
                 SWP_NOZORDER,
             );
         }

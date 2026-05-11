@@ -155,8 +155,8 @@ impl ColorDialog {
         }
     }
 
-    fn scale_for_dpi(value: i32, _hwnd: HWND) -> i32 {
-        value
+    fn scale_for_dpi(value: i32, hwnd: HWND) -> i32 {
+        crate::dpi::scale_for_window(value, hwnd)
     }
 
     fn read_dialog_argb(hdlg: HWND) -> u32 {

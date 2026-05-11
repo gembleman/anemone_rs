@@ -21,10 +21,11 @@ pub fn dialog_font() -> HFONT {
         if cur != 0 {
             return HFONT(cur as *mut _);
         }
+        let height = crate::dpi::scale_font_for_system(-12);
         let hfont = unsafe {
             let face = to_wide("맑은 고딕");
             CreateFontW(
-                -12, 0, 0, 0,
+                height, 0, 0, 0,
                 FW_NORMAL.0 as i32, 0, 0, 0,
                 DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,
@@ -103,10 +104,13 @@ pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
 
+        let dpi = crate::dpi::dpi_for_window(opts.parent);
+        let w = crate::dpi::scale(opts.width, dpi);
+        let h = crate::dpi::scale(opts.height, dpi);
         let cx = GetSystemMetrics(SM_CXSCREEN);
         let cy = GetSystemMetrics(SM_CYSCREEN);
-        let x = (cx - opts.width) / 2;
-        let y = (cy - opts.height) / 2;
+        let x = (cx - w) / 2;
+        let y = (cy - h) / 2;
 
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -115,8 +119,8 @@ pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
             WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style,
             x,
             y,
-            opts.width,
-            opts.height,
+            w,
+            h,
             Some(opts.parent),
             None,
             Some(instance.into()),
@@ -133,10 +137,14 @@ pub unsafe fn create_dialog_window_centered_on_parent(
     unsafe {
         let instance = GetModuleHandleW(None)?;
 
+        let dpi = crate::dpi::dpi_for_window(opts.parent);
+        let w = crate::dpi::scale(opts.width, dpi);
+        let h = crate::dpi::scale(opts.height, dpi);
+
         let mut parent_rect = RECT::default();
         let _ = GetWindowRect(opts.parent, &mut parent_rect);
-        let x = parent_rect.left + (parent_rect.right - parent_rect.left - opts.width) / 2;
-        let y = parent_rect.top + (parent_rect.bottom - parent_rect.top - opts.height) / 2;
+        let x = parent_rect.left + (parent_rect.right - parent_rect.left - w) / 2;
+        let y = parent_rect.top + (parent_rect.bottom - parent_rect.top - h) / 2;
 
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -145,8 +153,8 @@ pub unsafe fn create_dialog_window_centered_on_parent(
             WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style,
             x,
             y,
-            opts.width,
-            opts.height,
+            w,
+            h,
             Some(opts.parent),
             None,
             Some(instance.into()),
@@ -179,15 +187,21 @@ unsafe fn create_child(
     unsafe {
         let hinst = GetModuleHandleW(None)?;
 
+        let dpi = crate::dpi::dpi_for_window(parent);
+        let sx = crate::dpi::scale(x, dpi);
+        let sy = crate::dpi::scale(y, dpi);
+        let sw = crate::dpi::scale(w, dpi);
+        let sh = crate::dpi::scale(h, dpi);
+
         let hwnd = CreateWindowExW(
             ex_style,
             class,
             text,
             style,
-            x,
-            y,
-            w,
-            h,
+            sx,
+            sy,
+            sw,
+            sh,
             Some(parent),
             Some(HMENU(id as isize as *mut _)),
             Some(hinst.into()),
