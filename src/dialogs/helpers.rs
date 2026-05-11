@@ -374,6 +374,36 @@ pub unsafe fn create_edit(
     }
 }
 
+pub unsafe fn create_multiline_edit(
+    parent: HWND,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    id: u16,
+    text: &str,
+) -> Result<HWND> {
+    let text_wide = to_wide(text);
+    unsafe {
+        create_child(
+            parent,
+            w!("EDIT"),
+            PCWSTR(text_wide.as_ptr()),
+            WINDOW_STYLE(
+                ES_MULTILINE as u32
+                    | ES_AUTOVSCROLL as u32
+                    | ES_WANTRETURN as u32
+                    | WS_CHILD.0
+                    | WS_VISIBLE.0
+                    | WS_VSCROLL.0
+                    | WS_TABSTOP.0,
+            ),
+            WS_EX_CLIENTEDGE,
+            x, y, w, h, id,
+        )
+    }
+}
+
 pub unsafe fn create_listbox(
     parent: HWND,
     x: i32,
@@ -430,6 +460,10 @@ pub trait DialogControls {
 
     unsafe fn create_edit(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
         unsafe { create_edit(self.dialog_hwnd(), x, y, w, h, id, text) }
+    }
+
+    unsafe fn create_multiline_edit(&self, x: i32, y: i32, w: i32, h: i32, id: u16, text: &str) -> Result<HWND> {
+        unsafe { create_multiline_edit(self.dialog_hwnd(), x, y, w, h, id, text) }
     }
 
     unsafe fn create_listbox(&self, x: i32, y: i32, w: i32, h: i32, id: u16) -> Result<HWND> {

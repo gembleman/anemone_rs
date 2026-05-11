@@ -3,6 +3,8 @@ mod detect;
 mod eztrans;
 pub mod google;
 mod http_common;
+pub mod llm;
+pub mod papago;
 pub mod worker;
 
 pub use deepl::DeepLTranslator;
@@ -10,7 +12,9 @@ pub use detect::is_source_language;
 pub use eztrans::EzTransTranslator;
 pub use google::GoogleTranslator;
 pub use isolang::Language;
-pub use worker::{TranslationWorker, take_all_responses};
+pub use llm::LlmProvider;
+pub use papago::PapagoTranslator;
+pub use worker::{EngineCredentials, TranslationWorker, take_all_responses};
 
 use std::sync::{Arc, Mutex, OnceLock};
 use thiserror::Error;
@@ -58,6 +62,8 @@ pub enum TranslationEngine {
     EzTrans = 0,
     Google = 1,
     DeepL = 2,
+    Papago = 3,
+    Llm = 4,
 }
 
 impl TranslationEngine {
@@ -66,6 +72,8 @@ impl TranslationEngine {
             0 => Self::EzTrans,
             1 => Self::Google,
             2 => Self::DeepL,
+            3 => Self::Papago,
+            4 => Self::Llm,
             _ => Self::EzTrans,
         }
     }
@@ -75,6 +83,8 @@ impl TranslationEngine {
             "eztrans" => Self::EzTrans,
             "google" => Self::Google,
             "deepl" => Self::DeepL,
+            "papago" => Self::Papago,
+            "llm" => Self::Llm,
             _ => Self::EzTrans,
         }
     }
@@ -84,6 +94,8 @@ impl TranslationEngine {
             Self::EzTrans => "eztrans",
             Self::Google => "google",
             Self::DeepL => "deepl",
+            Self::Papago => "papago",
+            Self::Llm => "llm",
         }
     }
 
@@ -92,6 +104,8 @@ impl TranslationEngine {
             Self::EzTrans => "EzTrans",
             Self::Google => "Google",
             Self::DeepL => "DeepL",
+            Self::Papago => "Papago",
+            Self::Llm => "LLM",
         }
     }
 
@@ -100,6 +114,8 @@ impl TranslationEngine {
             Self::EzTrans => &[Language::Jpn],
             Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
             Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
+            Self::Papago => &PAPAGO_SUPPORTED_LANGUAGES,
+            Self::Llm => &GOOGLE_SUPPORTED_LANGUAGES,
         }
     }
 
@@ -108,6 +124,8 @@ impl TranslationEngine {
             Self::EzTrans => &[Language::Kor],
             Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
             Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
+            Self::Papago => &PAPAGO_SUPPORTED_LANGUAGES,
+            Self::Llm => &GOOGLE_SUPPORTED_LANGUAGES,
         }
     }
 
@@ -155,6 +173,22 @@ pub static DEEPL_SUPPORTED_LANGUAGES: &[Language] = &[
     Language::Pol,
     Language::Tur,
     Language::Ukr,
+];
+
+pub static PAPAGO_SUPPORTED_LANGUAGES: &[Language] = &[
+    Language::Kor,
+    Language::Eng,
+    Language::Jpn,
+    Language::Zho,
+    Language::Vie,
+    Language::Tha,
+    Language::Ind,
+    Language::Fra,
+    Language::Spa,
+    Language::Rus,
+    Language::Deu,
+    Language::Ita,
+    Language::Por,
 ];
 
 pub mod lang_utils {
@@ -231,6 +265,25 @@ pub mod lang_utils {
         }
     }
 
+    pub fn to_papago_code(lang: Language) -> &'static str {
+        match lang {
+            Language::Kor => "ko",
+            Language::Eng => "en",
+            Language::Jpn => "ja",
+            Language::Zho => "zh-CN",
+            Language::Vie => "vi",
+            Language::Tha => "th",
+            Language::Ind => "id",
+            Language::Fra => "fr",
+            Language::Spa => "es",
+            Language::Rus => "ru",
+            Language::Deu => "de",
+            Language::Ita => "it",
+            Language::Por => "pt",
+            _ => "en",
+        }
+    }
+
     pub fn default_source() -> Language {
         Language::Jpn
     }
@@ -254,6 +307,8 @@ pub struct TranslationManager {
     eztrans: Option<EzTransTranslator>,
     google: GoogleTranslator,
     deepl: DeepLTranslator,
+    papago: PapagoTranslator,
+    llm_api_key: String,
     current_engine: TranslationEngine,
     source_lang: Language,
     target_lang: Language,
@@ -265,6 +320,8 @@ impl TranslationManager {
             eztrans: None,
             google: GoogleTranslator::new(),
             deepl: DeepLTranslator::new(String::new()),
+            papago: PapagoTranslator::new(String::new(), String::new()),
+            llm_api_key: String::new(),
             current_engine: TranslationEngine::EzTrans,
             source_lang: Language::Jpn,
             target_lang: Language::Kor,
@@ -286,6 +343,14 @@ impl TranslationManager {
 
     pub fn set_deepl_api_key(&mut self, api_key: String) {
         self.deepl = DeepLTranslator::new(api_key);
+    }
+
+    pub fn set_papago_credentials(&mut self, client_id: String, client_secret: String) {
+        self.papago.set_credentials(client_id, client_secret);
+    }
+
+    pub fn set_llm_api_key(&mut self, api_key: String) {
+        self.llm_api_key = api_key;
     }
 
     pub fn set_engine(&mut self, engine: TranslationEngine) {
@@ -329,6 +394,13 @@ impl TranslationManager {
                 self.deepl
                     .translate(text, self.source_lang, self.target_lang)
             }
+            TranslationEngine::Papago => {
+                self.papago
+                    .translate(text, self.source_lang, self.target_lang)
+            }
+            TranslationEngine::Llm => Err(TranslationError::Engine(
+                "LLM 엔진은 비동기 워커를 통해서만 호출 가능합니다.".to_string(),
+            )),
         }
     }
 
@@ -337,6 +409,8 @@ impl TranslationManager {
             TranslationEngine::EzTrans => self.eztrans.as_ref().is_some_and(|e| e.is_available()),
             TranslationEngine::Google => self.google.is_available(),
             TranslationEngine::DeepL => self.deepl.is_available(),
+            TranslationEngine::Papago => self.papago.is_available(),
+            TranslationEngine::Llm => !self.llm_api_key.is_empty(),
         }
     }
 }

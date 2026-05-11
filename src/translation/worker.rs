@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -9,7 +10,30 @@ use windows::Win32::Foundation::{WPARAM, LPARAM};
 
 use crate::constants::{MAX_RESPONSE_STORAGE, WM_TRANSLATION_COMPLETE};
 
+use super::llm::{LlmCallParams, LlmProvider};
 use super::{TranslationEngine, TranslationError, TranslationResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeepLStrategy {
+    #[default]
+    Failover,
+    RoundRobin,
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum EngineCredentials {
+    #[default]
+    None,
+    DeepL {
+        keys: Vec<String>,
+        strategy: DeepLStrategy,
+    },
+    Papago {
+        client_id: String,
+        client_secret: String,
+    },
+    Llm(LlmCallParams),
+}
 
 #[derive(Debug, Clone)]
 pub struct TranslationRequest {
@@ -18,7 +42,7 @@ pub struct TranslationRequest {
     pub engine: TranslationEngine,
     pub source_lang: Language,
     pub target_lang: Language,
-    pub deepl_api_key: Option<String>,
+    pub credentials: EngineCredentials,
 }
 
 #[derive(Debug, Clone)]
@@ -72,6 +96,7 @@ pub struct TranslationWorker {
     sender: Sender<TranslationRequest>,
     _handle: JoinHandle<()>,
     next_id: u64,
+    latest_id: Arc<AtomicU64>,
 }
 
 impl TranslationWorker {
@@ -79,19 +104,26 @@ impl TranslationWorker {
         let (tx, rx) = mpsc::channel::<TranslationRequest>();
 
         let hwnd_raw = hwnd.0 as usize;
+        let latest_id = Arc::new(AtomicU64::new(0));
+        let latest_for_worker = latest_id.clone();
 
         let handle = thread::spawn(move || {
-            Self::worker_thread(rx, hwnd_raw);
+            Self::worker_thread(rx, hwnd_raw, latest_for_worker);
         });
 
         Self {
             sender: tx,
             _handle: handle,
             next_id: 1,
+            latest_id,
         }
     }
 
-    fn worker_thread(rx: Receiver<TranslationRequest>, hwnd_raw: usize) {
+    fn worker_thread(
+        rx: Receiver<TranslationRequest>,
+        hwnd_raw: usize,
+        latest_id: Arc<AtomicU64>,
+    ) {
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         let rt = match tokio::runtime::Runtime::new() {
             Ok(rt) => rt,
@@ -104,7 +136,17 @@ impl TranslationWorker {
         rt.block_on(async {
             let client = super::http_common::shared_client();
             while let Ok(req) = rx.recv() {
+                if req.id < latest_id.load(Ordering::Acquire) {
+                    tracing::debug!("요청 #{} 폐기 (더 최신 요청 존재)", req.id);
+                    continue;
+                }
+
                 let result = Self::translate_async(&req, &client).await;
+
+                if req.id < latest_id.load(Ordering::Acquire) {
+                    tracing::debug!("응답 #{} 폐기 (stale)", req.id);
+                    continue;
+                }
 
                 let response = TranslationResponse {
                     id: req.id,
@@ -127,6 +169,63 @@ impl TranslationWorker {
 
     const MAX_RETRIES: u32 = 3;
     const INITIAL_BACKOFF_MS: u64 = 500;
+
+    async fn translate_deepl_multi_key(
+        client: &reqwest::Client,
+        text: &str,
+        source: Language,
+        target: Language,
+        keys: &[String],
+        strategy: DeepLStrategy,
+    ) -> TranslationResult {
+        if keys.is_empty() || keys.iter().all(|k| k.is_empty()) {
+            return Err(TranslationError::MissingApiKey);
+        }
+
+        let start = match strategy {
+            DeepLStrategy::Failover => 0,
+            DeepLStrategy::RoundRobin => {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                static COUNTER: AtomicUsize = AtomicUsize::new(0);
+                COUNTER.fetch_add(1, Ordering::Relaxed) % keys.len()
+            }
+        };
+
+        let mut last_err: Option<TranslationError> = None;
+        for offset in 0..keys.len() {
+            let idx = (start + offset) % keys.len();
+            let key = &keys[idx];
+            if key.is_empty() {
+                continue;
+            }
+            match super::deepl::translate_async_with_client(client, text, source, target, key)
+                .await
+            {
+                Ok(s) => return Ok(s),
+                Err(e) => {
+                    if Self::deepl_should_fallback(&e) && offset + 1 < keys.len() {
+                        tracing::warn!(
+                            "DeepL 키 #{} 실패(폴백): {}",
+                            idx,
+                            e
+                        );
+                        last_err = Some(e);
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or(TranslationError::MissingApiKey))
+    }
+
+    fn deepl_should_fallback(err: &TranslationError) -> bool {
+        match err {
+            TranslationError::Api { code, .. } => matches!(code, 429 | 456 | 403),
+            _ => false,
+        }
+    }
 
     async fn translate_async(req: &TranslationRequest, client: &reqwest::Client) -> TranslationResult {
         let mut last_err = None;
@@ -179,9 +278,74 @@ impl TranslationWorker {
                 super::google::translate_async_with_client(client, &req.text, req.source_lang, req.target_lang).await
             }
             TranslationEngine::DeepL => {
-                let api_key = req.deepl_api_key.as_deref().unwrap_or("");
-                super::deepl::translate_async_with_client(client, &req.text, req.source_lang, req.target_lang, api_key)
-                    .await
+                let (keys, strategy) = match &req.credentials {
+                    EngineCredentials::DeepL { keys, strategy } => (keys.as_slice(), *strategy),
+                    _ => (&[][..], DeepLStrategy::Failover),
+                };
+                Self::translate_deepl_multi_key(
+                    client,
+                    &req.text,
+                    req.source_lang,
+                    req.target_lang,
+                    keys,
+                    strategy,
+                )
+                .await
+            }
+            TranslationEngine::Papago => {
+                let (client_id, client_secret) = match &req.credentials {
+                    EngineCredentials::Papago { client_id, client_secret } => {
+                        (client_id.as_str(), client_secret.as_str())
+                    }
+                    _ => ("", ""),
+                };
+                super::papago::translate_async_with_client(
+                    client,
+                    &req.text,
+                    req.source_lang,
+                    req.target_lang,
+                    client_id,
+                    client_secret,
+                )
+                .await
+            }
+            TranslationEngine::Llm => {
+                let params = match &req.credentials {
+                    EngineCredentials::Llm(p) => p,
+                    _ => return Err(TranslationError::EngineNotInitialized("LLM")),
+                };
+                match params.provider {
+                    LlmProvider::OpenAi | LlmProvider::Grok | LlmProvider::OpenRouter => {
+                        super::llm::openai_compat::translate_async_with_client(
+                            client,
+                            &req.text,
+                            req.source_lang,
+                            req.target_lang,
+                            params,
+                        )
+                        .await
+                    }
+                    LlmProvider::Anthropic => {
+                        super::llm::anthropic::translate_async_with_client(
+                            client,
+                            &req.text,
+                            req.source_lang,
+                            req.target_lang,
+                            params,
+                        )
+                        .await
+                    }
+                    LlmProvider::Gemini => {
+                        super::llm::gemini::translate_async_with_client(
+                            client,
+                            &req.text,
+                            req.source_lang,
+                            req.target_lang,
+                            params,
+                        )
+                        .await
+                    }
+                }
             }
         }
     }
@@ -192,6 +356,8 @@ impl TranslationWorker {
 
         let mut request = req;
         request.id = id;
+
+        self.latest_id.store(id, Ordering::Release);
 
         if let Err(e) = self.sender.send(request) {
             tracing::error!("Failed to send translation request: {}", e);
@@ -206,7 +372,7 @@ impl TranslationWorker {
         engine: TranslationEngine,
         source_lang: Language,
         target_lang: Language,
-        deepl_api_key: Option<String>,
+        credentials: EngineCredentials,
     ) -> u64 {
         self.request(TranslationRequest {
             id: 0,
@@ -214,7 +380,7 @@ impl TranslationWorker {
             engine,
             source_lang,
             target_lang,
-            deepl_api_key,
+            credentials,
         })
     }
 }
