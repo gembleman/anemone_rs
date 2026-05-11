@@ -34,7 +34,7 @@ mod ctrl_id {
 }
 
 const PROGRESS_WIDTH: i32 = 450;
-const PROGRESS_HEIGHT: i32 = 200;
+const PROGRESS_HEIGHT: i32 = 220;
 
 struct ProgressState {
     total_files: i32,
