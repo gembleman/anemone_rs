@@ -6,7 +6,6 @@ pub const INITIAL_WINDOW_X: i32 = 100;
 pub const INITIAL_WINDOW_Y: i32 = 100;
 pub const MIN_WINDOW_SIZE: i32 = 100;
 pub const RESIZE_BORDER_WIDTH: i32 = 8;
-pub const TRANSPARENT_ALPHA: u32 = 0x01000000;
 
 pub const WM_TRAY_ICON: u32 = WM_USER + 1;
 

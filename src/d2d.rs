@@ -424,4 +424,56 @@ impl D2DRenderer {
         Ok(())
     }
 
+    pub fn compute_text_line_rects(
+        &self,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+        origin_x: f32,
+        origin_y: f32,
+        inflate: f32,
+    ) -> Result<Vec<RECT>> {
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let layout = self.create_text_layout(text, style, max_width, max_height)?;
+        let text_len: u32 = text.encode_utf16().count() as u32;
+        if text_len == 0 {
+            return Ok(Vec::new());
+        }
+
+        let metrics: Vec<DWRITE_HIT_TEST_METRICS> = unsafe {
+            let mut needed: u32 = 0;
+            let probe = layout.HitTestTextRange(0, text_len, 0.0, 0.0, None, &mut needed);
+            if probe.is_ok() && needed == 0 {
+                return Ok(Vec::new());
+            }
+            if let Err(e) = probe
+                && needed == 0
+            {
+                return Err(e);
+            }
+            let mut buf: Vec<DWRITE_HIT_TEST_METRICS> =
+                vec![DWRITE_HIT_TEST_METRICS::default(); needed as usize];
+            let mut actual: u32 = 0;
+            layout.HitTestTextRange(0, text_len, 0.0, 0.0, Some(&mut buf), &mut actual)?;
+            buf.truncate(actual as usize);
+            buf
+        };
+
+        let inflate_i = inflate.ceil() as i32;
+        let rects = metrics
+            .into_iter()
+            .map(|m| {
+                let left = (origin_x + m.left).floor() as i32 - inflate_i;
+                let top = (origin_y + m.top).floor() as i32 - inflate_i;
+                let right = (origin_x + m.left + m.width).ceil() as i32 + inflate_i;
+                let bottom = (origin_y + m.top + m.height).ceil() as i32 + inflate_i;
+                RECT { left, top, right, bottom }
+            })
+            .collect();
+        Ok(rects)
+    }
 }

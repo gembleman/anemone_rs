@@ -17,7 +17,7 @@ use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
 use crate::constants::{
     INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
-    MIN_WINDOW_SIZE, RESIZE_BORDER_WIDTH, TRANSPARENT_ALPHA,
+    MIN_WINDOW_SIZE, RESIZE_BORDER_WIDTH,
     WM_DEFERRED_CLIPBOARD, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
 };
 use crate::d2d::D2DRenderer;
@@ -52,6 +52,7 @@ pub struct App {
     d2d_renderer: Option<D2DRenderer>,
     composition: Option<CompositionRenderer>,
     pending_original_text: Option<String>,
+    hit_region: Vec<RECT>,
 }
 
 thread_local! {
@@ -121,6 +122,7 @@ impl App {
                 d2d_renderer: Some(d2d_renderer),
                 composition: None,
                 pending_original_text: None,
+                hit_region: Vec::new(),
             }));
 
             APP.with(|cell| {
@@ -257,7 +259,7 @@ impl App {
 
         renderer.configure_frame(ctx);
 
-        let clear_color = if background_visible { background_color } else { TRANSPARENT_ALPHA };
+        let clear_color = if background_visible { background_color } else { 0 };
         renderer.clear(ctx, clear_color);
 
         if border_visible
@@ -284,6 +286,36 @@ impl App {
 
         if let Err(e) = composition.end_draw_and_present(0) {
             tracing::error!("DComp end_draw_and_present failed: {e}");
+        }
+
+        self.hit_region.clear();
+        if !background_visible && !self.current_text.is_empty() {
+            let max_width = (self.width - margin_x * 2) as f32;
+            let max_height = (self.height - margin_y * 2) as f32;
+            let shadow_inflate = if render_style.shadow_enabled {
+                render_style.shadow_offset_x.unsigned_abs() as i32
+                    + render_style.shadow_offset_y.unsigned_abs() as i32
+            } else {
+                0
+            };
+            let inflate = (render_style.outline1_size
+                + render_style.outline2_size
+                + shadow_inflate
+                + 1) as f32;
+            if let Some(d2d) = self.d2d_renderer.as_ref() {
+                match d2d.compute_text_line_rects(
+                    &self.current_text,
+                    &render_style,
+                    max_width,
+                    max_height,
+                    margin_x as f32,
+                    margin_y as f32,
+                    inflate,
+                ) {
+                    Ok(rects) => self.hit_region = rects,
+                    Err(e) => tracing::warn!("compute_text_line_rects failed: {e}"),
+                }
+            }
         }
 
         Ok(())
@@ -820,6 +852,12 @@ impl App {
                         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
                         if let Some(hit) = window::hit_test_resize_border(hwnd, x, y, RESIZE_BORDER_WIDTH) {
                             return LRESULT(hit as isize);
+                        }
+                        if let Ok(app_ref) = app.try_borrow()
+                            && !app_ref.hit_region.is_empty()
+                            && !window::point_in_any_rect(hwnd, x, y, &app_ref.hit_region)
+                        {
+                            return LRESULT(HTTRANSPARENT as isize);
                         }
                         return LRESULT(HTCAPTION as isize);
                     }

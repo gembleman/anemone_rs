@@ -99,3 +99,16 @@ pub fn set_min_track_size(mm: &mut MINMAXINFO, min_width: i32, min_height: i32) 
     mm.ptMinTrackSize.x = min_width;
     mm.ptMinTrackSize.y = min_height;
 }
+
+pub fn point_in_any_rect(hwnd: HWND, x: i32, y: i32, rects: &[RECT]) -> bool {
+    if rects.is_empty() {
+        return false;
+    }
+    let mut pt = POINT { x, y };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    rects
+        .iter()
+        .any(|r| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom)
+}
