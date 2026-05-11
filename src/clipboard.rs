@@ -1,7 +1,7 @@
 use windows::Win32::{
     Foundation::*,
     System::DataExchange::*,
-    System::Memory::{GlobalLock, GlobalUnlock},
+    System::Memory::{GlobalLock, GlobalSize, GlobalUnlock},
     System::Ole::CF_UNICODETEXT,
 };
 
@@ -68,13 +68,19 @@ impl ClipboardWatcher {
 
                 let handle = GetClipboardData(format).ok()?;
                 let hglobal = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let byte_size = GlobalSize(hglobal);
+                if byte_size == 0 {
+                    return None;
+                }
+                let max_words = byte_size / 2;
+
                 let ptr = GlobalLock(hglobal) as *const u16;
                 if ptr.is_null() {
                     return None;
                 }
 
                 let mut len = 0;
-                while *ptr.add(len) != 0 {
+                while len < max_words && *ptr.add(len) != 0 {
                     len += 1;
                 }
 
