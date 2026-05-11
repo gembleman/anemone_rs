@@ -95,11 +95,14 @@ impl_dialog! {
     init: |hwnd, _parent, _config| {
         RICHEDIT_LOADED.with(|loaded| {
             if !*loaded.borrow() {
-                if let Err(e) = LoadLibraryExW(
-                    w!("Msftedit.dll"),
-                    None,
-                    LOAD_LIBRARY_SEARCH_SYSTEM32,
-                ) {
+                let load_result = unsafe {
+                    LoadLibraryExW(
+                        w!("Msftedit.dll"),
+                        None,
+                        LOAD_LIBRARY_SEARCH_SYSTEM32,
+                    )
+                };
+                if let Err(e) = load_result {
                     tracing::error!("Failed to load Msftedit.dll: {e}");
                 }
                 *loaded.borrow_mut() = true;

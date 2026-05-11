@@ -577,36 +577,41 @@ macro_rules! impl_dialog {
         #[allow(dead_code)]
         impl $Dialog {
             pub fn show($parent_arg: $parent_type $(, $param_name: $param_type)*) -> windows::core::Result<windows::Win32::Foundation::HWND> {
-                unsafe { Self::show_impl($parent_arg $(, $param_name)*) }
+                Self::show_impl($parent_arg $(, $param_name)*)
             }
 
-            unsafe fn show_impl($parent_arg: $parent_type $(, $param_name: $param_type)*) -> windows::core::Result<windows::Win32::Foundation::HWND> {
+            fn show_impl($parent_arg: $parent_type $(, $param_name: $param_type)*) -> windows::core::Result<windows::Win32::Foundation::HWND> {
+                use $crate::dialogs::helpers::{self, DialogWindowOptions};
+
+                let opts = DialogWindowOptions {
+                    class_name: $class_name,
+                    title: $title,
+                    width: $width,
+                    height: $height,
+                    parent: $parent_arg,
+                    extra_style: $extra_style,
+                };
+                let wndproc_fn = Self::wndproc;
+
+                let $hwnd_arg = unsafe {
+                    helpers::register_dialog_class(opts.class_name, wndproc_fn)?;
+                    helpers::create_dialog_window(&opts)?
+                };
+
+                let dialog = std::rc::Rc::new(std::cell::RefCell::new($init_body));
+
+                $INSTANCE.with(|cell| {
+                    *cell.borrow_mut() = Some(dialog.clone());
+                });
+
+                dialog.borrow_mut().create_controls()?;
+
+                let __hwnd_for_show = $hwnd_arg;
                 unsafe {
-                    use crate::dialogs::helpers::{self, DialogWindowOptions};
-
-                    helpers::register_dialog_class($class_name, Self::wndproc)?;
-
-                    let $hwnd_arg = helpers::create_dialog_window(&DialogWindowOptions {
-                        class_name: $class_name,
-                        title: $title,
-                        width: $width,
-                        height: $height,
-                        parent: $parent_arg,
-                        extra_style: $extra_style,
-                    })?;
-
-                    let dialog = std::rc::Rc::new(std::cell::RefCell::new($init_body));
-
-                    $INSTANCE.with(|cell| {
-                        *cell.borrow_mut() = Some(dialog.clone());
-                    });
-
-                    dialog.borrow_mut().create_controls()?;
-
-                    helpers::show_dialog_window($hwnd_arg);
-
-                    Ok($hwnd_arg)
+                    helpers::show_dialog_window(__hwnd_for_show);
                 }
+
+                Ok($hwnd_arg)
             }
 
             unsafe extern "system" fn wndproc(
