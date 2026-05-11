@@ -27,7 +27,7 @@ use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, a
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
-use crate::translation::{request_translation, take_response};
+use crate::translation::{request_translation, take_response, unregister_translation_hwnd};
 use crate::tray::{self, TrayIcon};
 use crate::window::{self, TextRenderStyle};
 
@@ -815,6 +815,7 @@ impl App {
                     if let Err(e) = self.config.borrow().save() {
                         tracing::error!("설정 저장 실패: {}", e);
                     }
+                    unregister_translation_hwnd(hwnd);
                     PostQuitMessage(0);
                     Some(LRESULT(0))
                 }
