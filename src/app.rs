@@ -141,6 +141,10 @@ impl App {
 
                 app_ref.paint()?;
 
+                if let Some(iters) = crate::bench::paint_bench_iters() {
+                    app_ref.run_paint_bench(iters);
+                }
+
                 app_ref.config.borrow().clipboard_watch
             };
 
@@ -267,6 +271,28 @@ impl App {
         window::update_layered_window(self.hwnd, buffer)?;
 
         Ok(())
+    }
+
+    fn run_paint_bench(&mut self, iters: usize) {
+        const WARMUP: usize = 16;
+        for _ in 0..WARMUP {
+            if let Err(e) = self.paint() {
+                tracing::warn!("bench warmup paint failed: {e}");
+                return;
+            }
+        }
+
+        let mut acc = crate::bench::BenchAccumulator::with_capacity(iters);
+        for _ in 0..iters {
+            let t0 = acc.timer().now();
+            if let Err(e) = self.paint() {
+                tracing::warn!("bench paint failed: {e}");
+                return;
+            }
+            let t1 = acc.timer().now();
+            acc.push(t1 - t0);
+        }
+        acc.report("paint");
     }
 
     fn resize(&mut self, width: i32, height: i32) -> Result<()> {
