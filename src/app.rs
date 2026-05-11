@@ -155,7 +155,9 @@ impl App {
                 if let Err(e) = app_ref.paint() {
                     tracing::warn!("initial paint failed: {e}");
                 }
-                if let Some(iters) = crate::bench::paint_bench_iters() {
+                if let Some(iters) = crate::bench::paint_bench_detailed_iters() {
+                    app_ref.run_paint_bench_detailed(iters);
+                } else if let Some(iters) = crate::bench::paint_bench_iters() {
                     app_ref.run_paint_bench(iters);
                 }
             }
@@ -201,6 +203,9 @@ impl App {
     }
 
     fn paint(&mut self) -> Result<()> {
+        use crate::bench::{phase_now, phase_record, PhaseField};
+
+        let t = phase_now();
         if self.composition.is_none() {
             let Some(d2d_renderer) = self.d2d_renderer.as_ref() else {
                 tracing::warn!("paint: d2d_renderer 미초기화 — 합성 렌더러 부착 보류");
@@ -217,6 +222,7 @@ impl App {
                 }
             }
         }
+        let t = phase_record(PhaseField::LazyInit, t);
 
         let cfg = self.config.borrow();
 
@@ -254,6 +260,10 @@ impl App {
             Some(r) => r,
             None => return Ok(()),
         };
+        let t = phase_record(PhaseField::Setup, t);
+
+        composition.wait_for_back_buffer(1000);
+        let t = phase_record(PhaseField::SwapChainWait, t);
 
         let ctx = composition.begin_draw();
 
@@ -261,12 +271,14 @@ impl App {
 
         let clear_color = if background_visible { background_color } else { 0 };
         renderer.clear(ctx, clear_color);
+        let t = phase_record(PhaseField::BeginClear, t);
 
         if border_visible
             && let Err(e) = renderer.draw_border(ctx, self.width, self.height, border_width, border_color)
         {
             tracing::error!("D2D draw_border failed: {e}");
         }
+        let t = phase_record(PhaseField::Border, t);
 
         if !self.current_text.is_empty() {
             let max_width = (self.width - margin_x * 2) as f32;
@@ -283,10 +295,17 @@ impl App {
                 tracing::error!("D2D draw_text failed: {e}");
             }
         }
+        let t = phase_record(PhaseField::Text, t);
 
-        if let Err(e) = composition.end_draw_and_present(0) {
-            tracing::error!("DComp end_draw_and_present failed: {e}");
+        if let Err(e) = composition.end_draw() {
+            tracing::error!("DComp end_draw failed: {e}");
         }
+        let t = phase_record(PhaseField::EndDraw, t);
+
+        if let Err(e) = composition.present(0) {
+            tracing::error!("DComp present failed: {e}");
+        }
+        let t = phase_record(PhaseField::Present, t);
 
         self.hit_region.clear();
         if !background_visible && !self.current_text.is_empty() {
@@ -317,6 +336,7 @@ impl App {
                 }
             }
         }
+        let _ = phase_record(PhaseField::HitRegion, t);
 
         Ok(())
     }
@@ -341,6 +361,33 @@ impl App {
             acc.push(t1 - t0);
         }
         acc.report("paint");
+    }
+
+    fn run_paint_bench_detailed(&mut self, iters: usize) {
+        const WARMUP: usize = 16;
+        for _ in 0..WARMUP {
+            if let Err(e) = self.paint() {
+                tracing::warn!("bench detailed warmup paint failed: {e}");
+                return;
+            }
+        }
+
+        let mut phased = crate::bench::PhasedBenchAccumulator::with_capacity(iters);
+        let outer_timer = crate::bench::QpcTimer::new();
+        for _ in 0..iters {
+            crate::bench::phase_begin();
+            let t0 = outer_timer.now();
+            if let Err(e) = self.paint() {
+                tracing::warn!("bench detailed paint failed: {e}");
+                crate::bench::phase_end();
+                return;
+            }
+            let t1 = outer_timer.now();
+            if let Some(rec) = crate::bench::phase_end() {
+                phased.push(&rec, t1 - t0);
+            }
+        }
+        phased.report();
     }
 
     fn resize(&mut self, width: i32, height: i32) -> Result<()> {

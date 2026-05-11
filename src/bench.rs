@@ -102,3 +102,168 @@ pub fn paint_bench_iters() -> Option<usize> {
     let n: usize = raw.trim().parse().ok()?;
     if n == 0 { None } else { Some(n) }
 }
+
+pub struct PhaseRecord {
+    timer: QpcTimer,
+    pub lazy_init: i64,
+    pub swap_chain_wait: i64,
+    pub setup: i64,
+    pub begin_clear: i64,
+    pub border: i64,
+    pub text: i64,
+    pub end_draw: i64,
+    pub present: i64,
+    pub hit_region: i64,
+}
+
+impl PhaseRecord {
+    pub fn new() -> Self {
+        Self {
+            timer: QpcTimer::new(),
+            lazy_init: 0,
+            swap_chain_wait: 0,
+            setup: 0,
+            begin_clear: 0,
+            border: 0,
+            text: 0,
+            end_draw: 0,
+            present: 0,
+            hit_region: 0,
+        }
+    }
+
+    #[inline]
+    pub fn add(&mut self, field: PhaseField, since: i64) -> i64 {
+        let t = self.timer.now();
+        let delta = t - since;
+        match field {
+            PhaseField::LazyInit => self.lazy_init += delta,
+            PhaseField::SwapChainWait => self.swap_chain_wait += delta,
+            PhaseField::Setup => self.setup += delta,
+            PhaseField::BeginClear => self.begin_clear += delta,
+            PhaseField::Border => self.border += delta,
+            PhaseField::Text => self.text += delta,
+            PhaseField::EndDraw => self.end_draw += delta,
+            PhaseField::Present => self.present += delta,
+            PhaseField::HitRegion => self.hit_region += delta,
+        }
+        t
+    }
+
+    #[inline]
+    pub fn timer(&self) -> &QpcTimer {
+        &self.timer
+    }
+}
+
+#[derive(Copy, Clone)]
+pub enum PhaseField {
+    LazyInit,
+    SwapChainWait,
+    Setup,
+    BeginClear,
+    Border,
+    Text,
+    EndDraw,
+    Present,
+    HitRegion,
+}
+
+thread_local! {
+    static PHASE_RECORDER: std::cell::RefCell<Option<PhaseRecord>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn phase_begin() {
+    PHASE_RECORDER.with(|cell| {
+        *cell.borrow_mut() = Some(PhaseRecord::new());
+    });
+}
+
+pub fn phase_end() -> Option<PhaseRecord> {
+    PHASE_RECORDER.with(|cell| cell.borrow_mut().take())
+}
+
+#[inline]
+pub fn phase_now() -> i64 {
+    PHASE_RECORDER.with(|cell| {
+        let borrow = cell.borrow();
+        match borrow.as_ref() {
+            Some(rec) => rec.timer().now(),
+            None => 0,
+        }
+    })
+}
+
+#[inline]
+pub fn phase_record(field: PhaseField, since: i64) -> i64 {
+    PHASE_RECORDER.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        match borrow.as_mut() {
+            Some(rec) => rec.add(field, since),
+            None => 0,
+        }
+    })
+}
+
+pub struct PhasedBenchAccumulator {
+    pub lazy_init: BenchAccumulator,
+    pub swap_chain_wait: BenchAccumulator,
+    pub setup: BenchAccumulator,
+    pub begin_clear: BenchAccumulator,
+    pub border: BenchAccumulator,
+    pub text: BenchAccumulator,
+    pub end_draw: BenchAccumulator,
+    pub present: BenchAccumulator,
+    pub hit_region: BenchAccumulator,
+    pub total: BenchAccumulator,
+}
+
+impl PhasedBenchAccumulator {
+    pub fn with_capacity(n: usize) -> Self {
+        Self {
+            lazy_init: BenchAccumulator::with_capacity(n),
+            swap_chain_wait: BenchAccumulator::with_capacity(n),
+            setup: BenchAccumulator::with_capacity(n),
+            begin_clear: BenchAccumulator::with_capacity(n),
+            border: BenchAccumulator::with_capacity(n),
+            text: BenchAccumulator::with_capacity(n),
+            end_draw: BenchAccumulator::with_capacity(n),
+            present: BenchAccumulator::with_capacity(n),
+            hit_region: BenchAccumulator::with_capacity(n),
+            total: BenchAccumulator::with_capacity(n),
+        }
+    }
+
+    pub fn push(&mut self, rec: &PhaseRecord, total_ticks: i64) {
+        self.lazy_init.push(rec.lazy_init);
+        self.swap_chain_wait.push(rec.swap_chain_wait);
+        self.setup.push(rec.setup);
+        self.begin_clear.push(rec.begin_clear);
+        self.border.push(rec.border);
+        self.text.push(rec.text);
+        self.end_draw.push(rec.end_draw);
+        self.present.push(rec.present);
+        self.hit_region.push(rec.hit_region);
+        self.total.push(total_ticks);
+    }
+
+    pub fn report(&mut self) {
+        self.total.report("paint_detailed_total");
+        self.lazy_init.report("paint_detailed_lazy_init");
+        self.swap_chain_wait.report("paint_detailed_swap_chain_wait");
+        self.setup.report("paint_detailed_setup");
+        self.begin_clear.report("paint_detailed_begin_clear");
+        self.border.report("paint_detailed_border");
+        self.text.report("paint_detailed_text");
+        self.end_draw.report("paint_detailed_end_draw");
+        self.present.report("paint_detailed_present");
+        self.hit_region.report("paint_detailed_hit_region");
+    }
+}
+
+pub fn paint_bench_detailed_iters() -> Option<usize> {
+    let raw = std::env::var("ANEMONE_BENCH_PAINT_DETAILED").ok()?;
+    let n: usize = raw.trim().parse().ok()?;
+    if n == 0 { None } else { Some(n) }
+}

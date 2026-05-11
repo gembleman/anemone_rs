@@ -8,6 +8,7 @@ use windows::{
             DirectComposition::*,
             Dxgi::{Common::*, *},
         },
+        System::Threading::WaitForSingleObjectEx,
         UI::WindowsAndMessaging::GetClientRect,
     },
     core::*,
@@ -16,8 +17,9 @@ use windows::{
 pub struct CompositionRenderer {
     _d3d_device: ID3D11Device,
     d2d_context: ID2D1DeviceContext,
-    swap_chain: IDXGISwapChain1,
+    swap_chain: IDXGISwapChain2,
     bitmap: Option<ID2D1Bitmap1>,
+    frame_latency_handle: HANDLE,
 
     dcomp_device: IDCompositionDevice,
     _dcomp_target: IDCompositionTarget,
@@ -61,14 +63,20 @@ impl CompositionRenderer {
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-                Flags: 0,
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
             };
 
-            let swap_chain = dxgi_factory.CreateSwapChainForComposition(
+            let swap_chain_v1 = dxgi_factory.CreateSwapChainForComposition(
                 &dxgi_device,
                 &desc,
                 None,
             )?;
+            let swap_chain: IDXGISwapChain2 = swap_chain_v1.cast()?;
+            swap_chain.SetMaximumFrameLatency(1)?;
+            let frame_latency_handle = swap_chain.GetFrameLatencyWaitableObject();
+            if frame_latency_handle.is_invalid() {
+                return Err(Error::from_hresult(E_FAIL));
+            }
 
             let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
             let d2d_context =
@@ -96,10 +104,17 @@ impl CompositionRenderer {
                 d2d_context,
                 swap_chain,
                 bitmap: Some(bitmap),
+                frame_latency_handle,
                 dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
             })
+        }
+    }
+
+    pub fn wait_for_back_buffer(&self, timeout_ms: u32) {
+        unsafe {
+            let _ = WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false);
         }
     }
 
@@ -110,12 +125,18 @@ impl CompositionRenderer {
         &self.d2d_context
     }
 
+    #[allow(dead_code)]
     pub fn end_draw_and_present(&self, sync_interval: u32) -> Result<()> {
-        unsafe {
-            self.d2d_context.EndDraw(None, None)?;
-            self.swap_chain.Present(sync_interval, DXGI_PRESENT::default()).ok()?;
-        }
-        Ok(())
+        self.end_draw()?;
+        self.present(sync_interval)
+    }
+
+    pub fn end_draw(&self) -> Result<()> {
+        unsafe { self.d2d_context.EndDraw(None, None) }
+    }
+
+    pub fn present(&self, sync_interval: u32) -> Result<()> {
+        unsafe { self.swap_chain.Present(sync_interval, DXGI_PRESENT::default()).ok() }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
@@ -131,7 +152,7 @@ impl CompositionRenderer {
                 width,
                 height,
                 DXGI_FORMAT_UNKNOWN,
-                DXGI_SWAP_CHAIN_FLAG::default(),
+                DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
             )?;
             let new_bitmap = create_bitmap_from_swapchain(&self.d2d_context, &self.swap_chain)?;
             self.d2d_context.SetTarget(&new_bitmap);
@@ -143,6 +164,16 @@ impl CompositionRenderer {
     #[allow(dead_code)]
     pub fn commit(&self) -> Result<()> {
         unsafe { self.dcomp_device.Commit() }
+    }
+}
+
+impl Drop for CompositionRenderer {
+    fn drop(&mut self) {
+        if !self.frame_latency_handle.is_invalid() {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(self.frame_latency_handle);
+            }
+        }
     }
 }
 
