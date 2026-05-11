@@ -429,7 +429,7 @@ impl FileTransProgressDialog {
         lparam: LPARAM,
     ) -> LRESULT {
         unsafe {
-            if msg >= WM_PROGRESS_TOTAL_SIZE && msg <= WM_PROGRESS_ERROR {
+            if (WM_PROGRESS_TOTAL_SIZE..=WM_PROGRESS_ERROR).contains(&msg) {
                 let mut handled = false;
                 PROGRESS_INSTANCE.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
