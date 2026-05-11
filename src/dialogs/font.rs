@@ -34,10 +34,11 @@ impl FontStyle {
 pub struct FontResult {
     pub face_name: String,
     pub style: FontStyle,
+    pub point_size: i32,
 }
 
 impl FontResult {
-    pub fn from_logfont(lf: &LOGFONTW) -> Self {
+    fn from_choosefont(lf: &LOGFONTW, cf: &CHOOSEFONTW) -> Self {
         let face_name = String::from_utf16_lossy(
             &lf.lfFaceName[..lf
                 .lfFaceName
@@ -52,6 +53,7 @@ impl FontResult {
                 bold: lf.lfWeight >= 700,
                 italic: lf.lfItalic != 0,
             },
+            point_size: (cf.iPointSize + 5) / 10,
         }
     }
 }
@@ -110,7 +112,7 @@ impl FontDialog {
             cf.nFontType = SCREEN_FONTTYPE;
 
             if ChooseFontW(&mut cf).as_bool() {
-                Some(FontResult::from_logfont(&lf))
+                Some(FontResult::from_choosefont(&lf, &cf))
             } else {
                 None
             }
