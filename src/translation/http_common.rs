@@ -1,11 +1,24 @@
 use std::sync::OnceLock;
+use std::time::Duration;
 use super::TranslationError;
 
 static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub fn shared_client() -> reqwest::Client {
     SHARED_CLIENT
-        .get_or_init(reqwest::Client::new)
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .unwrap_or_else(|e| {
+                    tracing::warn!("reqwest 클라이언트 빌드 실패, 기본값 사용: {}", e);
+                    reqwest::Client::new()
+                })
+        })
         .clone()
 }
 
