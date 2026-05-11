@@ -557,6 +557,133 @@ pub trait DialogControls {
     }
 }
 
+pub trait Dialog: Sized + 'static {
+    type Params;
+
+    const CLASS_NAME: PCWSTR;
+    const TITLE: PCWSTR;
+    const WIDTH: i32;
+    const HEIGHT: i32;
+    const EXTRA_STYLE: WINDOW_STYLE;
+
+    #[allow(clippy::type_complexity)]
+    fn instance_slot()
+        -> &'static std::thread::LocalKey<
+            std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Self>>>>,
+        >;
+
+    fn init(hwnd: HWND, parent: HWND, params: Self::Params) -> Self;
+
+    fn create_controls(&mut self) -> Result<()>;
+
+    fn handle_command(&mut self, id: u16, notify_code: u32);
+
+    fn handle_message(&mut self, _msg: u32, _w: WPARAM, _l: LPARAM) -> Option<LRESULT> {
+        None
+    }
+
+    fn show(parent: HWND, params: Self::Params) -> Result<HWND> {
+        let opts = DialogWindowOptions {
+            class_name: Self::CLASS_NAME,
+            title: Self::TITLE,
+            width: Self::WIDTH,
+            height: Self::HEIGHT,
+            parent,
+            extra_style: Self::EXTRA_STYLE,
+        };
+
+        let hwnd = unsafe {
+            register_dialog_class(opts.class_name, Self::wndproc_thunk)?;
+            create_dialog_window(&opts)?
+        };
+
+        let this = Self::init(hwnd, parent, params);
+        let dialog = std::rc::Rc::new(std::cell::RefCell::new(this));
+
+        Self::instance_slot().with(|cell| {
+            *cell.borrow_mut() = Some(dialog.clone());
+        });
+
+        dialog.borrow_mut().create_controls()?;
+
+        unsafe {
+            show_dialog_window(hwnd);
+        }
+
+        Ok(hwnd)
+    }
+
+    unsafe extern "system" fn wndproc_thunk(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe {
+            let instance = Self::instance_slot().with(|cell| {
+                let Ok(guard) = cell.try_borrow() else {
+                    return None;
+                };
+                guard.clone()
+            });
+
+            if let Some(dialog) = instance {
+                if let Ok(mut d) = dialog.try_borrow_mut()
+                    && let Some(result) = d.handle_message(msg, wparam, lparam)
+                {
+                    return result;
+                }
+
+                match msg {
+                    WM_COMMAND => {
+                        let id = (wparam.0 & 0xFFFF) as u16;
+                        let notify_code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+                        if let Ok(mut d) = dialog.try_borrow_mut() {
+                            d.handle_command(id, notify_code);
+                        }
+                        return LRESULT(0);
+                    }
+                    WM_CLOSE => {
+                        let _ = DestroyWindow(hwnd);
+                        return LRESULT(0);
+                    }
+                    WM_DESTROY => {
+                        Self::instance_slot().with(|cell| {
+                            if let Ok(mut guard) = cell.try_borrow_mut() {
+                                *guard = None;
+                            }
+                        });
+                        return LRESULT(0);
+                    }
+                    WM_LBUTTONDOWN => {
+                        let _ = SendMessageW(
+                            hwnd,
+                            WM_NCLBUTTONDOWN,
+                            Some(WPARAM(HTCAPTION as usize)),
+                            Some(LPARAM(0)),
+                        );
+                        return LRESULT(0);
+                    }
+                    _ => {}
+                }
+            }
+
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+}
+
+#[macro_export]
+macro_rules! define_dialog_instance {
+    ($name:ident : $Dialog:ty) => {
+        thread_local! {
+            #[allow(non_upper_case_globals)]
+            static $name: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<$Dialog>>>>
+                = const { std::cell::RefCell::new(None) };
+        }
+    };
+}
+
 #[macro_export]
 macro_rules! impl_dialog {
     (

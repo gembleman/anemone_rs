@@ -11,6 +11,7 @@ use crate::config::{ColorType, TextAlign, TextType};
 use crate::util::to_wide;
 use crate::dialogs::color::ColorDialog;
 use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
+use crate::dialogs::helpers::Dialog;
 
 macro_rules! handle_size_button {
     ($self:expr, $get_field:expr, $set_color_type:expr, $delta:expr, $min:expr, $max:expr, $ui_update:expr) => {{

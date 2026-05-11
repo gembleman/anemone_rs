@@ -16,12 +16,12 @@ use windows::{
 };
 
 use crate::config::Config;
-use crate::impl_dialog;
+use crate::define_dialog_instance;
 use crate::translation::{EngineCredentials, Language, TranslationEngine};
 use crate::util::to_wide;
 use super::file_dialog::{FileFilter, open_files_multi, save_file};
 use super::file_trans_progress::FileTransProgressDialog;
-use super::helpers::DialogControls;
+use super::helpers::{Dialog, DialogControls};
 
 mod ctrl_id {
     pub const LOAD_EDIT: u16 = 4001;
@@ -83,16 +83,25 @@ impl DialogControls for FileTransDialog {
     fn dialog_hwnd(&self) -> HWND { self.hwnd }
 }
 
-impl_dialog! {
-    dialog: FileTransDialog,
-    instance: FILE_TRANS_INSTANCE,
-    class_name: w!("AnemoneFileTransClass"),
-    title: w!("파일 번역"),
-    width: 550,
-    height: 450,
-    extra_style: WINDOW_STYLE::default(),
-    params: (_parent: HWND, config: Rc<RefCell<Config>>),
-    init: |hwnd, _parent, config| {
+define_dialog_instance!(FILE_TRANS_INSTANCE: FileTransDialog);
+
+impl Dialog for FileTransDialog {
+    type Params = Rc<RefCell<Config>>;
+
+    const CLASS_NAME: PCWSTR = w!("AnemoneFileTransClass");
+    const TITLE: PCWSTR = w!("파일 번역");
+    const WIDTH: i32 = 550;
+    const HEIGHT: i32 = 450;
+    const EXTRA_STYLE: WINDOW_STYLE = WINDOW_STYLE(0);
+
+    fn instance_slot()
+        -> &'static std::thread::LocalKey<
+            std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Self>>>>,
+        > {
+        &FILE_TRANS_INSTANCE
+    }
+
+    fn init(hwnd: HWND, _parent: HWND, config: Self::Params) -> Self {
         FileTransDialog {
             hwnd,
             config,
@@ -107,10 +116,8 @@ impl_dialog! {
             no_trans_linefeed: false,
             cancel_token: Arc::new(AtomicBool::new(false)),
         }
-    },
-}
+    }
 
-impl FileTransDialog {
     fn create_controls(&mut self) -> Result<()> {
         unsafe {
             let hinst = GetModuleHandleW(None)?;
@@ -224,6 +231,28 @@ impl FileTransDialog {
         }
     }
 
+    fn handle_message(&mut self, _msg: u32, _wparam: WPARAM, _lparam: LPARAM) -> Option<LRESULT> {
+        None
+    }
+
+    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
+        use ctrl_id::*;
+
+        match cmd {
+            LOAD_BROWSER => self.browse_input_files(),
+            SAVE_BROWSER => self.browse_output_file(),
+            OUTPUT_1 => self.write_type = WriteType::TranslationOnly,
+            OUTPUT_2 => self.write_type = WriteType::OriginalAndTrans,
+            OUTPUT_3 => self.write_type = WriteType::OriginalTransNewline,
+            NO_TRANS_LINEFEED => self.no_trans_linefeed = !self.no_trans_linefeed,
+            BTN_TRANSLATE => self.start_translation(),
+            BTN_CLOSE => unsafe { let _ = DestroyWindow(self.hwnd); },
+            _ => {}
+        }
+    }
+}
+
+impl FileTransDialog {
     fn update_engine_label(&self) {
         use crate::translation::lang_utils::to_korean_name;
         let (engine_name, source, target) = {
@@ -245,10 +274,6 @@ impl FileTransDialog {
             engine_name, source, target,
         );
         unsafe { Self::set_edit_text(self.engine_label, &text); }
-    }
-
-    fn handle_message(&mut self, _msg: u32, _wparam: WPARAM, _lparam: LPARAM) -> Option<LRESULT> {
-        None
     }
 
     unsafe fn set_edit_text(hwnd: HWND, text: &str) {
@@ -413,21 +438,5 @@ impl FileTransDialog {
         std::thread::spawn(move || {
             super::file_trans_thread::file_trans_thread(job_data);
         });
-    }
-
-    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
-        use ctrl_id::*;
-
-        match cmd {
-            LOAD_BROWSER => self.browse_input_files(),
-            SAVE_BROWSER => self.browse_output_file(),
-            OUTPUT_1 => self.write_type = WriteType::TranslationOnly,
-            OUTPUT_2 => self.write_type = WriteType::OriginalAndTrans,
-            OUTPUT_3 => self.write_type = WriteType::OriginalTransNewline,
-            NO_TRANS_LINEFEED => self.no_trans_linefeed = !self.no_trans_linefeed,
-            BTN_TRANSLATE => self.start_translation(),
-            BTN_CLOSE => unsafe { let _ = DestroyWindow(self.hwnd); },
-            _ => {}
-        }
     }
 }
