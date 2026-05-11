@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::thread;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use isolang::Language;
 use windows::Win32::Foundation::HWND;
@@ -104,9 +105,10 @@ impl DispatchState {
 }
 
 pub struct TranslationDispatch {
-    sender: Sender<DispatchJob>,
+    sender: Mutex<Option<Sender<DispatchJob>>>,
     state: Mutex<DispatchState>,
     latest_snapshot: Mutex<Vec<(usize, std::sync::Arc<AtomicU64>)>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 static DISPATCH: OnceLock<TranslationDispatch> = OnceLock::new();
@@ -123,21 +125,51 @@ pub fn unregister_hwnd(hwnd: HWND) {
     dispatch().unregister_hwnd(hwnd);
 }
 
+pub fn shutdown() {
+    if let Some(d) = DISPATCH.get() {
+        d.shutdown();
+    }
+}
+
 impl TranslationDispatch {
     fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<DispatchJob>();
 
-        let dispatch = Self {
-            sender: tx,
-            state: Mutex::new(DispatchState::new()),
-            latest_snapshot: Mutex::new(Vec::new()),
-        };
-
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             Self::worker_thread(rx);
         });
 
-        dispatch
+        Self {
+            sender: Mutex::new(Some(tx)),
+            state: Mutex::new(DispatchState::new()),
+            latest_snapshot: Mutex::new(Vec::new()),
+            worker: Mutex::new(Some(handle)),
+        }
+    }
+
+    fn shutdown(&self) {
+        {
+            let mut s = self.sender.lock().expect("dispatch sender poisoned");
+            *s = None;
+        }
+        let handle = {
+            let mut w = self.worker.lock().expect("dispatch worker poisoned");
+            w.take()
+        };
+        if let Some(handle) = handle {
+            let start = std::time::Instant::now();
+            const MAX_WAIT: Duration = Duration::from_millis(2000);
+            while !handle.is_finished() && start.elapsed() < MAX_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                tracing::warn!(
+                    "translation worker did not finish in {MAX_WAIT:?}, leaving detached"
+                );
+            }
+        }
     }
 
     fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
@@ -172,7 +204,14 @@ impl TranslationDispatch {
 
         self.latest_atomic(hwnd_raw).store(id, Ordering::Release);
 
-        if let Err(e) = self.sender.send(DispatchJob { hwnd_raw, req }) {
+        let send_result = {
+            let s = self.sender.lock().expect("dispatch sender poisoned");
+            match s.as_ref() {
+                Some(tx) => tx.send(DispatchJob { hwnd_raw, req }),
+                None => return id,
+            }
+        };
+        if let Err(e) = send_result {
             tracing::error!("Failed to send translation request: {}", e);
         }
 

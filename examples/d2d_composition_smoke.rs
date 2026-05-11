@@ -5,9 +5,37 @@ mod d2d_composition;
 #[path = "../src/bench.rs"]
 mod bench;
 
+mod util {
+    pub fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+}
+mod window {
+    #[derive(Clone, Debug)]
+    pub struct TextRenderStyle {
+        pub font_size: i32,
+        pub font_face: String,
+        pub font_style: u8,
+        pub color: u32,
+        pub outline1_size: i32,
+        pub outline1_color: u32,
+        pub outline2_size: i32,
+        pub outline2_color: u32,
+        pub shadow_enabled: bool,
+        pub shadow_color: u32,
+        pub shadow_offset_x: i32,
+        pub shadow_offset_y: i32,
+    }
+}
+#[allow(dead_code)]
+#[path = "../src/d2d.rs"]
+mod d2d;
+
 use bench::{BenchAccumulator, paint_bench_iters};
+use d2d::D2DRenderer;
 use d2d_composition::CompositionRenderer;
 use std::cell::RefCell;
+use window::TextRenderStyle;
 use windows::{
     Win32::{
         Foundation::*,
@@ -29,6 +57,7 @@ const WINDOW_CLASS: PCWSTR = w!("AnemoneDCompSmokeClass");
 
 thread_local! {
     static RENDERER: RefCell<Option<CompositionRenderer>> = const { RefCell::new(None) };
+    static D2D: RefCell<Option<D2DRenderer>> = const { RefCell::new(None) };
     static FRAME_COUNT: RefCell<u32> = const { RefCell::new(0) };
 }
 
@@ -74,7 +103,18 @@ fn main() -> Result<()> {
 
         diagnose_pipeline(hwnd);
 
-        let renderer = match CompositionRenderer::new(hwnd) {
+        let d2d = match D2DRenderer::new() {
+            Ok(r) => {
+                eprintln!("D2DRenderer::new: OK");
+                r
+            }
+            Err(e) => {
+                eprintln!("D2DRenderer::new failed: {e}");
+                return Err(e);
+            }
+        };
+
+        let renderer = match CompositionRenderer::new(hwnd, d2d.factory()) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("CompositionRenderer::new failed: {e}");
@@ -83,10 +123,12 @@ fn main() -> Result<()> {
         };
         eprintln!("CompositionRenderer::new: OK");
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
+        D2D.with(|c| *c.borrow_mut() = Some(d2d));
 
         if let Some(iters) = bench_iters {
             run_composition_bench(iters);
             RENDERER.with(|r| r.borrow_mut().take());
+            D2D.with(|c| c.borrow_mut().take());
             let _ = DestroyWindow(hwnd);
             return Ok(());
         }
@@ -101,6 +143,7 @@ fn main() -> Result<()> {
             DispatchMessageW(&msg);
         }
 
+        D2D.with(|c| c.borrow_mut().take());
         RENDERER.with(|r| r.borrow_mut().take());
         Ok(())
     }
@@ -196,6 +239,41 @@ fn render_frame(sync_interval: u32) -> Result<()> {
                 &white_brush,
             );
         }
+
+        D2D.with(|c| -> Result<()> {
+            let Ok(mut borrowed_d2d) = c.try_borrow_mut() else { return Ok(()); };
+            let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
+
+            d2d.configure_frame(ctx);
+
+            let yellow = 0xFFFFD000;
+            d2d.draw_border(ctx, 640, 360, 4, yellow)?;
+
+            let style = TextRenderStyle {
+                font_size: 28,
+                font_face: "Segoe UI".to_string(),
+                font_style: 1,
+                color: 0xFFFFFFFF,
+                outline1_size: 2,
+                outline1_color: 0xFF000000,
+                outline2_size: 0,
+                outline2_color: 0xFF000000,
+                shadow_enabled: true,
+                shadow_color: 0xC0000000,
+                shadow_offset_x: 2,
+                shadow_offset_y: 2,
+            };
+            d2d.draw_text(
+                ctx,
+                "D2DRenderer ▸ DComp 결합 OK",
+                20.0,
+                300.0,
+                600.0,
+                40.0,
+                &style,
+            )?;
+            Ok(())
+        })?;
 
         renderer.end_draw_and_present(sync_interval)?;
         Ok(())

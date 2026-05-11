@@ -25,7 +25,7 @@ pub struct CompositionRenderer {
 }
 
 impl CompositionRenderer {
-    pub fn new(hwnd: HWND) -> Result<Self> {
+    pub fn new(hwnd: HWND, d2d_factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
             let mut d3d_device: Option<ID3D11Device> = None;
             D3D11CreateDevice(
@@ -70,8 +70,6 @@ impl CompositionRenderer {
                 None,
             )?;
 
-            let d2d_factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
             let d2d_context =
                 d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;

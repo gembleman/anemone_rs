@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use windows::{
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
+        Foundation::*,
+        Graphics::Gdi::{ClientToScreen, HBRUSH, UpdateWindow},
+        System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
     core::*,
@@ -19,13 +21,14 @@ use crate::constants::{
     WM_DEFERRED_CLIPBOARD, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
 };
 use crate::d2d::D2DRenderer;
+use crate::d2d_composition::CompositionRenderer;
 use crate::dialogs::{BacklogDialog, LogEntry, SettingsDialog, TranslateDialog, add_to_backlog};
 use crate::hotkey::HotkeyManager;
 use crate::magnetic::MagneticManager;
 use crate::menu::{self, ContextMenu};
 use crate::translation::{request_translation, take_response};
 use crate::tray::{self, TrayIcon};
-use crate::window::{self, DoubleBuffer, TextRenderStyle};
+use crate::window::{self, TextRenderStyle};
 
 const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
 const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
@@ -35,7 +38,6 @@ pub struct App {
     hwnd: HWND,
     width: i32,
     height: i32,
-    buffer: Option<DoubleBuffer>,
     config: Rc<RefCell<Config>>,
     tray: TrayIcon,
     menu: ContextMenu,
@@ -48,6 +50,7 @@ pub struct App {
     magnetic: Option<MagneticManager>,
     current_text: String,
     d2d_renderer: Option<D2DRenderer>,
+    composition: Option<CompositionRenderer>,
     pending_original_text: Option<String>,
 }
 
@@ -79,7 +82,7 @@ impl App {
             )?;
 
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 CLASS_NAME,
                 WINDOW_TITLE,
                 WS_POPUP,
@@ -104,7 +107,6 @@ impl App {
                 hwnd,
                 width: INITIAL_WINDOW_WIDTH,
                 height: INITIAL_WINDOW_HEIGHT,
-                buffer: None,
                 config,
                 tray: TrayIcon::new(),
                 menu: ContextMenu::new()?,
@@ -117,6 +119,7 @@ impl App {
                 magnetic: None,
                 current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
                 d2d_renderer: Some(d2d_renderer),
+                composition: None,
                 pending_original_text: None,
             }));
 
@@ -127,10 +130,6 @@ impl App {
             let should_start_clipboard = {
                 let mut app_ref = app.borrow_mut();
 
-                let hdc = GetDC(Some(hwnd));
-                app_ref.buffer = Some(DoubleBuffer::new(hdc, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_HEIGHT)?);
-                ReleaseDC(Some(hwnd), hdc);
-
                 app_ref.tray.create(hwnd, 0)?;
 
                 let mut hotkey = HotkeyManager::new(hwnd);
@@ -138,12 +137,6 @@ impl App {
                     tracing::warn!("Failed to register hotkeys: {e}");
                 }
                 app_ref.hotkey = Some(hotkey);
-
-                app_ref.paint()?;
-
-                if let Some(iters) = crate::bench::paint_bench_iters() {
-                    app_ref.run_paint_bench(iters);
-                }
 
                 app_ref.config.borrow().clipboard_watch
             };
@@ -155,6 +148,16 @@ impl App {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = UpdateWindow(hwnd);
 
+            {
+                let mut app_ref = app.borrow_mut();
+                if let Err(e) = app_ref.paint() {
+                    tracing::warn!("initial paint failed: {e}");
+                }
+                if let Some(iters) = crate::bench::paint_bench_iters() {
+                    app_ref.run_paint_bench(iters);
+                }
+            }
+
             let mut msg: MSG = zeroed();
             while GetMessageW(&mut msg, None, 0, 0).into() {
                 let _ = TranslateMessage(&msg);
@@ -164,6 +167,7 @@ impl App {
             APP.with(|cell| {
                 *cell.borrow_mut() = None;
             });
+            crate::translation::shutdown();
 
             Ok(())
         }
@@ -195,10 +199,22 @@ impl App {
     }
 
     fn paint(&mut self) -> Result<()> {
-        let buffer = match &mut self.buffer {
-            Some(b) => b,
-            None => return Ok(()),
-        };
+        if self.composition.is_none() {
+            let Some(d2d_renderer) = self.d2d_renderer.as_ref() else {
+                tracing::warn!("paint: d2d_renderer 미초기화 — 합성 렌더러 부착 보류");
+                return Ok(());
+            };
+            match CompositionRenderer::new(self.hwnd, d2d_renderer.factory()) {
+                Ok(c) => {
+                    tracing::info!("DComp composition renderer initialized");
+                    self.composition = Some(c);
+                }
+                Err(e) => {
+                    tracing::error!("CompositionRenderer init failed: {e}");
+                    return Ok(());
+                }
+            }
+        }
 
         let cfg = self.config.borrow();
 
@@ -228,47 +244,47 @@ impl App {
 
         drop(cfg);
 
-        if let Some(ref mut renderer) = self.d2d_renderer {
-            if let Err(e) = renderer.bind_dc(buffer.hdc(), buffer.width, buffer.height) {
-                tracing::error!("D2D bind_dc failed: {e}");
-                return Ok(());
-            }
+        let composition = match self.composition.as_ref() {
+            Some(c) => c,
+            None => return Ok(()),
+        };
+        let renderer = match self.d2d_renderer.as_mut() {
+            Some(r) => r,
+            None => return Ok(()),
+        };
 
-            renderer.begin_draw();
+        let ctx = composition.begin_draw();
 
-            if background_visible {
-                renderer.clear(background_color);
-            } else {
-                renderer.clear(TRANSPARENT_ALPHA);
-            }
+        renderer.configure_frame(ctx);
 
-            if border_visible {
-                if let Err(e) = renderer.draw_border(border_width, border_color) {
-                    tracing::error!("D2D draw_border failed: {e}");
-                }
-            }
+        let clear_color = if background_visible { background_color } else { TRANSPARENT_ALPHA };
+        renderer.clear(ctx, clear_color);
 
-            if !self.current_text.is_empty() {
-                let max_width = (buffer.width - margin_x * 2) as f32;
-                let max_height = (buffer.height - margin_y * 2) as f32;
-                if let Err(e) = renderer.draw_text(
-                    &self.current_text,
-                    margin_x as f32,
-                    margin_y as f32,
-                    max_width,
-                    max_height,
-                    &render_style,
-                ) {
-                    tracing::error!("D2D draw_text failed: {e}");
-                }
-            }
+        if border_visible
+            && let Err(e) = renderer.draw_border(ctx, self.width, self.height, border_width, border_color)
+        {
+            tracing::error!("D2D draw_border failed: {e}");
+        }
 
-            if let Err(e) = renderer.end_draw() {
-                tracing::error!("D2D end_draw failed: {e}");
+        if !self.current_text.is_empty() {
+            let max_width = (self.width - margin_x * 2) as f32;
+            let max_height = (self.height - margin_y * 2) as f32;
+            if let Err(e) = renderer.draw_text(
+                ctx,
+                &self.current_text,
+                margin_x as f32,
+                margin_y as f32,
+                max_width,
+                max_height,
+                &render_style,
+            ) {
+                tracing::error!("D2D draw_text failed: {e}");
             }
         }
 
-        window::update_layered_window(self.hwnd, buffer)?;
+        if let Err(e) = composition.end_draw_and_present(0) {
+            tracing::error!("DComp end_draw_and_present failed: {e}");
+        }
 
         Ok(())
     }
@@ -303,10 +319,10 @@ impl App {
         self.width = width;
         self.height = height;
 
-        unsafe {
-            let hdc = GetDC(Some(self.hwnd));
-            self.buffer = Some(DoubleBuffer::new(hdc, width, height)?);
-            ReleaseDC(Some(self.hwnd), hdc);
+        if let Some(composition) = self.composition.as_mut()
+            && let Err(e) = composition.resize(width as u32, height as u32)
+        {
+            tracing::error!("CompositionRenderer.resize failed: {e}");
         }
 
         self.paint()
@@ -383,8 +399,8 @@ impl App {
                 self.paint()?;
             }
             menu::id::EXIT => unsafe {
-                if let Err(e) = DestroyWindow(self.hwnd) {
-                    tracing::error!("DestroyWindow failed: {e}");
+                if let Err(e) = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) {
+                    tracing::error!("PostMessageW(WM_CLOSE) failed: {e}");
                 }
             },
             _ => {}
@@ -686,9 +702,6 @@ impl App {
                 }
 
                 WM_DISPLAYCHANGE => {
-                    if let Some(ref mut renderer) = self.d2d_renderer {
-                        renderer.invalidate_target();
-                    }
                     if let Err(e) = self.paint() {
                         tracing::warn!("paint failed on display change: {e}");
                     }
@@ -709,12 +722,6 @@ impl App {
                             h,
                             SWP_NOZORDER | SWP_NOACTIVATE,
                         );
-                    }
-                    if let Some(ref mut renderer) = self.d2d_renderer {
-                        renderer.invalidate_target();
-                    }
-                    if let Err(e) = self.paint() {
-                        tracing::warn!("paint failed on DPI change: {e}");
                     }
                     Some(LRESULT(0))
                 }
@@ -844,6 +851,15 @@ impl App {
             } else if let Ok(mut app_ref) = app.try_borrow_mut() {
                 if let Some(result) = unsafe { app_ref.dispatch_message(hwnd, msg, wparam, lparam) } {
                     return result;
+                }
+            } else {
+                if msg == WM_DESTROY {
+                    tracing::warn!(
+                        "WM_DESTROY arrived during wndproc reentry (App borrowed) — \
+                         posting quit directly"
+                    );
+                    unsafe { PostQuitMessage(0) };
+                    return LRESULT(0);
                 }
             }
         }
