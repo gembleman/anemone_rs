@@ -171,11 +171,28 @@ impl IDWriteTextRenderer_Impl for OutlineTextRenderer_Impl {
     }
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct TextLayoutKey {
+    text: String,
+    font_face: String,
+    font_size: i32,
+    font_style: u8,
+    max_width_bits: u32,
+    max_height_bits: u32,
+}
+
+struct TextLayoutCache {
+    key: TextLayoutKey,
+    layout: IDWriteTextLayout,
+    outline: Option<ID2D1PathGeometry>,
+}
+
 pub struct D2DRenderer {
     d2d_factory: ID2D1Factory1,
     dwrite_factory: IDWriteFactory,
     brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
     stroke_style: Option<ID2D1StrokeStyle>,
+    text_cache: Option<TextLayoutCache>,
 }
 
 impl D2DRenderer {
@@ -204,6 +221,7 @@ impl D2DRenderer {
                 dwrite_factory,
                 brush_cache: HashMap::new(),
                 stroke_style: Some(stroke_style),
+                text_cache: None,
             })
         }
     }
@@ -233,7 +251,82 @@ impl D2DRenderer {
         Ok(brush)
     }
 
-    fn create_text_layout(
+    fn make_text_key(
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> TextLayoutKey {
+        TextLayoutKey {
+            text: text.to_string(),
+            font_face: style.font_face.clone(),
+            font_size: style.font_size,
+            font_style: style.font_style,
+            max_width_bits: max_width.to_bits(),
+            max_height_bits: max_height.to_bits(),
+        }
+    }
+
+    fn get_or_create_layout(
+        &mut self,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<IDWriteTextLayout> {
+        let key = Self::make_text_key(text, style, max_width, max_height);
+        if let Some(c) = &self.text_cache
+            && c.key == key
+        {
+            return Ok(c.layout.clone());
+        }
+        let layout = self.create_text_layout_uncached(text, style, max_width, max_height)?;
+        self.text_cache = Some(TextLayoutCache {
+            key,
+            layout: layout.clone(),
+            outline: None,
+        });
+        Ok(layout)
+    }
+
+    fn get_or_create_outline_geometry(
+        &mut self,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<ID2D1PathGeometry> {
+        let _ = self.get_or_create_layout(text, style, max_width, max_height)?;
+
+        if let Some(c) = &self.text_cache
+            && let Some(g) = &c.outline
+        {
+            return Ok(g.clone());
+        }
+
+        let path_geometry: ID2D1PathGeometry = unsafe {
+            let geom: ID2D1PathGeometry = self.d2d_factory.CreatePathGeometry()?.into();
+            let sink = geom.Open()?;
+            let renderer: IDWriteTextRenderer =
+                OutlineTextRenderer::new(self.d2d_factory.clone(), sink.clone()).into();
+            let layout = self
+                .text_cache
+                .as_ref()
+                .expect("text_cache populated by get_or_create_layout")
+                .layout
+                .clone();
+            layout.Draw(None, &renderer, 0.0, 0.0)?;
+            sink.Close()?;
+            geom
+        };
+
+        if let Some(c) = self.text_cache.as_mut() {
+            c.outline = Some(path_geometry.clone());
+        }
+        Ok(path_geometry)
+    }
+
+    fn create_text_layout_uncached(
         &self,
         text: &str,
         style: &TextRenderStyle,
@@ -327,7 +420,7 @@ impl D2DRenderer {
         max_height: f32,
         style: &TextRenderStyle,
     ) -> Result<()> {
-        let text_layout = self.create_text_layout(text, style, max_width, max_height)?;
+        let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
         let outline_total = style.outline1_size + style.outline2_size;
 
         unsafe {
@@ -338,7 +431,10 @@ impl D2DRenderer {
                 if outline_total > 0 {
                     self.draw_text_outline(
                         target,
-                        &text_layout,
+                        text,
+                        style,
+                        max_width,
+                        max_height,
                         shadow_x,
                         shadow_y,
                         outline_total,
@@ -358,7 +454,10 @@ impl D2DRenderer {
             if style.outline2_size > 0 && outline_total > 0 {
                 self.draw_text_outline(
                     target,
-                    &text_layout,
+                    text,
+                    style,
+                    max_width,
+                    max_height,
                     x,
                     y,
                     outline_total,
@@ -369,7 +468,10 @@ impl D2DRenderer {
             if style.outline1_size > 0 {
                 self.draw_text_outline(
                     target,
-                    &text_layout,
+                    text,
+                    style,
+                    max_width,
+                    max_height,
                     x,
                     y,
                     style.outline1_size,
@@ -392,40 +494,38 @@ impl D2DRenderer {
     fn draw_text_outline(
         &mut self,
         target: &ID2D1RenderTarget,
-        text_layout: &IDWriteTextLayout,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
         x: f32,
         y: f32,
         thickness: i32,
         color: u32,
     ) -> Result<()> {
+        let path_geometry =
+            self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
+
         unsafe {
-            let path_geometry: ID2D1PathGeometry =
-                self.d2d_factory.CreatePathGeometry()?.into();
-            let sink = path_geometry.Open()?;
-
-            let renderer: IDWriteTextRenderer =
-                OutlineTextRenderer::new(self.d2d_factory.clone(), sink.clone()).into();
-
-            text_layout.Draw(None, &renderer, x, y)?;
-
-            sink.Close()?;
-
             let brush = self.get_or_create_brush(target, color)?;
+            target.SetTransform(&Matrix3x2::translation(x, y));
+
             target.DrawGeometry(
                 &path_geometry,
                 &brush,
                 thickness as f32 * 2.0,
                 self.stroke_style.as_ref(),
             );
-
             target.FillGeometry(&path_geometry, &brush, None);
+
+            target.SetTransform(&Matrix3x2::identity());
         }
 
         Ok(())
     }
 
     pub fn compute_text_line_rects(
-        &self,
+        &mut self,
         text: &str,
         style: &TextRenderStyle,
         max_width: f32,
@@ -438,7 +538,7 @@ impl D2DRenderer {
             return Ok(Vec::new());
         }
 
-        let layout = self.create_text_layout(text, style, max_width, max_height)?;
+        let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
         let text_len: u32 = text.encode_utf16().count() as u32;
         if text_len == 0 {
             return Ok(Vec::new());
