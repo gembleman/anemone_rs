@@ -9,7 +9,7 @@ use windows::{
     core::*,
 };
 
-use crate::constants::{CB_ADDSTRING, CB_SETCURSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, TCM_INSERTITEMW};
+use crate::constants::{CB_ADDSTRING, CB_SETCURSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY};
 use crate::util::to_wide;
 
 pub fn dialog_font() -> HFONT {
@@ -43,19 +43,6 @@ pub fn dialog_font() -> HFONT {
         hfont
     })
 }
-
-#[repr(C)]
-pub struct TCITEMW {
-    pub mask: u32,
-    pub dw_state: u32,
-    pub dw_state_mask: u32,
-    pub psz_text: *mut u16,
-    pub cch_text_max: i32,
-    pub i_image: i32,
-    pub l_param: isize,
-}
-
-pub const TCIF_TEXT: u32 = 0x0001;
 
 pub unsafe fn register_dialog_class(
     class_name: PCWSTR,
@@ -107,10 +94,24 @@ pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
         let dpi = crate::dpi::dpi_for_window(opts.parent);
         let w = crate::dpi::scale(opts.width, dpi);
         let h = crate::dpi::scale(opts.height, dpi);
-        let cx = GetSystemMetrics(SM_CXSCREEN);
-        let cy = GetSystemMetrics(SM_CYSCREEN);
-        let x = (cx - w) / 2;
-        let y = (cy - h) / 2;
+
+        let monitor = MonitorFromWindow(opts.parent, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let work = if GetMonitorInfoW(monitor, &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            }
+        };
+        let x = work.left + (work.right - work.left - w) / 2;
+        let y = work.top + (work.bottom - work.top - h) / 2;
 
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -695,12 +696,9 @@ pub unsafe fn create_tab_control(
             let mut text_wide = to_wide(tab_text);
             let item = TCITEMW {
                 mask: TCIF_TEXT,
-                dw_state: 0,
-                dw_state_mask: 0,
-                psz_text: text_wide.as_mut_ptr(),
-                cch_text_max: 0,
-                i_image: -1,
-                l_param: 0,
+                pszText: PWSTR(text_wide.as_mut_ptr()),
+                iImage: -1,
+                ..Default::default()
             };
             let _ = SendMessageW(
                 hwnd,

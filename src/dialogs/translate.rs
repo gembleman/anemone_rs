@@ -5,7 +5,9 @@ use windows::{
     Win32::{
         Foundation::*, Graphics::Gdi::*, System::DataExchange::*,
         System::LibraryLoader::GetModuleHandleW, System::Memory::*, UI::Controls::*,
-        UI::Input::KeyboardAndMouse::*, UI::WindowsAndMessaging::*,
+        UI::Input::KeyboardAndMouse::*,
+        UI::Shell::{DefSubclassProc, SetWindowSubclass},
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
@@ -40,6 +42,11 @@ mod ctrl_id {
     pub const COMBO_TARGET_LANG: u16 = 2022;
 }
 
+mod subclass_id {
+    pub const SOURCE_EDIT: usize = 1;
+    pub const DEST_EDIT: usize = 2;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputFormat {
     #[default]
@@ -60,8 +67,6 @@ pub struct TranslateDialog {
     one_go: bool,
     no_linefeed: bool,
     output_format: OutputFormat,
-    original_source_proc: isize,
-    original_dest_proc: isize,
     engine_initialized: bool,
     translation_worker: Option<TranslationWorker>,
     translating: bool,
@@ -94,8 +99,6 @@ impl_dialog! {
             one_go: false,
             no_linefeed: false,
             output_format: OutputFormat::Normal,
-            original_source_proc: 0,
-            original_dest_proc: 0,
             engine_initialized: false,
             translation_worker: Some(translation_worker),
             translating: false,
@@ -165,18 +168,12 @@ impl TranslateDialog {
             let _ = SendMessageW(self.source_edit, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
             let _ = SendMessageW(self.source_edit, EM_SETLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
 
-            #[cfg(target_pointer_width = "64")]
-            {
-                self.original_source_proc = SetWindowLongPtrW(
-                    self.source_edit, GWLP_WNDPROC, Self::edit_subclass_proc as isize,
-                );
-            }
-            #[cfg(target_pointer_width = "32")]
-            {
-                self.original_source_proc = SetWindowLongW(
-                    self.source_edit, GWLP_WNDPROC, Self::edit_subclass_proc as i32,
-                ) as isize;
-            }
+            let _ = SetWindowSubclass(
+                self.source_edit,
+                Some(Self::edit_subclass_proc),
+                subclass_id::SOURCE_EDIT,
+                0,
+            );
 
             self.create_group_box(10, 200, 475, 130, "번역 결과")?;
 
@@ -196,18 +193,12 @@ impl TranslateDialog {
             let _ = SendMessageW(self.dest_edit, WM_SETFONT, Some(WPARAM(hfont.0 as usize)), Some(LPARAM(0)));
             let _ = SendMessageW(self.dest_edit, EM_SETLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
 
-            #[cfg(target_pointer_width = "64")]
-            {
-                self.original_dest_proc = SetWindowLongPtrW(
-                    self.dest_edit, GWLP_WNDPROC, Self::edit_subclass_proc as isize,
-                );
-            }
-            #[cfg(target_pointer_width = "32")]
-            {
-                self.original_dest_proc = SetWindowLongW(
-                    self.dest_edit, GWLP_WNDPROC, Self::edit_subclass_proc as i32,
-                ) as isize;
-            }
+            let _ = SetWindowSubclass(
+                self.dest_edit,
+                Some(Self::edit_subclass_proc),
+                subclass_id::DEST_EDIT,
+                0,
+            );
 
             self.create_group_box(10, 335, 230, 90, "옵션")?;
 
@@ -281,38 +272,18 @@ impl TranslateDialog {
 
     unsafe extern "system" fn edit_subclass_proc(
         hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM,
+        _uid_subclass: usize, _ref_data: usize,
     ) -> LRESULT {
         unsafe {
-            if msg == WM_KEYDOWN {
-                if wparam.0 == 'A' as usize {
-                    let ctrl_pressed = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-                    if ctrl_pressed {
-                        let _ = SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
-                        return LRESULT(0);
-                    }
-                }
+            if msg == WM_KEYDOWN
+                && wparam.0 == 'A' as usize
+                && (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
+            {
+                let _ = SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                return LRESULT(0);
             }
 
-            let original_proc = TRANSLATE_INSTANCE.with(|cell| {
-                let Ok(guard) = cell.try_borrow() else { return 0; };
-                if let Some(ref dialog) = *guard {
-                    if let Ok(dialog_ref) = dialog.try_borrow() {
-                        if hwnd == dialog_ref.source_edit {
-                            return dialog_ref.original_source_proc;
-                        } else if hwnd == dialog_ref.dest_edit {
-                            return dialog_ref.original_dest_proc;
-                        }
-                    }
-                }
-                0
-            });
-
-            if original_proc != 0 {
-                let proc: WNDPROC = std::mem::transmute(original_proc);
-                return CallWindowProcW(proc, hwnd, msg, wparam, lparam);
-            }
-
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+            DefSubclassProc(hwnd, msg, wparam, lparam)
         }
     }
 

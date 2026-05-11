@@ -59,7 +59,7 @@ impl FontResult {
         }
     }
 
-    pub fn to_logfont(&self, hdc: HDC) -> LOGFONTW {
+    pub fn to_logfont(&self, hwnd: HWND) -> LOGFONTW {
         let mut lf: LOGFONTW = unsafe { zeroed() };
 
         let face_utf16: Vec<u16> = self.face_name.encode_utf16().collect();
@@ -69,10 +69,8 @@ impl FontResult {
         lf.lfWeight = if self.style.bold { 700 } else { 400 };
         lf.lfItalic = if self.style.italic { 1 } else { 0 };
 
-        lf.lfHeight = unsafe {
-            let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSY);
-            -((self.point_size * dpi) / 72)
-        };
+        let dpi = crate::dpi::dpi_for_window(hwnd) as i32;
+        lf.lfHeight = -((self.point_size * dpi) / 72);
 
         lf
     }
@@ -110,14 +108,12 @@ impl FontDialog {
             lf.lfWeight = if config.initial_style.bold { 700 } else { 400 };
             lf.lfItalic = if config.initial_style.italic { 1 } else { 0 };
 
-            let hdc = GetDC(Some(hwnd));
             if config.initial_point_size > 0 {
-                let dpi = GetDeviceCaps(Some(hdc), LOGPIXELSY);
+                let dpi = crate::dpi::dpi_for_window(hwnd) as i32;
                 lf.lfHeight = -((config.initial_point_size * dpi) / 72);
             } else {
                 lf.lfHeight = -16;
             }
-            ReleaseDC(Some(hwnd), hdc);
 
             let mut cf: CHOOSEFONTW = zeroed();
             cf.lStructSize = std::mem::size_of::<CHOOSEFONTW>() as u32;

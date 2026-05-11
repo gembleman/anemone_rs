@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
+    System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
     UI::WindowsAndMessaging::PostMessageW,
 };
 
@@ -17,7 +18,28 @@ use crate::constants::{
 use crate::util::to_wide;
 use super::file_trans::{FileTransJobData, WriteType};
 
+struct SleepBlocker;
+
+impl SleepBlocker {
+    fn new() -> Self {
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        }
+        Self
+    }
+}
+
+impl Drop for SleepBlocker {
+    fn drop(&mut self) {
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+}
+
 pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
+    let _sleep_guard = SleepBlocker::new();
+
     let progress_hwnd = HWND(job_data.progress_hwnd as *mut std::ffi::c_void);
 
     if job_data.input_files.len() != job_data.output_files.len() {

@@ -407,117 +407,17 @@ impl SettingsDialog {
     }
 
     fn browse_folder_with_title(&self, title: &str) -> Option<String> {
-        use windows::Win32::System::Com::{
-            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-        };
-        use windows::Win32::UI::Shell::{
-            FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SIGDN_FILESYSPATH,
-        };
-
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-
-            let result = {
-                let dialog: IFileOpenDialog =
-                    match CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) {
-                        Ok(d) => d,
-                        Err(e) => {
-                            tracing::warn!("CoCreateInstance(FileOpenDialog) failed: {e}");
-                            return None;
-                        }
-                    };
-
-                if let Err(e) = dialog.SetOptions(FOS_PICKFOLDERS) {
-                    tracing::warn!("SetOptions failed: {e}");
-                }
-                let title_wide = to_wide(title);
-                if let Err(e) = dialog.SetTitle(PCWSTR(title_wide.as_ptr())) {
-                    tracing::warn!("SetTitle failed: {e}");
-                }
-
-                if dialog.Show(Some(self.hwnd)).is_err() {
-                    return None;
-                }
-
-                let item: IShellItem = match dialog.GetResult() {
-                    Ok(i) => i,
-                    Err(_) => return None,
-                };
-
-                let path_ptr = match item.GetDisplayName(SIGDN_FILESYSPATH) {
-                    Ok(p) => p,
-                    Err(_) => return None,
-                };
-
-                let path = path_ptr.to_string().inspect_err(|e| tracing::warn!("Path conversion failed: {e}")).ok();
-                windows::Win32::System::Com::CoTaskMemFree(Some(path_ptr.0 as *const _));
-                path
-            };
-
-            CoUninitialize();
-            result
-        }
+        crate::dialogs::file_dialog::pick_folder(self.hwnd, title)
+            .map(|p| p.to_string_lossy().into_owned())
     }
 
     fn browse_dll_file(&self, title: &str) -> Option<String> {
-        use windows::Win32::System::Com::{
-            CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-        };
-        use windows::Win32::UI::Shell::{
-            FileOpenDialog, IFileOpenDialog, IShellItem, SIGDN_FILESYSPATH,
-        };
-        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-
-            let result = {
-                let dialog: IFileOpenDialog =
-                    match CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) {
-                        Ok(d) => d,
-                        Err(e) => {
-                            tracing::warn!("CoCreateInstance(FileOpenDialog) failed: {e}");
-                            return None;
-                        }
-                    };
-
-                let title_wide = to_wide(title);
-                if let Err(e) = dialog.SetTitle(PCWSTR(title_wide.as_ptr())) {
-                    tracing::warn!("SetTitle failed: {e}");
-                }
-
-                let filter_name = to_wide("DLL 파일");
-                let filter_spec = to_wide("*.dll");
-                let filters = [COMDLG_FILTERSPEC {
-                    pszName: PCWSTR(filter_name.as_ptr()),
-                    pszSpec: PCWSTR(filter_spec.as_ptr()),
-                }];
-                if let Err(e) = dialog.SetFileTypes(&filters) {
-                    tracing::warn!("SetFileTypes failed: {e}");
-                }
-
-                if dialog.Show(Some(self.hwnd)).is_err() {
-                    return None;
-                }
-
-                let item: IShellItem = match dialog.GetResult() {
-                    Ok(i) => i,
-                    Err(_) => return None,
-                };
-
-                let path_ptr = match item.GetDisplayName(SIGDN_FILESYSPATH) {
-                    Ok(p) => p,
-                    Err(_) => return None,
-                };
-
-                let path = path_ptr.to_string().inspect_err(|e| tracing::warn!("Path conversion failed: {e}")).ok();
-                windows::Win32::System::Com::CoTaskMemFree(Some(path_ptr.0 as *const _));
-                path
-            };
-
-            CoUninitialize();
-            result
-        }
+        let filters = [crate::dialogs::file_dialog::FileFilter {
+            name: "DLL 파일",
+            spec: "*.dll",
+        }];
+        crate::dialogs::file_dialog::open_file(self.hwnd, title, &filters)
+            .map(|p| p.to_string_lossy().into_owned())
     }
 
     fn handle_edit_killfocus(&mut self, ctrl_id: u16) {

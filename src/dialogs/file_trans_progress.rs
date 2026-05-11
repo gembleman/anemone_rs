@@ -4,8 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::{
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::Controls::*,
-        UI::Input::KeyboardAndMouse::EnableWindow, UI::WindowsAndMessaging::*,
+        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
+        System::Com::{CLSCTX_ALL, CoCreateInstance},
+        UI::Controls::*, UI::Input::KeyboardAndMouse::EnableWindow,
+        UI::Shell::{
+            ITaskbarList3, TBPF_ERROR, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
+        },
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
@@ -51,6 +56,7 @@ pub struct FileTransProgressDialog {
     total_text: HWND,
     cancel_btn: HWND,
     state: ProgressState,
+    taskbar: Option<ITaskbarList3>,
 }
 
 thread_local! {
@@ -75,6 +81,24 @@ impl FileTransProgressDialog {
                 extra_style: WINDOW_STYLE::default(),
             })?;
 
+            let taskbar: Option<ITaskbarList3> =
+                match CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
+                    Ok(t) => match t.HrInit() {
+                        Ok(()) => {
+                            let _ = t.SetProgressState(parent_hwnd, TBPF_NORMAL);
+                            Some(t)
+                        }
+                        Err(e) => {
+                            tracing::warn!("ITaskbarList3::HrInit failed: {e}");
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!("CoCreateInstance(TaskbarList) failed: {e}");
+                        None
+                    }
+                };
+
             let mut dialog = Box::new(FileTransProgressDialog {
                 hwnd,
                 parent_hwnd,
@@ -92,6 +116,7 @@ impl FileTransProgressDialog {
                     current_line: 0,
                     list_size: 0,
                 },
+                taskbar,
             });
 
             dialog.create_controls()?;
@@ -330,11 +355,25 @@ impl FileTransProgressDialog {
                         self.state.current_line, self.state.total_lines
                     );
                     Self::set_text(self.total_text, &text);
+
+                    if let Some(ref tb) = self.taskbar {
+                        if self.state.total_lines > 0 {
+                            let _ = tb.SetProgressValue(
+                                self.parent_hwnd,
+                                self.state.current_line.max(0) as u64,
+                                self.state.total_lines as u64,
+                            );
+                        }
+                    }
                 }
                 WM_PROGRESS_COMPLETE => {
                     Self::set_text(self.name_text, "완료!");
                     Self::set_text(self.progress_text, "번역 완료");
                     let _ = EnableWindow(self.cancel_btn, false);
+
+                    if let Some(ref tb) = self.taskbar {
+                        let _ = tb.SetProgressState(self.parent_hwnd, TBPF_NOPROGRESS);
+                    }
 
                     let _ = MessageBoxW(
                         Some(self.hwnd),
@@ -361,6 +400,10 @@ impl FileTransProgressDialog {
                     Self::set_text(self.name_text, "오류 발생");
                     let _ = EnableWindow(self.cancel_btn, false);
 
+                    if let Some(ref tb) = self.taskbar {
+                        let _ = tb.SetProgressState(self.parent_hwnd, TBPF_ERROR);
+                    }
+
                     let msg_wide = to_wide(&error_msg);
                     let _ = MessageBoxW(
                         Some(self.hwnd),
@@ -381,6 +424,9 @@ impl FileTransProgressDialog {
         unsafe {
             let _ = EnableWindow(self.cancel_btn, false);
             Self::set_text(self.progress_text, "취소 중...");
+            if let Some(ref tb) = self.taskbar {
+                let _ = tb.SetProgressState(self.parent_hwnd, TBPF_PAUSED);
+            }
         }
     }
 
@@ -424,6 +470,11 @@ impl FileTransProgressDialog {
                 WM_DESTROY => {
                     PROGRESS_INSTANCE.with(|cell| {
                         if let Ok(mut guard) = cell.try_borrow_mut() {
+                            if let Some(ref dialog) = *guard {
+                                if let Some(ref tb) = dialog.taskbar {
+                                    let _ = tb.SetProgressState(dialog.parent_hwnd, TBPF_NOPROGRESS);
+                                }
+                            }
                             *guard = None;
                         }
                     });

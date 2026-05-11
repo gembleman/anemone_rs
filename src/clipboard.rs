@@ -2,14 +2,12 @@ use windows::Win32::{
     Foundation::*,
     System::DataExchange::*,
     System::Memory::{GlobalLock, GlobalUnlock},
-    UI::WindowsAndMessaging::*,
 };
 
 use crate::constants::CF_UNICODETEXT;
 
 pub struct ClipboardWatcher {
     hwnd: HWND,
-    next_viewer: HWND,
     watching: bool,
     ignore_next: bool,
 }
@@ -18,7 +16,6 @@ impl ClipboardWatcher {
     pub fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
-            next_viewer: HWND::default(),
             watching: false,
             ignore_next: false,
         }
@@ -27,9 +24,10 @@ impl ClipboardWatcher {
     pub fn start(&mut self) {
         if !self.watching {
             unsafe {
-                self.next_viewer = SetClipboardViewer(self.hwnd)
-                    .inspect_err(|e| tracing::warn!("SetClipboardViewer failed: {e}"))
-                    .unwrap_or_default();
+                if let Err(e) = AddClipboardFormatListener(self.hwnd) {
+                    tracing::warn!("AddClipboardFormatListener failed: {e}");
+                    return;
+                }
             }
             self.watching = true;
             self.ignore_next = true;
@@ -39,9 +37,8 @@ impl ClipboardWatcher {
     pub fn stop(&mut self) {
         if self.watching {
             unsafe {
-                let _ = ChangeClipboardChain(self.hwnd, self.next_viewer);
+                let _ = RemoveClipboardFormatListener(self.hwnd);
             }
-            self.next_viewer = HWND::default();
             self.watching = false;
         }
     }
@@ -55,42 +52,12 @@ impl ClipboardWatcher {
         self.watching
     }
 
-    pub fn on_draw_clipboard(&mut self) -> Option<String> {
-        if !self.next_viewer.is_invalid() {
-            unsafe {
-                let _ = SendMessageW(
-                    self.next_viewer,
-                    WM_DRAWCLIPBOARD,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(0)),
-                );
-            }
-        }
-
+    pub fn on_clipboard_update(&mut self) -> Option<String> {
         if self.ignore_next {
             self.ignore_next = false;
             return None;
         }
-
         self.get_text()
-    }
-
-    pub fn on_change_chain(&mut self, wparam: WPARAM, lparam: LPARAM) {
-        let removed = HWND(wparam.0 as *mut _);
-        let next = HWND(lparam.0 as *mut _);
-
-        if removed == self.next_viewer {
-            self.next_viewer = next;
-        } else if !self.next_viewer.is_invalid() {
-            unsafe {
-                let _ = SendMessageW(
-                    self.next_viewer,
-                    WM_CHANGECBCHAIN,
-                    Some(wparam),
-                    Some(lparam),
-                );
-            }
-        }
     }
 
     pub fn get_text(&self) -> Option<String> {
