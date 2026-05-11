@@ -582,6 +582,12 @@ pub trait Dialog: Sized + 'static {
         None
     }
 
+    fn on_orphan_message(_msg: u32, _w: WPARAM, _l: LPARAM) {}
+
+    fn use_parent_centered() -> bool {
+        false
+    }
+
     fn show(parent: HWND, params: Self::Params) -> Result<HWND> {
         let opts = DialogWindowOptions {
             class_name: Self::CLASS_NAME,
@@ -594,7 +600,11 @@ pub trait Dialog: Sized + 'static {
 
         let hwnd = unsafe {
             register_dialog_class(opts.class_name, Self::wndproc_thunk)?;
-            create_dialog_window(&opts)?
+            if Self::use_parent_centered() {
+                create_dialog_window_centered_on_parent(&opts)?
+            } else {
+                create_dialog_window(&opts)?
+            }
         };
 
         let this = Self::init(hwnd, parent, params);
@@ -666,6 +676,8 @@ pub trait Dialog: Sized + 'static {
                     }
                     _ => {}
                 }
+            } else {
+                Self::on_orphan_message(msg, wparam, lparam);
             }
 
             DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -680,130 +692,6 @@ macro_rules! define_dialog_instance {
             #[allow(non_upper_case_globals)]
             static $name: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<$Dialog>>>>
                 = const { std::cell::RefCell::new(None) };
-        }
-    };
-}
-
-#[macro_export]
-macro_rules! impl_dialog {
-    (
-        dialog: $Dialog:ident,
-        instance: $INSTANCE:ident,
-        class_name: $class_name:expr,
-        title: $title:expr,
-        width: $width:expr,
-        height: $height:expr,
-        extra_style: $extra_style:expr,
-        params: ($parent_ident:ident : $parent_type:ty $(, $param_name:ident : $param_type:ty)*),
-        init: |$hwnd_arg:ident, $parent_arg:ident $(, $init_param:ident)*| $init_body:expr,
-    ) => {
-        thread_local! {
-            static $INSTANCE: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<$Dialog>>>> = const { std::cell::RefCell::new(None) };
-        }
-
-        #[allow(dead_code)]
-        impl $Dialog {
-            pub fn show($parent_arg: $parent_type $(, $param_name: $param_type)*) -> windows::core::Result<windows::Win32::Foundation::HWND> {
-                Self::show_impl($parent_arg $(, $param_name)*)
-            }
-
-            fn show_impl($parent_arg: $parent_type $(, $param_name: $param_type)*) -> windows::core::Result<windows::Win32::Foundation::HWND> {
-                use $crate::dialogs::helpers::{self, DialogWindowOptions};
-
-                let opts = DialogWindowOptions {
-                    class_name: $class_name,
-                    title: $title,
-                    width: $width,
-                    height: $height,
-                    parent: $parent_arg,
-                    extra_style: $extra_style,
-                };
-                let wndproc_fn = Self::wndproc;
-
-                let $hwnd_arg = unsafe {
-                    helpers::register_dialog_class(opts.class_name, wndproc_fn)?;
-                    helpers::create_dialog_window(&opts)?
-                };
-
-                let dialog = std::rc::Rc::new(std::cell::RefCell::new($init_body));
-
-                $INSTANCE.with(|cell| {
-                    *cell.borrow_mut() = Some(dialog.clone());
-                });
-
-                dialog.borrow_mut().create_controls()?;
-
-                let __hwnd_for_show = $hwnd_arg;
-                unsafe {
-                    helpers::show_dialog_window(__hwnd_for_show);
-                }
-
-                Ok($hwnd_arg)
-            }
-
-            unsafe extern "system" fn wndproc(
-                hwnd: windows::Win32::Foundation::HWND,
-                msg: u32,
-                wparam: windows::Win32::Foundation::WPARAM,
-                lparam: windows::Win32::Foundation::LPARAM,
-            ) -> windows::Win32::Foundation::LRESULT {
-                unsafe {
-                    use windows::Win32::Foundation::{WPARAM, LPARAM, LRESULT};
-                    use windows::Win32::UI::WindowsAndMessaging::*;
-
-                    let instance = $INSTANCE.with(|cell| {
-                        let Ok(guard) = cell.try_borrow() else { return None; };
-                        guard.clone()
-                    });
-
-                    if let Some(dialog) = instance {
-                        if let Ok(mut d) = dialog.try_borrow_mut() {
-                            if let Some(result) = d.handle_message(msg, wparam, lparam) {
-                                return result;
-                            }
-                        }
-
-                        match msg {
-                            WM_COMMAND => {
-                                let id = (wparam.0 & 0xFFFF) as u16;
-                                let notify_code = ((wparam.0 >> 16) & 0xFFFF) as u32;
-                                if let Ok(mut d) = dialog.try_borrow_mut() {
-                                    d.handle_command(id, notify_code);
-                                }
-                                return LRESULT(0);
-                            }
-
-                            WM_CLOSE => {
-                                let _ = DestroyWindow(hwnd);
-                                return LRESULT(0);
-                            }
-
-                            WM_DESTROY => {
-                                $INSTANCE.with(|cell| {
-                                    if let Ok(mut guard) = cell.try_borrow_mut() {
-                                        *guard = None;
-                                    }
-                                });
-                                return LRESULT(0);
-                            }
-
-                            WM_LBUTTONDOWN => {
-                                let _ = SendMessageW(
-                                    hwnd,
-                                    WM_NCLBUTTONDOWN,
-                                    Some(WPARAM(HTCAPTION as usize)),
-                                    Some(LPARAM(0)),
-                                );
-                                return LRESULT(0);
-                            }
-
-                            _ => {}
-                        }
-                    }
-
-                    DefWindowProcW(hwnd, msg, wparam, lparam)
-                }
-            }
         }
     };
 }

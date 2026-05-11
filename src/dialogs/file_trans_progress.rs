@@ -1,12 +1,12 @@
-use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::{
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
+        Foundation::*,
         System::Com::{CLSCTX_ALL, CoCreateInstance},
-        UI::Controls::*, UI::Input::KeyboardAndMouse::EnableWindow,
+        UI::Controls::*,
+        UI::Input::KeyboardAndMouse::EnableWindow,
         UI::Shell::{
             ITaskbarList3, TBPF_ERROR, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
         },
@@ -20,9 +20,9 @@ use crate::constants::{
     WM_PROGRESS_LIST_SIZE, WM_PROGRESS_NAME, WM_PROGRESS_TOTAL_COUNT, WM_PROGRESS_TOTAL_SIZE,
     WM_PROGRESS_UPDATE,
 };
-use windows::Win32::System::SystemServices::SS_LEFT;
+use crate::define_dialog_instance;
 use crate::util::to_wide;
-use super::helpers::{self, DialogWindowOptions};
+use super::helpers::{Dialog, DialogControls};
 
 mod ctrl_id {
     pub const NAME_TEXT: u16 = 5001;
@@ -33,7 +33,6 @@ mod ctrl_id {
     pub const BTN_CANCEL: u16 = 5010;
 }
 
-const PROGRESS_CLASS_NAME: PCWSTR = w!("AnemoneFileTransProgressClass");
 const PROGRESS_WIDTH: i32 = 450;
 const PROGRESS_HEIGHT: i32 = 200;
 
@@ -59,217 +58,155 @@ pub struct FileTransProgressDialog {
     taskbar: Option<ITaskbarList3>,
 }
 
-thread_local! {
-    static PROGRESS_INSTANCE: RefCell<Option<Box<FileTransProgressDialog>>> = const { RefCell::new(None) };
+impl DialogControls for FileTransProgressDialog {
+    fn dialog_hwnd(&self) -> HWND {
+        self.hwnd
+    }
 }
 
-impl FileTransProgressDialog {
-    pub fn show(parent_hwnd: HWND, cancel_token: Arc<AtomicBool>) -> Result<HWND> {
-        unsafe { Self::show_impl(parent_hwnd, cancel_token) }
+define_dialog_instance!(PROGRESS_INSTANCE: FileTransProgressDialog);
+
+impl Dialog for FileTransProgressDialog {
+    type Params = Arc<AtomicBool>;
+
+    const CLASS_NAME: PCWSTR = w!("AnemoneFileTransProgressClass");
+    const TITLE: PCWSTR = w!("파일 번역 진행 중");
+    const WIDTH: i32 = PROGRESS_WIDTH;
+    const HEIGHT: i32 = PROGRESS_HEIGHT;
+    const EXTRA_STYLE: WINDOW_STYLE = WINDOW_STYLE(0);
+
+    fn instance_slot()
+        -> &'static std::thread::LocalKey<
+            std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Self>>>>,
+        > {
+        &PROGRESS_INSTANCE
     }
 
-    unsafe fn show_impl(parent_hwnd: HWND, cancel_token: Arc<AtomicBool>) -> Result<HWND> {
-        unsafe {
-            helpers::register_dialog_class(PROGRESS_CLASS_NAME, Self::wndproc)?;
+    fn use_parent_centered() -> bool {
+        true
+    }
 
-            let hwnd = helpers::create_dialog_window_centered_on_parent(&DialogWindowOptions {
-                class_name: PROGRESS_CLASS_NAME,
-                title: w!("파일 번역 진행 중"),
-                width: PROGRESS_WIDTH,
-                height: PROGRESS_HEIGHT,
-                parent: parent_hwnd,
-                extra_style: WINDOW_STYLE::default(),
-            })?;
-
-            let taskbar: Option<ITaskbarList3> =
-                match CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
-                    Ok(t) => match t.HrInit() {
-                        Ok(()) => {
-                            let _ = t.SetProgressState(parent_hwnd, TBPF_NORMAL);
-                            Some(t)
-                        }
-                        Err(e) => {
-                            tracing::warn!("ITaskbarList3::HrInit failed: {e}");
-                            None
-                        }
-                    },
+    fn init(hwnd: HWND, parent: HWND, cancel_token: Self::Params) -> Self {
+        let taskbar: Option<ITaskbarList3> = unsafe {
+            match CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
+                Ok(t) => match t.HrInit() {
+                    Ok(()) => {
+                        let _ = t.SetProgressState(parent, TBPF_NORMAL);
+                        Some(t)
+                    }
                     Err(e) => {
-                        tracing::warn!("CoCreateInstance(TaskbarList) failed: {e}");
+                        tracing::warn!("ITaskbarList3::HrInit failed: {e}");
                         None
                     }
-                };
-
-            let mut dialog = Box::new(FileTransProgressDialog {
-                hwnd,
-                parent_hwnd,
-                cancel_token,
-                name_text: HWND::default(),
-                progress_bar: HWND::default(),
-                progress_text: HWND::default(),
-                index_text: HWND::default(),
-                total_text: HWND::default(),
-                cancel_btn: HWND::default(),
-                state: ProgressState {
-                    total_files: 0,
-                    current_file_index: 0,
-                    total_lines: 0,
-                    current_line: 0,
-                    list_size: 0,
                 },
-                taskbar,
-            });
-
-            dialog.create_controls()?;
-
-            PROGRESS_INSTANCE.with(|cell| {
-                if let Ok(mut guard) = cell.try_borrow_mut() {
-                    *guard = Some(dialog);
+                Err(e) => {
+                    tracing::warn!("CoCreateInstance(TaskbarList) failed: {e}");
+                    None
                 }
-            });
+            }
+        };
 
-            helpers::show_dialog_window(hwnd);
-
-            Ok(hwnd)
+        FileTransProgressDialog {
+            hwnd,
+            parent_hwnd: parent,
+            cancel_token,
+            name_text: HWND::default(),
+            progress_bar: HWND::default(),
+            progress_text: HWND::default(),
+            index_text: HWND::default(),
+            total_text: HWND::default(),
+            cancel_btn: HWND::default(),
+            state: ProgressState {
+                total_files: 0,
+                current_file_index: 0,
+                total_lines: 0,
+                current_line: 0,
+                list_size: 0,
+            },
+            taskbar,
         }
     }
 
     fn create_controls(&mut self) -> Result<()> {
         unsafe {
-            let hinst = GetModuleHandleW(None)?;
-            let hfont = GetStockObject(DEFAULT_GUI_FONT);
-            let dpi = crate::dpi::dpi_for_window(self.hwnd);
-            let s = |v: i32| crate::dpi::scale(v, dpi);
-
             self.create_group_box(10, 5, 425, 50, "현재 파일")?;
-
-            self.name_text = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                w!("대기 중..."),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
-                s(20),
-                s(25),
-                s(405),
-                s(20),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::NAME_TEXT as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-            let _ = SendMessageW(
-                self.name_text,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
+            self.name_text = self.create_label_with_id(20, 25, 405, 20, ctrl_id::NAME_TEXT, "대기 중...")?;
 
             self.create_group_box(10, 60, 425, 85, "진행률")?;
 
-            self.progress_bar = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("msctls_progress32"),
-                w!(""),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
-                s(20),
-                s(80),
-                s(405),
-                s(20),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::PROGRESS_BAR as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
+            self.progress_bar = self.create_progress_bar(20, 80, 405, 20, ctrl_id::PROGRESS_BAR)?;
 
-            self.progress_text = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                w!("0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
-                s(20),
-                s(105),
-                s(200),
-                s(20),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::PROGRESS_TEXT as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-            let _ = SendMessageW(
-                self.progress_text,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
+            self.progress_text = self.create_label_with_id(20, 105, 200, 20, ctrl_id::PROGRESS_TEXT, "0/0")?;
+            self.index_text = self.create_label_with_id(230, 105, 90, 20, ctrl_id::INDEX_TEXT, "파일: 0/0")?;
+            self.total_text = self.create_label_with_id(330, 105, 95, 20, ctrl_id::TOTAL_TEXT, "전체: 0/0")?;
 
-            self.index_text = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                w!("파일: 0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
-                s(230),
-                s(105),
-                s(90),
-                s(20),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::INDEX_TEXT as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-            let _ = SendMessageW(
-                self.index_text,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            self.total_text = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
-                w!("전체: 0/0"),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SS_LEFT.0),
-                s(330),
-                s(105),
-                s(95),
-                s(20),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::TOTAL_TEXT as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-            let _ = SendMessageW(
-                self.total_text,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
-
-            self.cancel_btn = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                w!("BUTTON"),
-                w!("취소"),
-                WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-                s(175),
-                s(150),
-                s(100),
-                s(30),
-                Some(self.hwnd),
-                Some(HMENU(ctrl_id::BTN_CANCEL as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )?;
-            let _ = SendMessageW(
-                self.cancel_btn,
-                WM_SETFONT,
-                Some(WPARAM(hfont.0 as usize)),
-                Some(LPARAM(0)),
-            );
+            self.cancel_btn = self.create_button(175, 150, 100, 30, ctrl_id::BTN_CANCEL, "취소")?;
 
             Ok(())
         }
     }
 
-    unsafe fn create_group_box(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
-        unsafe { helpers::create_group_box(self.hwnd, x, y, w, h, text) }
+    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
+        if cmd == ctrl_id::BTN_CANCEL {
+            self.handle_cancel();
+        }
+    }
+
+    fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        if (WM_PROGRESS_TOTAL_SIZE..=WM_PROGRESS_ERROR).contains(&msg) {
+            self.handle_progress_message(msg, wparam, lparam);
+            return Some(LRESULT(0));
+        }
+
+        match msg {
+            WM_CLOSE => Some(LRESULT(0)),
+            WM_DESTROY => {
+                if let Some(ref tb) = self.taskbar {
+                    unsafe {
+                        let _ = tb.SetProgressState(self.parent_hwnd, TBPF_NOPROGRESS);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn on_orphan_message(msg: u32, _w: WPARAM, lparam: LPARAM) {
+        if (msg == WM_PROGRESS_NAME || msg == WM_PROGRESS_ERROR) && lparam.0 != 0 {
+            unsafe {
+                let _ = Box::from_raw(lparam.0 as *mut Vec<u16>);
+            }
+        }
+    }
+}
+
+impl FileTransProgressDialog {
+    unsafe fn create_progress_bar(&self, x: i32, y: i32, w: i32, h: i32, id: u16) -> Result<HWND> {
+        unsafe {
+            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+            let hinst = GetModuleHandleW(None)?;
+            let dpi = crate::dpi::dpi_for_window(self.hwnd);
+            let s = |v: i32| crate::dpi::scale(v, dpi);
+
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("msctls_progress32"),
+                w!(""),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
+                s(x),
+                s(y),
+                s(w),
+                s(h),
+                Some(self.hwnd),
+                Some(HMENU(id as isize as *mut _)),
+                Some(hinst.into()),
+                None,
+            )?;
+
+            Ok(hwnd)
+        }
     }
 
     unsafe fn set_text(hwnd: HWND, text: &str) {
@@ -419,79 +356,6 @@ impl FileTransProgressDialog {
             if let Some(ref tb) = self.taskbar {
                 let _ = tb.SetProgressState(self.parent_hwnd, TBPF_PAUSED);
             }
-        }
-    }
-
-    unsafe extern "system" fn wndproc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        unsafe {
-            if (WM_PROGRESS_TOTAL_SIZE..=WM_PROGRESS_ERROR).contains(&msg) {
-                let mut handled = false;
-                PROGRESS_INSTANCE.with(|cell| {
-                    if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if let Some(ref mut dialog) = *guard {
-                            dialog.handle_progress_message(msg, wparam, lparam);
-                            handled = true;
-                        }
-                    }
-                });
-                if !handled && lparam.0 != 0 && (msg == WM_PROGRESS_NAME || msg == WM_PROGRESS_ERROR) {
-                    let _ = Box::from_raw(lparam.0 as *mut Vec<u16>);
-                }
-                return LRESULT(0);
-            }
-
-            match msg {
-                WM_COMMAND => {
-                    let id = (wparam.0 & 0xFFFF) as u16;
-                    if id == ctrl_id::BTN_CANCEL {
-                        PROGRESS_INSTANCE.with(|cell| {
-                            if let Ok(mut guard) = cell.try_borrow_mut() {
-                                if let Some(ref mut dialog) = *guard {
-                                    dialog.handle_cancel();
-                                }
-                            }
-                        });
-                    }
-                    return LRESULT(0);
-                }
-
-                WM_CLOSE => {
-                    return LRESULT(0);
-                }
-
-                WM_DESTROY => {
-                    PROGRESS_INSTANCE.with(|cell| {
-                        if let Ok(mut guard) = cell.try_borrow_mut() {
-                            if let Some(ref dialog) = *guard {
-                                if let Some(ref tb) = dialog.taskbar {
-                                    let _ = tb.SetProgressState(dialog.parent_hwnd, TBPF_NOPROGRESS);
-                                }
-                            }
-                            *guard = None;
-                        }
-                    });
-                    return LRESULT(0);
-                }
-
-                WM_LBUTTONDOWN => {
-                    let _ = SendMessageW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(LPARAM(0)),
-                    );
-                    return LRESULT(0);
-                }
-
-                _ => {}
-            }
-
-            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
     }
 }
