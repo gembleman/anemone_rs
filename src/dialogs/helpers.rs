@@ -172,26 +172,30 @@ pub unsafe fn show_dialog_window(hwnd: HWND) {
     }
 }
 
+struct ChildSpec {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    id: u16,
+}
+
 unsafe fn create_child(
     parent: HWND,
     class: PCWSTR,
     text: PCWSTR,
     style: WINDOW_STYLE,
     ex_style: WINDOW_EX_STYLE,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    id: u16,
+    spec: ChildSpec,
 ) -> Result<HWND> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
 
         let dpi = crate::dpi::dpi_for_window(parent);
-        let sx = crate::dpi::scale(x, dpi);
-        let sy = crate::dpi::scale(y, dpi);
-        let sw = crate::dpi::scale(w, dpi);
-        let sh = crate::dpi::scale(h, dpi);
+        let sx = crate::dpi::scale(spec.x, dpi);
+        let sy = crate::dpi::scale(spec.y, dpi);
+        let sw = crate::dpi::scale(spec.w, dpi);
+        let sh = crate::dpi::scale(spec.h, dpi);
 
         let hwnd = CreateWindowExW(
             ex_style,
@@ -203,7 +207,7 @@ unsafe fn create_child(
             sw,
             sh,
             Some(parent),
-            Some(HMENU(id as isize as *mut _)),
+            Some(HMENU(spec.id as isize as *mut _)),
             Some(hinst.into()),
             None,
         )?;
@@ -236,7 +240,7 @@ pub unsafe fn create_group_box(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(BS_GROUPBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, 0,
+            ChildSpec { x, y, w, h, id: 0 },
         )
     }
 }
@@ -258,7 +262,7 @@ pub unsafe fn create_label(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -280,7 +284,7 @@ pub unsafe fn create_button(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -303,7 +307,7 @@ pub unsafe fn create_checkbox(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(BS_AUTOCHECKBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )?;
 
         if checked {
@@ -337,7 +341,7 @@ pub unsafe fn create_radio(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(BS_AUTORADIOBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )?;
 
         if checked {
@@ -373,7 +377,7 @@ pub unsafe fn create_combobox(
                     | WS_CHILD.0 | WS_VISIBLE.0 | WS_VSCROLL.0,
             ),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )?;
 
         for item in items {
@@ -414,7 +418,7 @@ pub unsafe fn create_edit(
             PCWSTR(text_wide.as_ptr()),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32 | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
             WS_EX_CLIENTEDGE,
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -439,7 +443,7 @@ pub unsafe fn create_edit_numeric(
                     | WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0,
             ),
             WS_EX_CLIENTEDGE,
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -469,7 +473,7 @@ pub unsafe fn create_multiline_edit(
                     | WS_TABSTOP.0,
             ),
             WS_EX_CLIENTEDGE,
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -492,7 +496,7 @@ pub unsafe fn create_listbox(
                     | WS_CHILD.0 | WS_VISIBLE.0 | WS_VSCROLL.0 | WS_TABSTOP.0,
             ),
             WS_EX_CLIENTEDGE,
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )
     }
 }
@@ -688,7 +692,7 @@ pub unsafe fn create_tab_control(
             w!(""),
             WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )?;
 
         for (i, tab_text) in tabs.iter().enumerate() {
@@ -728,7 +732,7 @@ pub unsafe fn create_trackbar(
             w!(""),
             WINDOW_STYLE(TBS_HORZ | TBS_NOTICKS | WS_CHILD.0 | WS_VISIBLE.0),
             WINDOW_EX_STYLE::default(),
-            x, y, w, h, id,
+            ChildSpec { x, y, w, h, id },
         )?;
 
         let _ = SendMessageW(
