@@ -26,7 +26,6 @@ pub struct DoubleBuffer {
     hdc_mem: HDC,
     hbitmap: HBITMAP,
     hbitmap_old: HGDIOBJ,
-    bits: *mut u8,
     pub width: i32,
     pub height: i32,
 }
@@ -66,19 +65,9 @@ impl DoubleBuffer {
                 hdc_mem,
                 hbitmap,
                 hbitmap_old,
-                bits: bits as *mut u8,
                 width,
                 height,
             })
-        }
-    }
-
-    pub fn clear(&mut self, r: u8, g: u8, b: u8, a: u8) {
-        unsafe {
-            let pixel_count = (self.width * self.height) as usize;
-            let pixels = std::slice::from_raw_parts_mut(self.bits as *mut u32, pixel_count);
-            let color = ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
-            pixels.fill(color);
         }
     }
 
@@ -86,40 +75,6 @@ impl DoubleBuffer {
         self.hdc_mem
     }
 
-    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
-        let a = ((color >> 24) & 0xFF) as u8;
-        let r = ((color >> 16) & 0xFF) as u8;
-        let g = ((color >> 8) & 0xFF) as u8;
-        let b = (color & 0xFF) as u8;
-        let bgra = ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
-
-        let width = self.width;
-        let height = self.height;
-
-        unsafe {
-            let pixel_count = (width * height) as usize;
-            let pixels = std::slice::from_raw_parts_mut(self.bits as *mut u32, pixel_count);
-
-            for py in y.max(0)..(y + h).min(height) {
-                for px in x.max(0)..(x + w).min(width) {
-                    let idx = (py * width + px) as usize;
-                    if idx < pixels.len() {
-                        pixels[idx] = bgra;
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn draw_border(&mut self, thickness: i32, color: u32) {
-        let w = self.width;
-        let h = self.height;
-
-        self.fill_rect(0, 0, w, thickness, color);
-        self.fill_rect(0, h - thickness, w, thickness, color);
-        self.fill_rect(0, 0, thickness, h, color);
-        self.fill_rect(w - thickness, 0, thickness, h, color);
-    }
 }
 
 pub fn update_layered_window(hwnd: HWND, buffer: &DoubleBuffer) -> Result<()> {

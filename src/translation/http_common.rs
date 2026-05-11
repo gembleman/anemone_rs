@@ -1,4 +1,13 @@
+use std::sync::OnceLock;
 use super::{TranslationError, TranslationResult};
+
+static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+pub fn shared_client() -> reqwest::Client {
+    SHARED_CLIENT
+        .get_or_init(|| reqwest::Client::new())
+        .clone()
+}
 
 pub async fn send_and_read_body(
     response: reqwest::Response,

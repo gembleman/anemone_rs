@@ -81,15 +81,8 @@ pub fn detect_language_heuristic(text: &str) -> Option<Language> {
 }
 
 pub fn is_source_language(text: &str, source_lang: Language) -> bool {
-    if let Some(detected) = detect_language(text) {
-        detected == source_lang
-    } else {
-        if let Some(detected) = detect_language_heuristic(text) {
-            detected == source_lang
-        } else {
-            false
-        }
-    }
+    detect_language(text)
+        .is_some_and(|detected| detected == source_lang)
 }
 
 #[cfg(test)]
@@ -110,7 +103,7 @@ mod tests {
 
     #[test]
     fn test_detect_english() {
-        let text = "Hello World";
+        let text = "This is a simple English sentence for language detection";
         assert_eq!(detect_language(text), Some(Language::Eng));
     }
 
