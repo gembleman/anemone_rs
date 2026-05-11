@@ -245,39 +245,20 @@ fn send_filename(hwnd: HWND, path: &PathBuf) {
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
-    let wide = to_wide(&filename);
-
-    static mut FILENAME_BUFFER: [u16; 260] = [0; 260];
-    unsafe {
-        let buffer_ptr = std::ptr::addr_of_mut!(FILENAME_BUFFER);
-        let copy_len = wide.len().min(259);
-        (&mut (*buffer_ptr))[..copy_len].copy_from_slice(&wide[..copy_len]);
-        (&mut (*buffer_ptr))[copy_len] = 0;
-
-        let _ = PostMessageW(
-            Some(hwnd),
-            WM_PROGRESS_NAME,
-            WPARAM(0),
-            LPARAM((&(*buffer_ptr)).as_ptr() as isize),
-        );
-    }
+    post_wide_string(hwnd, WM_PROGRESS_NAME, &filename);
 }
 
 fn send_error(hwnd: HWND, message: &str) {
-    let wide = to_wide(message);
+    post_wide_string(hwnd, WM_PROGRESS_ERROR, message);
+}
 
-    static mut ERROR_BUFFER: [u16; 512] = [0; 512];
-    unsafe {
-        let buffer_ptr = std::ptr::addr_of_mut!(ERROR_BUFFER);
-        let copy_len = wide.len().min(511);
-        (&mut (*buffer_ptr))[..copy_len].copy_from_slice(&wide[..copy_len]);
-        (&mut (*buffer_ptr))[copy_len] = 0;
+fn post_wide_string(hwnd: HWND, msg: u32, s: &str) {
+    let boxed: Box<Vec<u16>> = Box::new(to_wide(s));
+    let raw = Box::into_raw(boxed);
 
-        let _ = PostMessageW(
-            Some(hwnd),
-            WM_PROGRESS_ERROR,
-            WPARAM(0),
-            LPARAM((&(*buffer_ptr)).as_ptr() as isize),
-        );
+    let result = unsafe { PostMessageW(Some(hwnd), msg, WPARAM(0), LPARAM(raw as isize)) };
+    if result.is_err() {
+        let _ = unsafe { Box::from_raw(raw) };
+        tracing::warn!("PostMessageW failed for msg {msg:#x}");
     }
 }

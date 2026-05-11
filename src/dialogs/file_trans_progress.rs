@@ -302,13 +302,9 @@ impl FileTransProgressDialog {
                 }
                 WM_PROGRESS_NAME => {
                     if lparam.0 != 0 {
-                        let ptr = lparam.0 as *const u16;
-                        let mut len = 0;
-                        while *ptr.add(len) != 0 {
-                            len += 1;
-                        }
-                        let slice = std::slice::from_raw_parts(ptr, len);
-                        let filename = String::from_utf16_lossy(slice);
+                        let boxed: Box<Vec<u16>> = Box::from_raw(lparam.0 as *mut Vec<u16>);
+                        let end = boxed.iter().position(|&c| c == 0).unwrap_or(boxed.len());
+                        let filename = String::from_utf16_lossy(&boxed[..end]);
                         let text = format!(
                             "{} ({}/{})",
                             filename, self.state.current_file_index, self.state.total_files
@@ -386,13 +382,9 @@ impl FileTransProgressDialog {
                 }
                 WM_PROGRESS_ERROR => {
                     let error_msg = if lparam.0 != 0 {
-                        let ptr = lparam.0 as *const u16;
-                        let mut len = 0;
-                        while *ptr.add(len) != 0 {
-                            len += 1;
-                        }
-                        let slice = std::slice::from_raw_parts(ptr, len);
-                        String::from_utf16_lossy(slice)
+                        let boxed: Box<Vec<u16>> = Box::from_raw(lparam.0 as *mut Vec<u16>);
+                        let end = boxed.iter().position(|&c| c == 0).unwrap_or(boxed.len());
+                        String::from_utf16_lossy(&boxed[..end])
                     } else {
                         "알 수 없는 오류가 발생했습니다.".to_string()
                     };
@@ -438,13 +430,18 @@ impl FileTransProgressDialog {
     ) -> LRESULT {
         unsafe {
             if msg >= WM_PROGRESS_TOTAL_SIZE && msg <= WM_PROGRESS_ERROR {
+                let mut handled = false;
                 PROGRESS_INSTANCE.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(ref mut dialog) = *guard {
                             dialog.handle_progress_message(msg, wparam, lparam);
+                            handled = true;
                         }
                     }
                 });
+                if !handled && lparam.0 != 0 && (msg == WM_PROGRESS_NAME || msg == WM_PROGRESS_ERROR) {
+                    let _ = Box::from_raw(lparam.0 as *mut Vec<u16>);
+                }
                 return LRESULT(0);
             }
 
