@@ -274,18 +274,28 @@ pub type TranslationResult = Result<String, TranslationError>;
 
 pub struct EzTransManager {
     engine: Option<EzTransTranslator>,
+    loaded_paths: Option<(String, String)>,
 }
 
 impl EzTransManager {
     fn new() -> Self {
-        Self { engine: None }
+        Self {
+            engine: None,
+            loaded_paths: None,
+        }
     }
 
     pub fn init(&mut self, dll_path: &str, dat_path: &str) -> Result<(), String> {
-        if self.engine.is_some() {
-            return Ok(());
+        if let Some((loaded_dll, loaded_dat)) = &self.loaded_paths {
+            if loaded_dll == dll_path && loaded_dat == dat_path && self.engine.is_some() {
+                return Ok(());
+            }
+            self.engine = None;
+            self.loaded_paths = None;
         }
-        self.engine = Some(EzTransTranslator::new(dll_path, dat_path)?);
+        let engine = EzTransTranslator::new(dll_path, dat_path)?;
+        self.engine = Some(engine);
+        self.loaded_paths = Some((dll_path.to_string(), dat_path.to_string()));
         Ok(())
     }
 }
