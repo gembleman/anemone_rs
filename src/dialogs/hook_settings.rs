@@ -7,9 +7,9 @@ use windows::{
 };
 
 use crate::config::Config;
-use crate::impl_dialog;
+use crate::define_dialog_instance;
 use crate::util::to_wide;
-use super::helpers::DialogControls;
+use super::helpers::{Dialog, DialogControls};
 
 mod ctrl_id {
     pub const ACTIVE_LIST: u16 = 6001;
@@ -33,25 +33,32 @@ impl DialogControls for HookSettingsDialog {
     fn dialog_hwnd(&self) -> HWND { self.hwnd }
 }
 
-impl_dialog! {
-    dialog: HookSettingsDialog,
-    instance: HOOK_SETTINGS_INSTANCE,
-    class_name: w!("AnemoneHookSettingsClass"),
-    title: w!("후크 설정"),
-    width: 450,
-    height: 350,
-    extra_style: WINDOW_STYLE::default(),
-    params: (parent: HWND, config: Rc<RefCell<Config>>),
-    init: |hwnd, parent, config| {
+define_dialog_instance!(HOOK_SETTINGS_INSTANCE: HookSettingsDialog);
+
+impl Dialog for HookSettingsDialog {
+    type Params = Rc<RefCell<Config>>;
+
+    const CLASS_NAME: PCWSTR = w!("AnemoneHookSettingsClass");
+    const TITLE: PCWSTR = w!("후크 설정");
+    const WIDTH: i32 = 450;
+    const HEIGHT: i32 = 350;
+    const EXTRA_STYLE: WINDOW_STYLE = WINDOW_STYLE(0);
+
+    fn instance_slot()
+        -> &'static std::thread::LocalKey<
+            std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Self>>>>,
+        > {
+        &HOOK_SETTINGS_INSTANCE
+    }
+
+    fn init(hwnd: HWND, _parent: HWND, config: Self::Params) -> Self {
         let (active, inactive) = {
             let cfg = config.borrow();
             (cfg.hook.active_hooks.clone(), cfg.hook.inactive_hooks.clone())
         };
         HookSettingsDialog { hwnd, config, active_hooks: active, inactive_hooks: inactive }
-    },
-}
+    }
 
-impl HookSettingsDialog {
     fn create_controls(&mut self) -> Result<()> {
         unsafe {
             self.create_group_box(10, 10, 180, 240, "활성 후크")?;
@@ -79,6 +86,104 @@ impl HookSettingsDialog {
         None
     }
 
+    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
+        use ctrl_id::*;
+
+        match cmd {
+            BTN_CLOSE => unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            },
+
+            BTN_APPLY => {
+                self.sync_from_listboxes();
+                {
+                    let mut cfg = self.config.borrow_mut();
+                    cfg.hook.active_hooks = self.active_hooks.clone();
+                    cfg.hook.inactive_hooks = self.inactive_hooks.clone();
+                }
+            }
+
+            BTN_TO_INACTIVE => {
+                unsafe {
+                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let sel = self.listbox_get_sel(active_lb);
+                    if sel == LB_ERR { return; }
+                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                        self.listbox_delete_item(active_lb, sel);
+                        self.listbox_add_item(inactive_lb, &text);
+                        let count = self.listbox_get_count(active_lb);
+                        if count > 0 {
+                            let new_sel = if sel >= count { count - 1 } else { sel };
+                            self.listbox_set_sel(active_lb, new_sel);
+                        }
+                    }
+                }
+            }
+
+            BTN_TO_ACTIVE => {
+                unsafe {
+                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let sel = self.listbox_get_sel(inactive_lb);
+                    if sel == LB_ERR { return; }
+                    if let Some(text) = self.listbox_get_text(inactive_lb, sel) {
+                        self.listbox_delete_item(inactive_lb, sel);
+                        self.listbox_add_item(active_lb, &text);
+                        let count = self.listbox_get_count(inactive_lb);
+                        if count > 0 {
+                            let new_sel = if sel >= count { count - 1 } else { sel };
+                            self.listbox_set_sel(inactive_lb, new_sel);
+                        }
+                    }
+                }
+            }
+
+            BTN_UP => {
+                unsafe {
+                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let sel = self.listbox_get_sel(active_lb);
+                    if sel == LB_ERR || sel == 0 { return; }
+                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                        self.listbox_delete_item(active_lb, sel);
+                        self.listbox_insert_item(active_lb, sel - 1, &text);
+                        self.listbox_set_sel(active_lb, sel - 1);
+                    }
+                }
+            }
+
+            BTN_DOWN => {
+                unsafe {
+                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
+                        Ok(h) => h, Err(_) => return,
+                    };
+                    let sel = self.listbox_get_sel(active_lb);
+                    let count = self.listbox_get_count(active_lb);
+                    if sel == LB_ERR || sel >= count - 1 { return; }
+                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
+                        self.listbox_delete_item(active_lb, sel);
+                        self.listbox_insert_item(active_lb, sel + 1, &text);
+                        self.listbox_set_sel(active_lb, sel + 1);
+                    }
+                }
+            }
+
+            _ => {}
+        }
+    }
+}
+
+impl HookSettingsDialog {
     fn populate_listboxes(&self) {
         unsafe {
             if let Ok(active_lb) = GetDlgItem(Some(self.hwnd), ctrl_id::ACTIVE_LIST as i32) {
@@ -199,102 +304,6 @@ impl HookSettingsDialog {
                     }
                 }
             }
-        }
-    }
-
-    fn handle_command(&mut self, cmd: u16, _notify_code: u32) {
-        use ctrl_id::*;
-
-        match cmd {
-            BTN_CLOSE => unsafe {
-                let _ = DestroyWindow(self.hwnd);
-            },
-
-            BTN_APPLY => {
-                self.sync_from_listboxes();
-                {
-                    let mut cfg = self.config.borrow_mut();
-                    cfg.hook.active_hooks = self.active_hooks.clone();
-                    cfg.hook.inactive_hooks = self.inactive_hooks.clone();
-                }
-            }
-
-            BTN_TO_INACTIVE => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(active_lb);
-                    if sel == LB_ERR { return; }
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_add_item(inactive_lb, &text);
-                        let count = self.listbox_get_count(active_lb);
-                        if count > 0 {
-                            let new_sel = if sel >= count { count - 1 } else { sel };
-                            self.listbox_set_sel(active_lb, new_sel);
-                        }
-                    }
-                }
-            }
-
-            BTN_TO_ACTIVE => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let inactive_lb = match GetDlgItem(Some(self.hwnd), INACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(inactive_lb);
-                    if sel == LB_ERR { return; }
-                    if let Some(text) = self.listbox_get_text(inactive_lb, sel) {
-                        self.listbox_delete_item(inactive_lb, sel);
-                        self.listbox_add_item(active_lb, &text);
-                        let count = self.listbox_get_count(inactive_lb);
-                        if count > 0 {
-                            let new_sel = if sel >= count { count - 1 } else { sel };
-                            self.listbox_set_sel(inactive_lb, new_sel);
-                        }
-                    }
-                }
-            }
-
-            BTN_UP => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(active_lb);
-                    if sel == LB_ERR || sel == 0 { return; }
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_insert_item(active_lb, sel - 1, &text);
-                        self.listbox_set_sel(active_lb, sel - 1);
-                    }
-                }
-            }
-
-            BTN_DOWN => {
-                unsafe {
-                    let active_lb = match GetDlgItem(Some(self.hwnd), ACTIVE_LIST as i32) {
-                        Ok(h) => h, Err(_) => return,
-                    };
-                    let sel = self.listbox_get_sel(active_lb);
-                    let count = self.listbox_get_count(active_lb);
-                    if sel == LB_ERR || sel >= count - 1 { return; }
-                    if let Some(text) = self.listbox_get_text(active_lb, sel) {
-                        self.listbox_delete_item(active_lb, sel);
-                        self.listbox_insert_item(active_lb, sel + 1, &text);
-                        self.listbox_set_sel(active_lb, sel + 1);
-                    }
-                }
-            }
-
-            _ => {}
         }
     }
 }
