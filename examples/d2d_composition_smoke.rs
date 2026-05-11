@@ -1,0 +1,457 @@
+#![cfg(windows)]
+
+#[path = "../src/d2d_composition.rs"]
+mod d2d_composition;
+#[path = "../src/bench.rs"]
+mod bench;
+
+use bench::{BenchAccumulator, paint_bench_iters};
+use d2d_composition::CompositionRenderer;
+use std::cell::RefCell;
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            Direct3D::*,
+            Direct3D11::*,
+            DirectComposition::*,
+            Dxgi::{Common::*, *},
+            Gdi::*,
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{Input::KeyboardAndMouse::VK_ESCAPE, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+const WINDOW_CLASS: PCWSTR = w!("AnemoneDCompSmokeClass");
+
+thread_local! {
+    static RENDERER: RefCell<Option<CompositionRenderer>> = const { RefCell::new(None) };
+    static FRAME_COUNT: RefCell<u32> = const { RefCell::new(0) };
+}
+
+fn main() -> Result<()> {
+    unsafe {
+        let hinstance = GetModuleHandleW(None)?;
+
+        let wnd_class = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: WINDOW_CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&wnd_class);
+
+        let bench_iters = paint_bench_iters();
+        let (win_w, win_h) = if bench_iters.is_some() {
+            (400, 200)
+        } else {
+            (640, 360)
+        };
+
+        let hwnd = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP,
+            WINDOW_CLASS,
+            w!("DComp Smoke Test — ESC to quit"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            win_w,
+            win_h,
+            None,
+            None,
+            Some(hinstance.into()),
+            None,
+        )?;
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = UpdateWindow(hwnd);
+
+        diagnose_pipeline(hwnd);
+
+        let renderer = match CompositionRenderer::new(hwnd) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("CompositionRenderer::new failed: {e}");
+                return Err(e);
+            }
+        };
+        eprintln!("CompositionRenderer::new: OK");
+        RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
+
+        if let Some(iters) = bench_iters {
+            run_composition_bench(iters);
+            RENDERER.with(|r| r.borrow_mut().take());
+            let _ = DestroyWindow(hwnd);
+            return Ok(());
+        }
+
+        let _ = InvalidateRect(Some(hwnd), None, false);
+
+        let _ = SetTimer(Some(hwnd), 1, 500, None);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).into() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        RENDERER.with(|r| r.borrow_mut().take());
+        Ok(())
+    }
+}
+
+extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                if let Err(e) = render_frame_vsync() {
+                    eprintln!("render_frame failed: {e}");
+                }
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                FRAME_COUNT.with(|c| {
+                    let mut v = c.borrow_mut();
+                    *v = v.wrapping_add(1);
+                });
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                LRESULT(0)
+            }
+            WM_SIZE => {
+                let width = (lparam.0 & 0xFFFF) as u32;
+                let height = ((lparam.0 >> 16) & 0xFFFF) as u32;
+                RENDERER.with(|r| {
+                    if let Ok(mut borrowed) = r.try_borrow_mut()
+                        && let Some(renderer) = borrowed.as_mut()
+                        && let Err(e) = renderer.resize(width, height)
+                    {
+                        eprintln!("resize failed: {e}");
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+fn render_frame_vsync() -> Result<()> {
+    render_frame(1)
+}
+
+fn render_frame(sync_interval: u32) -> Result<()> {
+    RENDERER.with(|r| -> Result<()> {
+        let Ok(borrowed) = r.try_borrow() else {
+            return Ok(());
+        };
+        let renderer = borrowed.as_ref().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let ctx = renderer.begin_draw();
+
+        let frame = FRAME_COUNT.with(|c| *c.borrow());
+        let offset = ((frame % 8) as f32) * 6.0;
+
+        let red_bg = premul(1.0, 0.2, 0.2, 0.85);
+        let blue_box = premul(0.2, 0.4, 1.0, 1.0);
+        let white_translucent = premul(1.0, 1.0, 1.0, 0.4);
+
+        unsafe {
+            ctx.Clear(Some(&red_bg));
+
+            let blue_brush = ctx.CreateSolidColorBrush(&blue_box, None)?;
+            ctx.FillRectangle(
+                &D2D_RECT_F {
+                    left: 40.0 + offset,
+                    top: 40.0,
+                    right: 240.0 + offset,
+                    bottom: 200.0,
+                },
+                &blue_brush,
+            );
+
+            let white_brush = ctx.CreateSolidColorBrush(&white_translucent, None)?;
+            ctx.FillRectangle(
+                &D2D_RECT_F {
+                    left: 120.0,
+                    top: 100.0,
+                    right: 360.0,
+                    bottom: 260.0,
+                },
+                &white_brush,
+            );
+        }
+
+        renderer.end_draw_and_present(sync_interval)?;
+        Ok(())
+    })
+}
+
+fn premul(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: r * a,
+        g: g * a,
+        b: b * a,
+        a,
+    }
+}
+
+fn run_composition_bench(iters: usize) {
+    const WARMUP: usize = 16;
+
+    eprintln!("--- composition paint bench: warmup {WARMUP} + measure {iters} ---");
+
+    for _ in 0..WARMUP {
+        if let Err(e) = render_frame(0) {
+            eprintln!("bench warmup failed: {e}");
+            return;
+        }
+    }
+
+    let mut acc = BenchAccumulator::with_capacity(iters);
+    for _ in 0..iters {
+        let t0 = acc.timer().now();
+        if let Err(e) = render_frame(0) {
+            eprintln!("bench paint failed: {e}");
+            return;
+        }
+        let t1 = acc.timer().now();
+        acc.push(t1 - t0);
+    }
+    acc.report("composition_paint");
+    eprintln!("--- bench done (see bench_paint.log next to exe) ---");
+}
+
+fn diagnose_pipeline(hwnd: HWND) {
+    unsafe {
+        eprintln!("--- diagnose_pipeline start ---");
+
+        let mut d3d_device: Option<ID3D11Device> = None;
+        match D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut d3d_device),
+            None,
+            None,
+        ) {
+            Ok(()) => eprintln!("  1. D3D11CreateDevice: OK"),
+            Err(e) => {
+                eprintln!("  1. D3D11CreateDevice: FAIL {e}");
+                return;
+            }
+        }
+        let Some(d3d_device) = d3d_device else {
+            eprintln!("  1b. d3d_device is None");
+            return;
+        };
+
+        let dxgi_device: IDXGIDevice = match d3d_device.cast() {
+            Ok(d) => {
+                eprintln!("  2a. ID3D11Device -> IDXGIDevice: OK");
+                d
+            }
+            Err(e) => {
+                eprintln!("  2a. cast IDXGIDevice: FAIL {e}");
+                return;
+            }
+        };
+        let dxgi_adapter: IDXGIAdapter = match dxgi_device.GetAdapter() {
+            Ok(a) => {
+                eprintln!("  2b. GetAdapter: OK");
+                a
+            }
+            Err(e) => {
+                eprintln!("  2b. GetAdapter: FAIL {e}");
+                return;
+            }
+        };
+        let dxgi_factory: IDXGIFactory2 = match dxgi_adapter.GetParent() {
+            Ok(f) => {
+                eprintln!("  2c. GetParent(IDXGIFactory2): OK");
+                f
+            }
+            Err(e) => {
+                eprintln!("  2c. GetParent: FAIL {e}");
+                return;
+            }
+        };
+
+        let mut rect = RECT::default();
+        if let Err(e) = GetClientRect(hwnd, &mut rect) {
+            eprintln!("  3. GetClientRect: FAIL {e}");
+            return;
+        }
+        let width = (rect.right - rect.left).max(1) as u32;
+        let height = (rect.bottom - rect.top).max(1) as u32;
+        eprintln!("  3. client size = {width}x{height}");
+
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: width,
+            Height: height,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            Stereo: false.into(),
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            Scaling: DXGI_SCALING_STRETCH,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+            Flags: 0,
+        };
+        let swap_chain = match dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None) {
+            Ok(s) => {
+                eprintln!("  4. CreateSwapChainForComposition: OK");
+                s
+            }
+            Err(e) => {
+                eprintln!("  4. CreateSwapChainForComposition: FAIL {e}");
+                return;
+            }
+        };
+
+        let d2d_factory: ID2D1Factory1 =
+            match D2D1CreateFactory::<ID2D1Factory1>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) {
+                Ok(f) => {
+                    eprintln!("  5a. D2D1CreateFactory: OK");
+                    f
+                }
+                Err(e) => {
+                    eprintln!("  5a. D2D1CreateFactory: FAIL {e}");
+                    return;
+                }
+            };
+        let d2d_device = match d2d_factory.CreateDevice(&dxgi_device) {
+            Ok(d) => {
+                eprintln!("  5b. CreateDevice: OK");
+                d
+            }
+            Err(e) => {
+                eprintln!("  5b. CreateDevice: FAIL {e}");
+                return;
+            }
+        };
+        let d2d_context = match d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) {
+            Ok(c) => {
+                eprintln!("  5c. CreateDeviceContext: OK");
+                c
+            }
+            Err(e) => {
+                eprintln!("  5c. CreateDeviceContext: FAIL {e}");
+                return;
+            }
+        };
+
+        let surface: IDXGISurface = match swap_chain.GetBuffer(0) {
+            Ok(s) => {
+                eprintln!("  6a. swap_chain.GetBuffer(0): OK");
+                s
+            }
+            Err(e) => {
+                eprintln!("  6a. GetBuffer: FAIL {e}");
+                return;
+            }
+        };
+        let bitmap = match d2d_context.CreateBitmapFromDxgiSurface(&surface, None) {
+            Ok(b) => {
+                eprintln!("  6b. CreateBitmapFromDxgiSurface: OK");
+                b
+            }
+            Err(e) => {
+                eprintln!("  6b. CreateBitmapFromDxgiSurface: FAIL {e}");
+                return;
+            }
+        };
+        d2d_context.SetTarget(&bitmap);
+        eprintln!("  6c. SetTarget: OK");
+
+        let dcomp_device_v2: IDCompositionDesktopDevice =
+            match DCompositionCreateDevice2(&dxgi_device) {
+                Ok(d) => {
+                    eprintln!("  7a. DCompositionCreateDevice2: OK");
+                    d
+                }
+                Err(e) => {
+                    eprintln!("  7a. DCompositionCreateDevice2: FAIL {e}");
+                    return;
+                }
+            };
+        let dcomp_device: IDCompositionDevice = match dcomp_device_v2.cast() {
+            Ok(d) => {
+                eprintln!("  7b. cast to IDCompositionDevice: OK");
+                d
+            }
+            Err(e) => {
+                eprintln!("  7b. cast: FAIL {e}");
+                return;
+            }
+        };
+        let dcomp_target = match dcomp_device.CreateTargetForHwnd(hwnd, true) {
+            Ok(t) => {
+                eprintln!("  7c. CreateTargetForHwnd: OK");
+                t
+            }
+            Err(e) => {
+                eprintln!("  7c. CreateTargetForHwnd: FAIL {e}");
+                return;
+            }
+        };
+        let dcomp_visual = match dcomp_device.CreateVisual() {
+            Ok(v) => {
+                eprintln!("  7d. CreateVisual: OK");
+                v
+            }
+            Err(e) => {
+                eprintln!("  7d. CreateVisual: FAIL {e}");
+                return;
+            }
+        };
+        if let Err(e) = dcomp_visual.SetContent(&swap_chain) {
+            eprintln!("  7e. SetContent(swap_chain): FAIL {e}");
+            return;
+        }
+        eprintln!("  7e. SetContent: OK");
+        if let Err(e) = dcomp_target.SetRoot(&dcomp_visual) {
+            eprintln!("  7f. SetRoot: FAIL {e}");
+            return;
+        }
+        eprintln!("  7f. SetRoot: OK");
+        if let Err(e) = dcomp_device.Commit() {
+            eprintln!("  7g. Commit: FAIL {e}");
+            return;
+        }
+        eprintln!("  7g. Commit: OK");
+
+        d2d_context.BeginDraw();
+        let red = D2D1_COLOR_F { r: 1.0 * 0.85, g: 0.2 * 0.85, b: 0.2 * 0.85, a: 0.85 };
+        d2d_context.Clear(Some(&red));
+        match d2d_context.EndDraw(None, None) {
+            Ok(()) => eprintln!("  8. EndDraw after Clear: OK"),
+            Err(e) => eprintln!("  8. EndDraw after Clear: FAIL {e}"),
+        }
+        match swap_chain.Present(1, DXGI_PRESENT::default()).ok() {
+            Ok(()) => eprintln!("  9. Present: OK"),
+            Err(e) => eprintln!("  9. Present: FAIL {e}"),
+        }
+
+        eprintln!("--- diagnose_pipeline end ---");
+    }
+}

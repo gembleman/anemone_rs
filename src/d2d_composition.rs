@@ -2,7 +2,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{
-            Direct2D::{Common::*, *},
+            Direct2D::*,
             Direct3D::*,
             Direct3D11::*,
             DirectComposition::*,
@@ -17,7 +17,7 @@ pub struct CompositionRenderer {
     _d3d_device: ID3D11Device,
     d2d_context: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
-    bitmap: ID2D1Bitmap1,
+    bitmap: Option<ID2D1Bitmap1>,
 
     dcomp_device: IDCompositionDevice,
     _dcomp_target: IDCompositionTarget,
@@ -97,7 +97,7 @@ impl CompositionRenderer {
                 _d3d_device: d3d_device,
                 d2d_context,
                 swap_chain,
-                bitmap,
+                bitmap: Some(bitmap),
                 dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -112,10 +112,10 @@ impl CompositionRenderer {
         &self.d2d_context
     }
 
-    pub fn end_draw_and_present(&self) -> Result<()> {
+    pub fn end_draw_and_present(&self, sync_interval: u32) -> Result<()> {
         unsafe {
             self.d2d_context.EndDraw(None, None)?;
-            self.swap_chain.Present(1, DXGI_PRESENT::default()).ok()?;
+            self.swap_chain.Present(sync_interval, DXGI_PRESENT::default()).ok()?;
         }
         Ok(())
     }
@@ -127,6 +127,7 @@ impl CompositionRenderer {
 
         unsafe {
             self.d2d_context.SetTarget(None);
+            self.bitmap = None;
             self.swap_chain.ResizeBuffers(
                 0,
                 width,
@@ -134,8 +135,9 @@ impl CompositionRenderer {
                 DXGI_FORMAT_UNKNOWN,
                 DXGI_SWAP_CHAIN_FLAG::default(),
             )?;
-            self.bitmap = create_bitmap_from_swapchain(&self.d2d_context, &self.swap_chain)?;
-            self.d2d_context.SetTarget(&self.bitmap);
+            let new_bitmap = create_bitmap_from_swapchain(&self.d2d_context, &self.swap_chain)?;
+            self.d2d_context.SetTarget(&new_bitmap);
+            self.bitmap = Some(new_bitmap);
         }
         Ok(())
     }
@@ -152,16 +154,6 @@ unsafe fn create_bitmap_from_swapchain(
 ) -> Result<ID2D1Bitmap1> {
     unsafe {
         let surface: IDXGISurface = swap_chain.GetBuffer(0)?;
-        let props = D2D1_BITMAP_PROPERTIES1 {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-            colorContext: std::mem::ManuallyDrop::new(None),
-        };
-        dc.CreateBitmapFromDxgiSurface(&surface, Some(&props))
+        dc.CreateBitmapFromDxgiSurface(&surface, None)
     }
 }
