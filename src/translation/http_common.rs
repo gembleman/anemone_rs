@@ -1,5 +1,5 @@
 use std::sync::OnceLock;
-use super::{TranslationError, TranslationResult};
+use super::TranslationError;
 
 static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -33,14 +33,4 @@ pub fn validate_not_empty(text: &str) -> Result<(), TranslationError> {
         return Err(TranslationError::EmptyText);
     }
     Ok(())
-}
-
-pub fn block_on_async<F, Fut>(f: F) -> TranslationResult
-where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = TranslationResult>,
-{
-    let rt = tokio::runtime::Runtime::new()
-        .map_err(|e| TranslationError::Engine(format!("런타임 생성 실패: {}", e)))?;
-    rt.block_on(f())
 }

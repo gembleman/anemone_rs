@@ -68,17 +68,6 @@ impl TrayIcon {
         }
     }
 
-    pub fn update_tooltip(&mut self, tip: &str) {
-        unsafe { set_sz_tip(addr_of_mut!(self.nid.szTip), tip) };
-
-        if self.registered {
-            unsafe {
-                if !Shell_NotifyIconW(NIM_MODIFY, &self.nid).as_bool() {
-                    tracing::warn!("Shell_NotifyIconW(NIM_MODIFY) failed");
-                }
-            }
-        }
-    }
 }
 
 unsafe fn set_sz_tip(ptr: *mut [u16; 128], tip: &str) {

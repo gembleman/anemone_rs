@@ -47,7 +47,6 @@ pub struct TranslationRequest {
 
 #[derive(Debug, Clone)]
 pub struct TranslationResponse {
-    pub id: u64,
     pub result: TranslationResult,
 }
 
@@ -71,15 +70,6 @@ pub fn store_response(response: TranslationResponse) {
             storage.drain(..excess);
         }
     }
-}
-
-pub fn take_response(id: u64) -> Option<TranslationResponse> {
-    if let Ok(mut storage) = get_response_storage().lock() {
-        if let Some(pos) = storage.iter().position(|r| r.id == id) {
-            return Some(storage.remove(pos));
-        }
-    }
-    None
 }
 
 pub fn take_all_responses() -> Vec<TranslationResponse> {
@@ -146,10 +136,7 @@ impl TranslationWorker {
                     continue;
                 }
 
-                let response = TranslationResponse {
-                    id: req.id,
-                    result,
-                };
+                let response = TranslationResponse { result };
 
                 store_response(response);
 

@@ -46,13 +46,6 @@ impl HotkeyManager {
         }
     }
 
-    pub fn unregister(&mut self, id: i32) {
-        unsafe {
-            let _ = UnregisterHotKey(Some(self.hwnd), id);
-            self.registered.retain(|&x| x != id);
-        }
-    }
-
     pub fn unregister_all(&mut self) {
         for &id in &self.registered {
             unsafe {

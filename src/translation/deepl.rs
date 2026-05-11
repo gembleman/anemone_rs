@@ -1,52 +1,6 @@
-use super::{TranslationError, TranslationResult, Translator, lang_utils};
-use super::http_common::{block_on_async, send_and_read_body, validate_not_empty};
+use super::http_common::{send_and_read_body, validate_not_empty};
+use super::{TranslationError, TranslationResult, lang_utils};
 use isolang::Language;
-
-pub struct DeepLTranslator {
-    api_key: String,
-}
-
-impl DeepLTranslator {
-    pub fn new(api_key: String) -> Self {
-        Self { api_key }
-    }
-
-    pub fn set_api_key(&mut self, api_key: String) {
-        self.api_key = api_key;
-    }
-
-    pub fn api_key(&self) -> &str {
-        &self.api_key
-    }
-}
-
-impl Translator for DeepLTranslator {
-    fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult {
-        validate_not_empty(text)?;
-        if self.api_key.is_empty() {
-            return Err(TranslationError::MissingApiKey);
-        }
-        let api_key = self.api_key.clone();
-        block_on_async(|| translate_async(text, source, target, &api_key))
-    }
-
-    fn engine_name(&self) -> &'static str {
-        "DeepL"
-    }
-
-    fn is_available(&self) -> bool {
-        !self.api_key.is_empty()
-    }
-}
-
-pub async fn translate_async(
-    text: &str,
-    source: Language,
-    target: Language,
-    api_key: &str,
-) -> TranslationResult {
-    translate_async_with_client(&super::http_common::shared_client(), text, source, target, api_key).await
-}
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,

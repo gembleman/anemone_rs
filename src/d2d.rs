@@ -342,26 +342,6 @@ impl D2DRenderer {
         }
     }
 
-    pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: u32) -> Result<()> {
-        let target = match self.target() {
-            Some(t) => t,
-            None => return Ok(()),
-        };
-
-        unsafe {
-            let brush = self.get_or_create_brush(&target, color)?;
-            let rect = D2D_RECT_F {
-                left: x,
-                top: y,
-                right: x + w,
-                bottom: y + h,
-            };
-            target.FillRectangle(&rect, &brush);
-        }
-
-        Ok(())
-    }
-
     pub fn draw_border(&mut self, thickness: i32, color: u32) -> Result<()> {
         let target = match self.target() {
             Some(t) => t,
@@ -391,71 +371,6 @@ impl D2DRenderer {
                 &D2D_RECT_F { left: w - t, top: 0.0, right: w, bottom: h },
                 &brush,
             );
-        }
-
-        Ok(())
-    }
-
-    pub fn fill_rounded_rect(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radius: f32,
-        color: u32,
-    ) -> Result<()> {
-        let target = match self.target() {
-            Some(t) => t,
-            None => return Ok(()),
-        };
-
-        unsafe {
-            let brush = self.get_or_create_brush(&target, color)?;
-            let rounded_rect = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: x,
-                    top: y,
-                    right: x + w,
-                    bottom: y + h,
-                },
-                radiusX: radius,
-                radiusY: radius,
-            };
-            target.FillRoundedRectangle(&rounded_rect, &brush);
-        }
-
-        Ok(())
-    }
-
-    pub fn draw_rounded_rect(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        radius: f32,
-        stroke_width: f32,
-        color: u32,
-    ) -> Result<()> {
-        let target = match self.target() {
-            Some(t) => t,
-            None => return Ok(()),
-        };
-
-        unsafe {
-            let brush = self.get_or_create_brush(&target, color)?;
-            let rounded_rect = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: x,
-                    top: y,
-                    right: x + w,
-                    bottom: y + h,
-                },
-                radiusX: radius,
-                radiusY: radius,
-            };
-            target.DrawRoundedRectangle(&rounded_rect, &brush, stroke_width, None);
         }
 
         Ok(())
@@ -571,28 +486,9 @@ impl D2DRenderer {
         Ok(())
     }
 
-    pub fn get_text_metrics(
-        &self,
-        text: &str,
-        style: &TextRenderStyle,
-        max_width: f32,
-        max_height: f32,
-    ) -> Result<(f32, f32)> {
-        let text_layout = self.create_text_layout(text, style, max_width, max_height)?;
-
-        unsafe {
-            let mut metrics: DWRITE_TEXT_METRICS = std::mem::zeroed();
-            text_layout.GetMetrics(&mut metrics)?;
-            Ok((metrics.width, metrics.height))
-        }
-    }
-
     pub fn invalidate_target(&mut self) {
         self.render_target = None;
         self.brush_cache.clear();
     }
 
-    pub fn get_size(&self) -> (i32, i32) {
-        (self.bound_width, self.bound_height)
-    }
 }

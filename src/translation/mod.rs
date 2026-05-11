@@ -7,13 +7,10 @@ pub mod llm;
 pub mod papago;
 pub mod worker;
 
-pub use deepl::DeepLTranslator;
 pub use detect::is_source_language;
 pub use eztrans::EzTransTranslator;
-pub use google::GoogleTranslator;
 pub use isolang::Language;
 pub use llm::LlmProvider;
-pub use papago::PapagoTranslator;
 pub use worker::{EngineCredentials, TranslationWorker, take_all_responses};
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -99,16 +96,6 @@ impl TranslationEngine {
         }
     }
 
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            Self::EzTrans => "EzTrans",
-            Self::Google => "Google",
-            Self::DeepL => "DeepL",
-            Self::Papago => "Papago",
-            Self::Llm => "LLM",
-        }
-    }
-
     pub fn supported_source_languages(&self) -> &'static [Language] {
         match self {
             Self::EzTrans => &[Language::Jpn],
@@ -127,11 +114,6 @@ impl TranslationEngine {
             Self::Papago => &PAPAGO_SUPPORTED_LANGUAGES,
             Self::Llm => &GOOGLE_SUPPORTED_LANGUAGES,
         }
-    }
-
-    pub fn supports_language_pair(&self, source: Language, target: Language) -> bool {
-        self.supported_source_languages().contains(&source)
-            && self.supported_target_languages().contains(&target)
     }
 }
 
@@ -283,156 +265,40 @@ pub mod lang_utils {
             _ => "en",
         }
     }
-
-    pub fn default_source() -> Language {
-        Language::Jpn
-    }
-
-    pub fn default_target() -> Language {
-        Language::Kor
-    }
 }
 
 pub type TranslationResult = Result<String, TranslationError>;
 
-pub trait Translator: Send + Sync {
-    fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult;
-
-    fn engine_name(&self) -> &'static str;
-
-    fn is_available(&self) -> bool;
+pub struct EzTransManager {
+    engine: Option<EzTransTranslator>,
 }
 
-pub struct TranslationManager {
-    eztrans: Option<EzTransTranslator>,
-    google: GoogleTranslator,
-    deepl: DeepLTranslator,
-    papago: PapagoTranslator,
-    llm_api_key: String,
-    current_engine: TranslationEngine,
-    source_lang: Language,
-    target_lang: Language,
-}
-
-impl TranslationManager {
-    pub fn new() -> Self {
-        Self {
-            eztrans: None,
-            google: GoogleTranslator::new(),
-            deepl: DeepLTranslator::new(String::new()),
-            papago: PapagoTranslator::new(String::new(), String::new()),
-            llm_api_key: String::new(),
-            current_engine: TranslationEngine::EzTrans,
-            source_lang: Language::Jpn,
-            target_lang: Language::Kor,
-        }
+impl EzTransManager {
+    fn new() -> Self {
+        Self { engine: None }
     }
 
-    pub fn init_eztrans(&mut self, dll_path: &str, dat_path: &str) -> Result<(), String> {
-        if self.eztrans.is_some() {
+    pub fn init(&mut self, dll_path: &str, dat_path: &str) -> Result<(), String> {
+        if self.engine.is_some() {
             return Ok(());
         }
-        match EzTransTranslator::new(dll_path, dat_path) {
-            Ok(engine) => {
-                self.eztrans = Some(engine);
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    pub fn set_deepl_api_key(&mut self, api_key: String) {
-        self.deepl = DeepLTranslator::new(api_key);
-    }
-
-    pub fn set_papago_credentials(&mut self, client_id: String, client_secret: String) {
-        self.papago.set_credentials(client_id, client_secret);
-    }
-
-    pub fn set_llm_api_key(&mut self, api_key: String) {
-        self.llm_api_key = api_key;
-    }
-
-    pub fn set_engine(&mut self, engine: TranslationEngine) {
-        self.current_engine = engine;
-    }
-
-    pub fn set_source_language(&mut self, lang: Language) {
-        self.source_lang = lang;
-    }
-
-    pub fn set_target_language(&mut self, lang: Language) {
-        self.target_lang = lang;
-    }
-
-    pub fn current_engine(&self) -> TranslationEngine {
-        self.current_engine
-    }
-
-    pub fn source_language(&self) -> Language {
-        self.source_lang
-    }
-
-    pub fn target_language(&self) -> Language {
-        self.target_lang
-    }
-
-    pub fn translate(&self, text: &str) -> TranslationResult {
-        match self.current_engine {
-            TranslationEngine::EzTrans => {
-                if let Some(ref engine) = self.eztrans {
-                    engine.translate(text, self.source_lang, self.target_lang)
-                } else {
-                    Err(TranslationError::EngineNotInitialized("EzTrans"))
-                }
-            }
-            TranslationEngine::Google => {
-                self.google
-                    .translate(text, self.source_lang, self.target_lang)
-            }
-            TranslationEngine::DeepL => {
-                self.deepl
-                    .translate(text, self.source_lang, self.target_lang)
-            }
-            TranslationEngine::Papago => {
-                self.papago
-                    .translate(text, self.source_lang, self.target_lang)
-            }
-            TranslationEngine::Llm => Err(TranslationError::Engine(
-                "LLM 엔진은 비동기 워커를 통해서만 호출 가능합니다.".to_string(),
-            )),
-        }
-    }
-
-    pub fn is_current_engine_available(&self) -> bool {
-        match self.current_engine {
-            TranslationEngine::EzTrans => self.eztrans.as_ref().is_some_and(|e| e.is_available()),
-            TranslationEngine::Google => self.google.is_available(),
-            TranslationEngine::DeepL => self.deepl.is_available(),
-            TranslationEngine::Papago => self.papago.is_available(),
-            TranslationEngine::Llm => !self.llm_api_key.is_empty(),
-        }
+        self.engine = Some(EzTransTranslator::new(dll_path, dat_path)?);
+        Ok(())
     }
 }
 
-impl Default for TranslationManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+static EZTRANS_MANAGER: OnceLock<Arc<Mutex<EzTransManager>>> = OnceLock::new();
 
-static TRANSLATION_MANAGER: OnceLock<Arc<Mutex<TranslationManager>>> = OnceLock::new();
-
-pub fn get_translation_manager() -> Arc<Mutex<TranslationManager>> {
-    TRANSLATION_MANAGER
-        .get_or_init(|| Arc::new(Mutex::new(TranslationManager::new())))
+pub fn get_eztrans_manager() -> Arc<Mutex<EzTransManager>> {
+    EZTRANS_MANAGER
+        .get_or_init(|| Arc::new(Mutex::new(EzTransManager::new())))
         .clone()
 }
 
 pub fn translate_with_eztrans(text: &str, source: Language, target: Language) -> TranslationResult {
-    let manager = get_translation_manager();
+    let manager = get_eztrans_manager();
     if let Ok(mgr) = manager.lock() {
-        if let Some(ref engine) = mgr.eztrans {
+        if let Some(ref engine) = mgr.engine {
             return engine.translate(text, source, target);
         }
     }

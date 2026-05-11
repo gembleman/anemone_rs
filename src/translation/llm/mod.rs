@@ -49,16 +49,6 @@ impl LlmProvider {
         }
     }
 
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Self::OpenAi => "OpenAI",
-            Self::Anthropic => "Anthropic",
-            Self::Gemini => "Gemini",
-            Self::Grok => "xAI Grok",
-            Self::OpenRouter => "OpenRouter",
-        }
-    }
-
     pub fn default_model(self) -> &'static str {
         match self {
             Self::OpenAi => "gpt-5",
@@ -79,9 +69,6 @@ impl LlmProvider {
         }
     }
 
-    pub fn is_openai_compatible(self) -> bool {
-        matches!(self, Self::OpenAi | Self::Grok | Self::OpenRouter)
-    }
 }
 
 #[derive(Clone, Debug, Default)]

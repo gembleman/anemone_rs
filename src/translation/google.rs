@@ -1,43 +1,6 @@
-use super::{TranslationError, TranslationResult, Translator, lang_utils};
-use super::http_common::{block_on_async, send_and_read_body, validate_not_empty};
+use super::http_common::{send_and_read_body, validate_not_empty};
+use super::{TranslationError, TranslationResult, lang_utils};
 use isolang::Language;
-
-pub struct GoogleTranslator;
-
-impl GoogleTranslator {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl Default for GoogleTranslator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Translator for GoogleTranslator {
-    fn translate(&self, text: &str, source: Language, target: Language) -> TranslationResult {
-        validate_not_empty(text)?;
-        block_on_async(|| translate_async(text, source, target))
-    }
-
-    fn engine_name(&self) -> &'static str {
-        "Google Translate"
-    }
-
-    fn is_available(&self) -> bool {
-        true
-    }
-}
-
-pub async fn translate_async(
-    text: &str,
-    source: Language,
-    target: Language,
-) -> TranslationResult {
-    translate_async_with_client(&super::http_common::shared_client(), text, source, target).await
-}
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,

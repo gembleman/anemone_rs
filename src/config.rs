@@ -66,15 +66,6 @@ impl TextStyle {
         }
     }
 
-    pub fn get_size(&self, color_type: ColorType) -> i32 {
-        match color_type {
-            ColorType::Primary => self.size,
-            ColorType::Outline1 => self.outline1_size,
-            ColorType::Outline2 => self.outline2_size,
-            ColorType::Shadow => 0,
-        }
-    }
-
     pub fn set_size(&mut self, color_type: ColorType, size: i32) {
         match color_type {
             ColorType::Primary => self.size = size,
@@ -283,17 +274,6 @@ impl TranslationConfig {
             "papago" => 3,
             "llm" => 4,
             _ => 0,
-        }
-    }
-
-    pub fn engine_from_u8(value: u8) -> String {
-        match value {
-            0 => "eztrans".to_string(),
-            1 => "google".to_string(),
-            2 => "deepl".to_string(),
-            3 => "papago".to_string(),
-            4 => "llm".to_string(),
-            _ => "eztrans".to_string(),
         }
     }
 
@@ -539,14 +519,6 @@ impl Config {
     pub fn set_text_color(&mut self, text_type: TextType, color_type: ColorType, color: u32) {
         self.get_text_style_mut(text_type)
             .set_color(color_type, color);
-    }
-
-    pub fn get_text_size(&self, text_type: TextType, size_type: ColorType) -> i32 {
-        self.get_text_style(text_type).get_size(size_type)
-    }
-
-    pub fn set_text_size(&mut self, text_type: TextType, size_type: ColorType, size: i32) {
-        self.get_text_style_mut(text_type).set_size(size_type, size);
     }
 
     pub fn set_all_text_size(&mut self, size_type: ColorType, size: i32) {

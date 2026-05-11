@@ -30,11 +30,6 @@ pub fn scale_for_window(value: i32, hwnd: HWND) -> i32 {
 }
 
 #[inline]
-pub fn scale_font_for_window(logical_height: i32, hwnd: HWND) -> i32 {
-    scale_for_window(logical_height, hwnd)
-}
-
-#[inline]
 pub fn scale_font_for_system(logical_height: i32) -> i32 {
     let dpi = unsafe { GetDpiForSystem() };
     let dpi = if dpi > 0 { dpi } else { BASE_DPI };
