@@ -72,6 +72,12 @@ impl ClipboardWatcher {
                 if byte_size == 0 {
                     return None;
                 }
+                if byte_size % 2 != 0 {
+                    tracing::warn!(
+                        "CF_UNICODETEXT 가 홀수 바이트 크기({}); 손상 가능성, 마지막 바이트 무시",
+                        byte_size
+                    );
+                }
                 let max_words = byte_size / 2;
 
                 let ptr = GlobalLock(hglobal) as *const u16;
