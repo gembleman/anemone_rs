@@ -102,20 +102,20 @@ impl TranslationEngine {
     pub fn supported_source_languages(&self) -> &'static [Language] {
         match self {
             Self::EzTrans => &[Language::Jpn],
-            Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
-            Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
-            Self::Papago => &PAPAGO_SUPPORTED_LANGUAGES,
-            Self::Llm => &GOOGLE_SUPPORTED_LANGUAGES,
+            Self::Google => GOOGLE_SUPPORTED_LANGUAGES,
+            Self::DeepL => DEEPL_SUPPORTED_LANGUAGES,
+            Self::Papago => PAPAGO_SUPPORTED_LANGUAGES,
+            Self::Llm => GOOGLE_SUPPORTED_LANGUAGES,
         }
     }
 
     pub fn supported_target_languages(&self) -> &'static [Language] {
         match self {
             Self::EzTrans => &[Language::Kor],
-            Self::Google => &GOOGLE_SUPPORTED_LANGUAGES,
-            Self::DeepL => &DEEPL_SUPPORTED_LANGUAGES,
-            Self::Papago => &PAPAGO_SUPPORTED_LANGUAGES,
-            Self::Llm => &GOOGLE_SUPPORTED_LANGUAGES,
+            Self::Google => GOOGLE_SUPPORTED_LANGUAGES,
+            Self::DeepL => DEEPL_SUPPORTED_LANGUAGES,
+            Self::Papago => PAPAGO_SUPPORTED_LANGUAGES,
+            Self::Llm => GOOGLE_SUPPORTED_LANGUAGES,
         }
     }
 }
