@@ -284,3 +284,12 @@ pub fn bench_disable_outline() -> bool {
         Some("1") | Some("true")
     )
 }
+
+pub fn bench_force_cache_miss() -> bool {
+    matches!(
+        std::env::var("ANEMONE_BENCH_PAINT_CACHE_MISS")
+            .ok()
+            .as_deref(),
+        Some("1") | Some("true")
+    )
+}

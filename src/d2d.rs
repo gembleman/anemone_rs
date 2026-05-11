@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::util::to_wide;
 use windows::{
@@ -173,12 +174,54 @@ impl IDWriteTextRenderer_Impl for OutlineTextRenderer_Impl {
 
 #[derive(Clone, Eq, PartialEq, Hash)]
 struct TextLayoutKey {
-    text: String,
-    font_face: String,
+    text: Arc<str>,
+    font_face: Arc<str>,
     font_size: i32,
     font_style: u8,
     max_width_bits: u32,
     max_height_bits: u32,
+}
+
+struct LayoutKeyRef<'a> {
+    text: &'a str,
+    font_face: &'a str,
+    font_size: i32,
+    font_style: u8,
+    max_width_bits: u32,
+    max_height_bits: u32,
+}
+
+impl<'a> LayoutKeyRef<'a> {
+    fn from_style(text: &'a str, style: &'a TextRenderStyle, max_width: f32, max_height: f32) -> Self {
+        Self {
+            text,
+            font_face: &style.font_face,
+            font_size: style.font_size,
+            font_style: style.font_style,
+            max_width_bits: max_width.to_bits(),
+            max_height_bits: max_height.to_bits(),
+        }
+    }
+
+    fn matches(&self, key: &TextLayoutKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.max_width_bits == key.max_width_bits
+            && self.max_height_bits == key.max_height_bits
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
+    fn to_owned(&self) -> TextLayoutKey {
+        TextLayoutKey {
+            text: Arc::from(self.text),
+            font_face: Arc::from(self.font_face),
+            font_size: self.font_size,
+            font_style: self.font_style,
+            max_width_bits: self.max_width_bits,
+            max_height_bits: self.max_height_bits,
+        }
+    }
 }
 
 struct TextLayoutCache {
@@ -187,12 +230,161 @@ struct TextLayoutCache {
     outline: Option<ID2D1PathGeometry>,
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct OutlineBitmapKey {
+    text: Arc<str>,
+    font_face: Arc<str>,
+    font_size: i32,
+    font_style: u8,
+    max_width_bits: u32,
+    max_height_bits: u32,
+    outline1_size: i32,
+    outline1_color: u32,
+    outline2_size: i32,
+    outline2_color: u32,
+    shadow_enabled: bool,
+    shadow_color: u32,
+    shadow_offset_x: i32,
+    shadow_offset_y: i32,
+}
+
+struct OutlineBitmapKeyRef<'a> {
+    text: &'a str,
+    font_face: &'a str,
+    font_size: i32,
+    font_style: u8,
+    max_width_bits: u32,
+    max_height_bits: u32,
+    outline1_size: i32,
+    outline1_color: u32,
+    outline2_size: i32,
+    outline2_color: u32,
+    shadow_enabled: bool,
+    shadow_color: u32,
+    shadow_offset_x: i32,
+    shadow_offset_y: i32,
+}
+
+impl<'a> OutlineBitmapKeyRef<'a> {
+    fn from_style(
+        text: &'a str,
+        style: &'a TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Self {
+        Self {
+            text,
+            font_face: &style.font_face,
+            font_size: style.font_size,
+            font_style: style.font_style,
+            max_width_bits: max_width.to_bits(),
+            max_height_bits: max_height.to_bits(),
+            outline1_size: style.outline1_size,
+            outline1_color: style.outline1_color,
+            outline2_size: style.outline2_size,
+            outline2_color: style.outline2_color,
+            shadow_enabled: style.shadow_enabled,
+            shadow_color: style.shadow_color,
+            shadow_offset_x: style.shadow_offset_x,
+            shadow_offset_y: style.shadow_offset_y,
+        }
+    }
+
+    fn matches(&self, key: &OutlineBitmapKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.max_width_bits == key.max_width_bits
+            && self.max_height_bits == key.max_height_bits
+            && self.outline1_size == key.outline1_size
+            && self.outline1_color == key.outline1_color
+            && self.outline2_size == key.outline2_size
+            && self.outline2_color == key.outline2_color
+            && self.shadow_enabled == key.shadow_enabled
+            && self.shadow_color == key.shadow_color
+            && self.shadow_offset_x == key.shadow_offset_x
+            && self.shadow_offset_y == key.shadow_offset_y
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
+    fn to_owned(&self) -> OutlineBitmapKey {
+        OutlineBitmapKey {
+            text: Arc::from(self.text),
+            font_face: Arc::from(self.font_face),
+            font_size: self.font_size,
+            font_style: self.font_style,
+            max_width_bits: self.max_width_bits,
+            max_height_bits: self.max_height_bits,
+            outline1_size: self.outline1_size,
+            outline1_color: self.outline1_color,
+            outline2_size: self.outline2_size,
+            outline2_color: self.outline2_color,
+            shadow_enabled: self.shadow_enabled,
+            shadow_color: self.shadow_color,
+            shadow_offset_x: self.shadow_offset_x,
+            shadow_offset_y: self.shadow_offset_y,
+        }
+    }
+}
+
+struct OutlineBitmap {
+    key: OutlineBitmapKey,
+    bitmap: ID2D1Bitmap,
+    width: f32,
+    height: f32,
+    pad_left: f32,
+    pad_top: f32,
+}
+
+struct MissTracker {
+    ring: u16,
+    filled: u8,
+    threshold: u8,
+    last_key: Option<OutlineBitmapKey>,
+}
+
+impl MissTracker {
+    const WINDOW: u8 = 8;
+    const DEFAULT_THRESHOLD: u8 = 5;
+    const RING_MASK: u16 = (1u16 << Self::WINDOW) - 1;
+
+    fn new() -> Self {
+        Self {
+            ring: 0,
+            filled: 0,
+            threshold: Self::resolve_threshold(),
+            last_key: None,
+        }
+    }
+
+    fn resolve_threshold() -> u8 {
+        std::env::var("ANEMONE_MISS_THRESHOLD")
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            .filter(|&v| (1..=Self::WINDOW).contains(&v))
+            .unwrap_or(Self::DEFAULT_THRESHOLD)
+    }
+
+    fn record(&mut self, miss: bool) {
+        self.ring = ((self.ring << 1) & Self::RING_MASK) | (miss as u16);
+        if self.filled < Self::WINDOW {
+            self.filled += 1;
+        }
+    }
+
+    fn is_overloaded(&self) -> bool {
+        self.filled >= Self::WINDOW && self.ring.count_ones() as u8 >= self.threshold
+    }
+}
+
 pub struct D2DRenderer {
     d2d_factory: ID2D1Factory1,
     dwrite_factory: IDWriteFactory,
     brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
     stroke_style: Option<ID2D1StrokeStyle>,
     text_cache: Option<TextLayoutCache>,
+    outline_bitmap: Option<OutlineBitmap>,
+    miss_tracker: MissTracker,
 }
 
 impl D2DRenderer {
@@ -222,6 +414,8 @@ impl D2DRenderer {
                 brush_cache: HashMap::new(),
                 stroke_style: Some(stroke_style),
                 text_cache: None,
+                outline_bitmap: None,
+                miss_tracker: MissTracker::new(),
             })
         }
     }
@@ -251,22 +445,6 @@ impl D2DRenderer {
         Ok(brush)
     }
 
-    fn make_text_key(
-        text: &str,
-        style: &TextRenderStyle,
-        max_width: f32,
-        max_height: f32,
-    ) -> TextLayoutKey {
-        TextLayoutKey {
-            text: text.to_string(),
-            font_face: style.font_face.clone(),
-            font_size: style.font_size,
-            font_style: style.font_style,
-            max_width_bits: max_width.to_bits(),
-            max_height_bits: max_height.to_bits(),
-        }
-    }
-
     fn get_or_create_layout(
         &mut self,
         text: &str,
@@ -274,15 +452,15 @@ impl D2DRenderer {
         max_width: f32,
         max_height: f32,
     ) -> Result<IDWriteTextLayout> {
-        let key = Self::make_text_key(text, style, max_width, max_height);
+        let key_ref = LayoutKeyRef::from_style(text, style, max_width, max_height);
         if let Some(c) = &self.text_cache
-            && c.key == key
+            && key_ref.matches(&c.key)
         {
             return Ok(c.layout.clone());
         }
         let layout = self.create_text_layout_uncached(text, style, max_width, max_height)?;
         self.text_cache = Some(TextLayoutCache {
-            key,
+            key: key_ref.to_owned(),
             layout: layout.clone(),
             outline: None,
         });
@@ -357,12 +535,15 @@ impl D2DRenderer {
         }
     }
 
-    pub fn reset_frame_cache(&mut self) {
+    #[allow(dead_code)]
+    pub fn invalidate_device_caches(&mut self) {
         self.brush_cache.clear();
+        self.text_cache = None;
+        self.outline_bitmap = None;
+        self.miss_tracker = MissTracker::new();
     }
 
     pub fn configure_frame(&mut self, target: &ID2D1RenderTarget) {
-        self.reset_frame_cache();
         unsafe {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
@@ -420,63 +601,70 @@ impl D2DRenderer {
         max_height: f32,
         style: &TextRenderStyle,
     ) -> Result<()> {
-        let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
         let outline_total = style.outline1_size + style.outline2_size;
+        let has_shadow =
+            style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
+        let has_outline = outline_total > 0;
 
-        unsafe {
-            if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
-                let shadow_x = x + style.shadow_offset_x as f32;
-                let shadow_y = y + style.shadow_offset_y as f32;
-
-                if outline_total > 0 {
-                    self.draw_text_outline(
-                        target,
-                        text,
-                        style,
-                        max_width,
-                        max_height,
-                        shadow_x,
-                        shadow_y,
-                        outline_total,
-                        style.shadow_color,
-                    )?;
-                }
-
-                let shadow_brush = self.get_or_create_brush(target, style.shadow_color)?;
+        if !has_outline && !has_shadow {
+            let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+            unsafe {
+                let text_brush = self.get_or_create_brush(target, style.color)?;
                 target.DrawTextLayout(
-                    Vector2::new(shadow_x, shadow_y),
+                    Vector2::new(x, y),
                     &text_layout,
-                    &shadow_brush,
+                    &text_brush,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
                 );
             }
+            return Ok(());
+        }
 
-            if style.outline2_size > 0 && outline_total > 0 {
-                self.draw_text_outline(
-                    target,
-                    text,
-                    style,
-                    max_width,
-                    max_height,
-                    x,
-                    y,
-                    outline_total,
-                    style.outline2_color,
-                )?;
+        let key_ref = OutlineBitmapKeyRef::from_style(text, style, max_width, max_height);
+
+        if self.miss_tracker.is_overloaded() {
+            self.outline_bitmap = None;
+            let hit = self
+                .miss_tracker
+                .last_key
+                .as_ref()
+                .is_some_and(|k| key_ref.matches(k));
+            if !hit {
+                self.miss_tracker.last_key = Some(key_ref.to_owned());
             }
+            self.miss_tracker.record(!hit);
+            return self.draw_text_direct(target, text, x, y, max_width, max_height, style);
+        }
 
-            if style.outline1_size > 0 {
-                self.draw_text_outline(
-                    target,
-                    text,
-                    style,
-                    max_width,
-                    max_height,
-                    x,
-                    y,
-                    style.outline1_size,
-                    style.outline1_color,
-                )?;
+        let (hit, text_layout) =
+            self.ensure_outline_bitmap(target, &key_ref, text, style, max_width, max_height)?;
+        self.miss_tracker.record(!hit);
+        let need_update_last = self
+            .miss_tracker
+            .last_key
+            .as_ref()
+            .is_none_or(|k| !key_ref.matches(k));
+        if need_update_last {
+            self.miss_tracker.last_key = Some(key_ref.to_owned());
+        }
+
+        unsafe {
+            if let Some(bm) = &self.outline_bitmap {
+                let dest_left = x - bm.pad_left;
+                let dest_top = y - bm.pad_top;
+                let dest = D2D_RECT_F {
+                    left: dest_left,
+                    top: dest_top,
+                    right: dest_left + bm.width,
+                    bottom: dest_top + bm.height,
+                };
+                target.DrawBitmap(
+                    &bm.bitmap,
+                    Some(&dest),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
             }
 
             let text_brush = self.get_or_create_brush(target, style.color)?;
@@ -491,7 +679,252 @@ impl D2DRenderer {
         Ok(())
     }
 
-    fn draw_text_outline(
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_direct(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        text: &str,
+        x: f32,
+        y: f32,
+        max_width: f32,
+        max_height: f32,
+        style: &TextRenderStyle,
+    ) -> Result<()> {
+        let outline_total = (style.outline1_size + style.outline2_size).max(0);
+        let has_shadow =
+            style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
+
+        let _ = self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
+        let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+
+        unsafe {
+            if has_shadow {
+                let sx = x + style.shadow_offset_x as f32;
+                let sy = y + style.shadow_offset_y as f32;
+                let shadow_brush = self.get_or_create_brush(target, style.shadow_color)?;
+                if outline_total > 0 {
+                    self.stroke_fill_outline_at(target, sx, sy, outline_total, &shadow_brush);
+                }
+                target.DrawTextLayout(
+                    Vector2::new(sx, sy),
+                    &text_layout,
+                    &shadow_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+
+            if style.outline2_size > 0 && outline_total > 0 {
+                let brush = self.get_or_create_brush(target, style.outline2_color)?;
+                self.stroke_fill_outline_at(target, x, y, outline_total, &brush);
+            }
+
+            if style.outline1_size > 0 {
+                let brush = self.get_or_create_brush(target, style.outline1_color)?;
+                self.stroke_fill_outline_at(target, x, y, style.outline1_size, &brush);
+            }
+
+            let text_brush = self.get_or_create_brush(target, style.color)?;
+            target.DrawTextLayout(
+                Vector2::new(x, y),
+                &text_layout,
+                &text_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+        }
+
+        Ok(())
+    }
+
+    fn stroke_fill_outline_at(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        x: f32,
+        y: f32,
+        thickness: i32,
+        brush: &ID2D1SolidColorBrush,
+    ) {
+        let Some(geometry) = self
+            .text_cache
+            .as_ref()
+            .and_then(|c| c.outline.as_ref())
+            .cloned()
+        else {
+            debug_assert!(
+                false,
+                "stroke_fill_outline_at: outline geometry missing — \
+                 caller must call get_or_create_outline_geometry first"
+            );
+            return;
+        };
+        unsafe {
+            target.SetTransform(&Matrix3x2::translation(x, y));
+            target.DrawGeometry(
+                &geometry,
+                brush,
+                thickness as f32 * 2.0,
+                self.stroke_style.as_ref(),
+            );
+            target.FillGeometry(&geometry, brush, None);
+            target.SetTransform(&Matrix3x2::identity());
+        }
+    }
+
+    fn ensure_outline_bitmap(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        key_ref: &OutlineBitmapKeyRef<'_>,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Result<(bool, IDWriteTextLayout)> {
+        if let Some(c) = &self.outline_bitmap
+            && key_ref.matches(&c.key)
+        {
+            let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+            return Ok((true, layout));
+        }
+        let owned_key = key_ref.to_owned();
+        let (bm, layout) =
+            self.build_outline_bitmap(target, text, style, max_width, max_height, owned_key)?;
+        self.outline_bitmap = Some(bm);
+        Ok((false, layout))
+    }
+
+    fn build_outline_bitmap(
+        &mut self,
+        target: &ID2D1RenderTarget,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+        key: OutlineBitmapKey,
+    ) -> Result<(OutlineBitmap, IDWriteTextLayout)> {
+        let outline_total = (style.outline1_size + style.outline2_size).max(0) as f32;
+        let (shadow_dx, shadow_dy) =
+            if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
+                (style.shadow_offset_x as f32, style.shadow_offset_y as f32)
+            } else {
+                (0.0, 0.0)
+            };
+        let pad_left = outline_total + (-shadow_dx).max(0.0);
+        let pad_top = outline_total + (-shadow_dy).max(0.0);
+        let pad_right = outline_total + shadow_dx.max(0.0);
+        let pad_bot = outline_total + shadow_dy.max(0.0);
+
+        let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+        let mut tm = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut tm)?; }
+        let text_w = tm.widthIncludingTrailingWhitespace.max(0.0);
+        let text_h = tm.height.max(0.0);
+
+        let bm_w = (pad_left + text_w + pad_right).ceil().max(1.0);
+        let bm_h = (pad_top + text_h + pad_bot).ceil().max(1.0);
+
+        unsafe {
+            let size = D2D_SIZE_F { width: bm_w, height: bm_h };
+            let bm_rt = target.CreateCompatibleRenderTarget(
+                Some(&size),
+                None,
+                None,
+                D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+            )?;
+            let inner_rt: &ID2D1RenderTarget = &bm_rt;
+
+            inner_rt.BeginDraw();
+            inner_rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            inner_rt.Clear(Some(&argb_to_color_f(0)));
+
+            let origin_x = pad_left;
+            let origin_y = pad_top;
+
+            if style.shadow_enabled
+                && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0)
+            {
+                let sx = origin_x + shadow_dx;
+                let sy = origin_y + shadow_dy;
+                let shadow_brush = inner_rt.CreateSolidColorBrush(
+                    &argb_to_color_f(style.shadow_color),
+                    None,
+                )?;
+
+                if outline_total > 0.0 {
+                    self.draw_outline_only(
+                        inner_rt,
+                        text,
+                        style,
+                        max_width,
+                        max_height,
+                        sx,
+                        sy,
+                        outline_total as i32,
+                        &shadow_brush,
+                    )?;
+                }
+                inner_rt.DrawTextLayout(
+                    Vector2::new(sx, sy),
+                    &layout,
+                    &shadow_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+
+            if style.outline2_size > 0 && outline_total > 0.0 {
+                let brush = inner_rt.CreateSolidColorBrush(
+                    &argb_to_color_f(style.outline2_color),
+                    None,
+                )?;
+                self.draw_outline_only(
+                    inner_rt,
+                    text,
+                    style,
+                    max_width,
+                    max_height,
+                    origin_x,
+                    origin_y,
+                    outline_total as i32,
+                    &brush,
+                )?;
+            }
+
+            if style.outline1_size > 0 {
+                let brush = inner_rt.CreateSolidColorBrush(
+                    &argb_to_color_f(style.outline1_color),
+                    None,
+                )?;
+                self.draw_outline_only(
+                    inner_rt,
+                    text,
+                    style,
+                    max_width,
+                    max_height,
+                    origin_x,
+                    origin_y,
+                    style.outline1_size,
+                    &brush,
+                )?;
+            }
+
+            inner_rt.EndDraw(None, None)?;
+
+            let bitmap: ID2D1Bitmap = bm_rt.GetBitmap()?;
+
+            Ok((
+                OutlineBitmap {
+                    key,
+                    bitmap,
+                    width: bm_w,
+                    height: bm_h,
+                    pad_left,
+                    pad_top,
+                },
+                layout,
+            ))
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_outline_only(
         &mut self,
         target: &ID2D1RenderTarget,
         text: &str,
@@ -501,26 +934,21 @@ impl D2DRenderer {
         x: f32,
         y: f32,
         thickness: i32,
-        color: u32,
+        brush: &ID2D1SolidColorBrush,
     ) -> Result<()> {
         let path_geometry =
             self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
-
         unsafe {
-            let brush = self.get_or_create_brush(target, color)?;
             target.SetTransform(&Matrix3x2::translation(x, y));
-
             target.DrawGeometry(
                 &path_geometry,
-                &brush,
+                brush,
                 thickness as f32 * 2.0,
                 self.stroke_style.as_ref(),
             );
-            target.FillGeometry(&path_geometry, &brush, None);
-
+            target.FillGeometry(&path_geometry, brush, None);
             target.SetTransform(&Matrix3x2::identity());
         }
-
         Ok(())
     }
 
@@ -547,13 +975,11 @@ impl D2DRenderer {
         let metrics: Vec<DWRITE_HIT_TEST_METRICS> = unsafe {
             let mut needed: u32 = 0;
             let probe = layout.HitTestTextRange(0, text_len, 0.0, 0.0, None, &mut needed);
-            if probe.is_ok() && needed == 0 {
-                return Ok(Vec::new());
-            }
-            if let Err(e) = probe
-                && needed == 0
-            {
-                return Err(e);
+            if needed == 0 {
+                return match probe {
+                    Ok(()) => Ok(Vec::new()),
+                    Err(e) => Err(e),
+                };
             }
             let mut buf: Vec<DWRITE_HIT_TEST_METRICS> =
                 vec![DWRITE_HIT_TEST_METRICS::default(); needed as usize];

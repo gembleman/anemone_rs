@@ -1,11 +1,12 @@
 use std::mem::zeroed;
+use std::sync::Arc;
 
 use windows::Win32::{Foundation::*, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::*};
 
 #[derive(Clone, Debug)]
 pub struct TextRenderStyle {
     pub font_size: i32,
-    pub font_face: String,
+    pub font_face: Arc<str>,
     pub font_style: u8,
     pub color: u32,
     pub outline1_size: i32,
