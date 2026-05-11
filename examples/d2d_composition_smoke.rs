@@ -1,7 +1,9 @@
 #![cfg(windows)]
 
+#[allow(dead_code)]
 #[path = "../src/d2d_composition.rs"]
 mod d2d_composition;
+#[allow(dead_code)]
 #[path = "../src/bench.rs"]
 mod bench;
 
@@ -196,86 +198,148 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
 }
 
 fn render_frame_vsync() -> Result<()> {
-    render_frame(1)
+    render_frame(1, RenderMode::Interactive)
 }
 
-fn render_frame(sync_interval: u32) -> Result<()> {
+#[derive(Copy, Clone)]
+enum RenderMode {
+    Interactive,
+    BenchMatchApp,
+}
+
+fn render_frame(sync_interval: u32, mode: RenderMode) -> Result<()> {
     RENDERER.with(|r| -> Result<()> {
         let Ok(borrowed) = r.try_borrow() else {
             return Ok(());
         };
         let renderer = borrowed.as_ref().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+
+        renderer.wait_for_back_buffer(1000);
+
         let ctx = renderer.begin_draw();
 
-        let frame = FRAME_COUNT.with(|c| *c.borrow());
-        let offset = ((frame % 8) as f32) * 6.0;
-
-        let red_bg = premul(1.0, 0.2, 0.2, 0.85);
-        let blue_box = premul(0.2, 0.4, 1.0, 1.0);
-        let white_translucent = premul(1.0, 1.0, 1.0, 0.4);
-
-        unsafe {
-            ctx.Clear(Some(&red_bg));
-
-            let blue_brush = ctx.CreateSolidColorBrush(&blue_box, None)?;
-            ctx.FillRectangle(
-                &D2D_RECT_F {
-                    left: 40.0 + offset,
-                    top: 40.0,
-                    right: 240.0 + offset,
-                    bottom: 200.0,
-                },
-                &blue_brush,
-            );
-
-            let white_brush = ctx.CreateSolidColorBrush(&white_translucent, None)?;
-            ctx.FillRectangle(
-                &D2D_RECT_F {
-                    left: 120.0,
-                    top: 100.0,
-                    right: 360.0,
-                    bottom: 260.0,
-                },
-                &white_brush,
-            );
+        match mode {
+            RenderMode::Interactive => draw_interactive(ctx)?,
+            RenderMode::BenchMatchApp => draw_bench_match_app(ctx)?,
         }
 
-        D2D.with(|c| -> Result<()> {
-            let Ok(mut borrowed_d2d) = c.try_borrow_mut() else { return Ok(()); };
-            let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
-
-            d2d.configure_frame(ctx);
-
-            let yellow = 0xFFFFD000;
-            d2d.draw_border(ctx, 640, 360, 4, yellow)?;
-
-            let style = TextRenderStyle {
-                font_size: 28,
-                font_face: "Segoe UI".to_string(),
-                font_style: 1,
-                color: 0xFFFFFFFF,
-                outline1_size: 2,
-                outline1_color: 0xFF000000,
-                outline2_size: 0,
-                outline2_color: 0xFF000000,
-                shadow_enabled: true,
-                shadow_color: 0xC0000000,
-                shadow_offset_x: 2,
-                shadow_offset_y: 2,
-            };
-            d2d.draw_text(
-                ctx,
-                "D2DRenderer ▸ DComp 결합 OK",
-                20.0,
-                300.0,
-                600.0,
-                40.0,
-                &style,
-            )?;
-            Ok(())
-        })?;
-
         renderer.end_draw_and_present(sync_interval)?;
+        Ok(())
+    })
+}
+
+fn draw_interactive(ctx: &ID2D1DeviceContext) -> Result<()> {
+    let frame = FRAME_COUNT.with(|c| *c.borrow());
+    let offset = ((frame % 8) as f32) * 6.0;
+
+    let red_bg = premul(1.0, 0.2, 0.2, 0.85);
+    let blue_box = premul(0.2, 0.4, 1.0, 1.0);
+    let white_translucent = premul(1.0, 1.0, 1.0, 0.4);
+
+    unsafe {
+        ctx.Clear(Some(&red_bg));
+
+        let blue_brush = ctx.CreateSolidColorBrush(&blue_box, None)?;
+        ctx.FillRectangle(
+            &D2D_RECT_F {
+                left: 40.0 + offset,
+                top: 40.0,
+                right: 240.0 + offset,
+                bottom: 200.0,
+            },
+            &blue_brush,
+        );
+
+        let white_brush = ctx.CreateSolidColorBrush(&white_translucent, None)?;
+        ctx.FillRectangle(
+            &D2D_RECT_F {
+                left: 120.0,
+                top: 100.0,
+                right: 360.0,
+                bottom: 260.0,
+            },
+            &white_brush,
+        );
+    }
+
+    D2D.with(|c| -> Result<()> {
+        let Ok(mut borrowed_d2d) = c.try_borrow_mut() else {
+            return Ok(());
+        };
+        let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
+
+        d2d.configure_frame(ctx);
+
+        let yellow = 0xFFFFD000;
+        d2d.draw_border(ctx, 640, 360, 4, yellow)?;
+
+        let style = TextRenderStyle {
+            font_size: 28,
+            font_face: "Segoe UI".to_string(),
+            font_style: 1,
+            color: 0xFFFFFFFF,
+            outline1_size: 2,
+            outline1_color: 0xFF000000,
+            outline2_size: 4,
+            outline2_color: 0xFF404040,
+            shadow_enabled: true,
+            shadow_color: 0xC0000000,
+            shadow_offset_x: 2,
+            shadow_offset_y: 2,
+        };
+        d2d.draw_text(
+            ctx,
+            "D2DRenderer ▸ DComp 결합 OK",
+            20.0,
+            300.0,
+            600.0,
+            40.0,
+            &style,
+        )?;
+        Ok(())
+    })
+}
+
+fn draw_bench_match_app(ctx: &ID2D1DeviceContext) -> Result<()> {
+    let bg = premul(0.0, 0.0, 0.0, 0.0);
+    unsafe { ctx.Clear(Some(&bg)); }
+
+    D2D.with(|c| -> Result<()> {
+        let Ok(mut borrowed_d2d) = c.try_borrow_mut() else { return Ok(()); };
+        let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
+
+        d2d.configure_frame(ctx);
+
+        let style = TextRenderStyle {
+            font_size: 22,
+            font_face: "맑은 고딕".to_string(),
+            font_style: 0,
+            color: 0xFFFFFFFF,
+            outline1_size: 2,
+            outline1_color: 0xFF000000,
+            outline2_size: 4,
+            outline2_color: 0xFF404040,
+            shadow_enabled: true,
+            shadow_color: 0x80000000,
+            shadow_offset_x: 2,
+            shadow_offset_y: 2,
+        };
+
+        const WIDTH: i32 = 400;
+        const HEIGHT: i32 = 200;
+        const MARGIN: i32 = 10;
+        let max_width = (WIDTH - MARGIN * 2) as f32;
+        let max_height = (HEIGHT - MARGIN * 2) as f32;
+
+        d2d.draw_text(
+            ctx,
+            "아네모네 시작됨 - 클립보드를 복사해보세요",
+            MARGIN as f32,
+            MARGIN as f32,
+            max_width,
+            max_height,
+            &style,
+        )?;
         Ok(())
     })
 }
@@ -295,7 +359,7 @@ fn run_composition_bench(iters: usize) {
     eprintln!("--- composition paint bench: warmup {WARMUP} + measure {iters} ---");
 
     for _ in 0..WARMUP {
-        if let Err(e) = render_frame(0) {
+        if let Err(e) = render_frame(0, RenderMode::BenchMatchApp) {
             eprintln!("bench warmup failed: {e}");
             return;
         }
@@ -304,7 +368,7 @@ fn run_composition_bench(iters: usize) {
     let mut acc = BenchAccumulator::with_capacity(iters);
     for _ in 0..iters {
         let t0 = acc.timer().now();
-        if let Err(e) = render_frame(0) {
+        if let Err(e) = render_frame(0, RenderMode::BenchMatchApp) {
             eprintln!("bench paint failed: {e}");
             return;
         }

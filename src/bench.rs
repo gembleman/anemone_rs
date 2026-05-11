@@ -111,6 +111,7 @@ pub struct PhaseRecord {
     pub begin_clear: i64,
     pub border: i64,
     pub text: i64,
+    pub flush: i64,
     pub end_draw: i64,
     pub present: i64,
     pub hit_region: i64,
@@ -126,6 +127,7 @@ impl PhaseRecord {
             begin_clear: 0,
             border: 0,
             text: 0,
+            flush: 0,
             end_draw: 0,
             present: 0,
             hit_region: 0,
@@ -143,6 +145,7 @@ impl PhaseRecord {
             PhaseField::BeginClear => self.begin_clear += delta,
             PhaseField::Border => self.border += delta,
             PhaseField::Text => self.text += delta,
+            PhaseField::Flush => self.flush += delta,
             PhaseField::EndDraw => self.end_draw += delta,
             PhaseField::Present => self.present += delta,
             PhaseField::HitRegion => self.hit_region += delta,
@@ -164,6 +167,7 @@ pub enum PhaseField {
     BeginClear,
     Border,
     Text,
+    Flush,
     EndDraw,
     Present,
     HitRegion,
@@ -213,6 +217,7 @@ pub struct PhasedBenchAccumulator {
     pub begin_clear: BenchAccumulator,
     pub border: BenchAccumulator,
     pub text: BenchAccumulator,
+    pub flush: BenchAccumulator,
     pub end_draw: BenchAccumulator,
     pub present: BenchAccumulator,
     pub hit_region: BenchAccumulator,
@@ -228,6 +233,7 @@ impl PhasedBenchAccumulator {
             begin_clear: BenchAccumulator::with_capacity(n),
             border: BenchAccumulator::with_capacity(n),
             text: BenchAccumulator::with_capacity(n),
+            flush: BenchAccumulator::with_capacity(n),
             end_draw: BenchAccumulator::with_capacity(n),
             present: BenchAccumulator::with_capacity(n),
             hit_region: BenchAccumulator::with_capacity(n),
@@ -242,6 +248,7 @@ impl PhasedBenchAccumulator {
         self.begin_clear.push(rec.begin_clear);
         self.border.push(rec.border);
         self.text.push(rec.text);
+        self.flush.push(rec.flush);
         self.end_draw.push(rec.end_draw);
         self.present.push(rec.present);
         self.hit_region.push(rec.hit_region);
@@ -256,6 +263,7 @@ impl PhasedBenchAccumulator {
         self.begin_clear.report("paint_detailed_begin_clear");
         self.border.report("paint_detailed_border");
         self.text.report("paint_detailed_text");
+        self.flush.report("paint_detailed_flush");
         self.end_draw.report("paint_detailed_end_draw");
         self.present.report("paint_detailed_present");
         self.hit_region.report("paint_detailed_hit_region");
@@ -266,4 +274,13 @@ pub fn paint_bench_detailed_iters() -> Option<usize> {
     let raw = std::env::var("ANEMONE_BENCH_PAINT_DETAILED").ok()?;
     let n: usize = raw.trim().parse().ok()?;
     if n == 0 { None } else { Some(n) }
+}
+
+pub fn bench_disable_outline() -> bool {
+    matches!(
+        std::env::var("ANEMONE_BENCH_PAINT_NO_OUTLINE")
+            .ok()
+            .as_deref(),
+        Some("1") | Some("true")
+    )
 }

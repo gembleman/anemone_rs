@@ -297,6 +297,11 @@ impl App {
         }
         let t = phase_record(PhaseField::Text, t);
 
+        if let Err(e) = composition.flush() {
+            tracing::error!("DComp flush failed: {e}");
+        }
+        let t = phase_record(PhaseField::Flush, t);
+
         if let Err(e) = composition.end_draw() {
             tracing::error!("DComp end_draw failed: {e}");
         }
@@ -365,9 +370,25 @@ impl App {
 
     fn run_paint_bench_detailed(&mut self, iters: usize) {
         const WARMUP: usize = 16;
+
+        let no_outline = crate::bench::bench_disable_outline();
+        let saved_style = if no_outline {
+            let mut cfg = self.config.borrow_mut();
+            let original = cfg.translation_style.clone();
+            cfg.translation_style.outline1_size = 0;
+            cfg.translation_style.outline2_size = 0;
+            cfg.translation_style.shadow_enabled = false;
+            Some(original)
+        } else {
+            None
+        };
+
         for _ in 0..WARMUP {
             if let Err(e) = self.paint() {
                 tracing::warn!("bench detailed warmup paint failed: {e}");
+                if let Some(s) = saved_style {
+                    self.config.borrow_mut().translation_style = s;
+                }
                 return;
             }
         }
@@ -380,6 +401,9 @@ impl App {
             if let Err(e) = self.paint() {
                 tracing::warn!("bench detailed paint failed: {e}");
                 crate::bench::phase_end();
+                if let Some(s) = saved_style {
+                    self.config.borrow_mut().translation_style = s;
+                }
                 return;
             }
             let t1 = outer_timer.now();
@@ -388,6 +412,10 @@ impl App {
             }
         }
         phased.report();
+
+        if let Some(s) = saved_style {
+            self.config.borrow_mut().translation_style = s;
+        }
     }
 
     fn resize(&mut self, width: i32, height: i32) -> Result<()> {

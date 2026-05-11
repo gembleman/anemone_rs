@@ -135,6 +135,10 @@ impl CompositionRenderer {
         unsafe { self.d2d_context.EndDraw(None, None) }
     }
 
+    pub fn flush(&self) -> Result<()> {
+        unsafe { self.d2d_context.Flush(None, None) }
+    }
+
     pub fn present(&self, sync_interval: u32) -> Result<()> {
         unsafe { self.swap_chain.Present(sync_interval, DXGI_PRESENT::default()).ok() }
     }
