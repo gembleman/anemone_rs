@@ -535,7 +535,6 @@ impl D2DRenderer {
         }
     }
 
-    #[allow(dead_code)]
     pub fn invalidate_device_caches(&mut self) {
         self.brush_cache.clear();
         self.text_cache = None;

@@ -674,7 +674,9 @@ pub trait Dialog: Sized + 'static {
                         );
                         return LRESULT(0);
                     }
-                    _ => {}
+                    _ => {
+                        Self::on_orphan_message(msg, wparam, lparam);
+                    }
                 }
             } else {
                 Self::on_orphan_message(msg, wparam, lparam);

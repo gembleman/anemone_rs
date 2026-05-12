@@ -7,7 +7,10 @@ use std::sync::Arc;
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Gdi::{ClientToScreen, HBRUSH, UpdateWindow},
+        Graphics::{
+            Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET},
+            Gdi::{ClientToScreen, HBRUSH, UpdateWindow},
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
     },
@@ -307,16 +310,31 @@ impl App {
         let t = phase_record(PhaseField::Text, t);
 
         if let Err(e) = composition.flush() {
+            if Self::is_device_lost(&e) {
+                tracing::warn!("DComp flush: device lost ({e}), recreating stack");
+                self.handle_device_lost();
+                return Ok(());
+            }
             tracing::error!("DComp flush failed: {e}");
         }
         let t = phase_record(PhaseField::Flush, t);
 
         if let Err(e) = composition.end_draw() {
+            if Self::is_device_lost(&e) {
+                tracing::warn!("DComp end_draw: device lost ({e}), recreating stack");
+                self.handle_device_lost();
+                return Ok(());
+            }
             tracing::error!("DComp end_draw failed: {e}");
         }
         let t = phase_record(PhaseField::EndDraw, t);
 
         if let Err(e) = composition.present(0) {
+            if Self::is_device_lost(&e) {
+                tracing::warn!("DComp present: device lost ({e}), recreating stack");
+                self.handle_device_lost();
+                return Ok(());
+            }
             tracing::error!("DComp present failed: {e}");
         }
         let t = phase_record(PhaseField::Present, t);
@@ -353,6 +371,20 @@ impl App {
         let _ = phase_record(PhaseField::HitRegion, t);
 
         Ok(())
+    }
+
+    fn is_device_lost(e: &Error) -> bool {
+        let code = e.code();
+        code == D2DERR_RECREATE_TARGET
+            || code == DXGI_ERROR_DEVICE_REMOVED
+            || code == DXGI_ERROR_DEVICE_RESET
+    }
+
+    fn handle_device_lost(&mut self) {
+        self.composition = None;
+        if let Some(d2d) = self.d2d_renderer.as_mut() {
+            d2d.invalidate_device_caches();
+        }
     }
 
     fn run_paint_bench(&mut self, iters: usize) {
