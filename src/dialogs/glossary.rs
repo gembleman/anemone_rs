@@ -59,10 +59,10 @@ impl Dialog for GlossaryDialog {
             self.create_group_box(10, 10, 460, 220, "사전 항목 (source → target)")?;
             self.create_listbox(20, 30, 440, 190, ctrl_id::LIST)?;
 
-            self.create_label(20, 240, 50, 18, "원문:")?;
-            self.create_edit(70, 238, 160, 22, ctrl_id::SOURCE_EDIT, "")?;
-            self.create_label(240, 240, 50, 18, "번역:")?;
-            self.create_edit(290, 238, 170, 22, ctrl_id::TARGET_EDIT, "")?;
+            self.create_label(20, 240, 70, 18, "원문(&S):")?;
+            self.create_edit(90, 238, 140, 22, ctrl_id::SOURCE_EDIT, "")?;
+            self.create_label(240, 240, 70, 18, "번역(&T):")?;
+            self.create_edit(310, 238, 150, 22, ctrl_id::TARGET_EDIT, "")?;
 
             self.create_button(20, 270, 90, 26, ctrl_id::BTN_ADD, "추가/수정")?;
             self.create_button(120, 270, 90, 26, ctrl_id::BTN_REMOVE, "삭제")?;
