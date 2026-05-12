@@ -4,6 +4,7 @@ use windows::{
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::Controls::*,
+        UI::HiDpi::AdjustWindowRectExForDpi,
         UI::WindowsAndMessaging::*,
     },
     core::*,
@@ -86,13 +87,50 @@ pub struct DialogWindowOptions {
     pub extra_style: WINDOW_STYLE,
 }
 
+fn client_size_to_window_size(
+    width: i32,
+    height: i32,
+    style: WINDOW_STYLE,
+    ex_style: WINDOW_EX_STYLE,
+    dpi: u32,
+) -> (i32, i32) {
+    let w = crate::dpi::scale(width, dpi);
+    let h = crate::dpi::scale(height, dpi);
+    let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
+    let ok =
+        unsafe { AdjustWindowRectExForDpi(&mut rect, style, false, ex_style, dpi).is_ok() };
+    if ok {
+        (rect.right - rect.left, rect.bottom - rect.top)
+    } else {
+        (w, h)
+    }
+}
+
+pub fn design_to_window_size(hwnd: HWND, design_w: i32, design_h: i32) -> (i32, i32) {
+    let dpi = crate::dpi::dpi_for_window(hwnd);
+    let (style_val, ex_val) = unsafe {
+        (
+            GetWindowLongPtrW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32,
+        )
+    };
+    client_size_to_window_size(
+        design_w,
+        design_h,
+        WINDOW_STYLE(style_val),
+        WINDOW_EX_STYLE(ex_val),
+        dpi,
+    )
+}
+
 pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
 
         let dpi = crate::dpi::dpi_for_window(opts.parent);
-        let w = crate::dpi::scale(opts.width, dpi);
-        let h = crate::dpi::scale(opts.height, dpi);
+        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style;
+        let (w, h) =
+            client_size_to_window_size(opts.width, opts.height, style, WS_EX_TOOLWINDOW, dpi);
 
         let monitor = MonitorFromWindow(opts.parent, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
@@ -116,7 +154,7 @@ pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
             WS_EX_TOOLWINDOW,
             opts.class_name,
             opts.title,
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style,
+            style,
             x,
             y,
             w,
@@ -138,8 +176,9 @@ pub unsafe fn create_dialog_window_centered_on_parent(
         let instance = GetModuleHandleW(None)?;
 
         let dpi = crate::dpi::dpi_for_window(opts.parent);
-        let w = crate::dpi::scale(opts.width, dpi);
-        let h = crate::dpi::scale(opts.height, dpi);
+        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style;
+        let (w, h) =
+            client_size_to_window_size(opts.width, opts.height, style, WS_EX_TOOLWINDOW, dpi);
 
         let mut parent_rect = RECT::default();
         let _ = GetWindowRect(opts.parent, &mut parent_rect);
@@ -150,7 +189,7 @@ pub unsafe fn create_dialog_window_centered_on_parent(
             WS_EX_TOOLWINDOW,
             opts.class_name,
             opts.title,
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style,
+            style,
             x,
             y,
             w,
@@ -659,11 +698,6 @@ pub trait Dialog: Sized + 'static {
                             d.handle_command(id, notify_code);
                         }
                         return LRESULT(0);
-                    }
-                    WM_CTLCOLORSTATIC => {
-                        let hdc = HDC(wparam.0 as *mut _);
-                        let _ = SetBkMode(hdc, TRANSPARENT);
-                        return LRESULT((COLOR_BTNFACE.0 + 1) as isize);
                     }
                     WM_CLOSE => {
                         let _ = DestroyWindow(hwnd);

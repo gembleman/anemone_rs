@@ -162,8 +162,8 @@ impl Dialog for BacklogDialog {
             let _ = SendMessageW(
                 self.richedit,
                 EM_SETBKGNDCOLOR,
-                Some(WPARAM(0)),
-                Some(LPARAM(0x282828)),
+                Some(WPARAM(1)),
+                Some(LPARAM(0)),
             );
 
             self.group_filter =
@@ -231,30 +231,34 @@ impl BacklogDialog {
                 Some(WPARAM(usize::MAX)), Some(LPARAM(-1)),
             );
 
+            const COLOR_NAME: u32      = 0x00A00000;
+            const COLOR_ORIGINAL: u32  = 0x00000000;
+            const COLOR_TRANSLATE: u32 = 0x00008000;
+
             if let Some(ref name) = entry.name
                 && self.filter != BacklogFilter::Translation
             {
-                self.append_styled_text(&format!("[{}] ", name), 0x00FFFF, true);
+                self.append_styled_text(&format!("[{}] ", name), COLOR_NAME, true);
             }
 
             if self.filter != BacklogFilter::Translation {
-                self.append_styled_text(&entry.original, 0xFFFFFF, false);
+                self.append_styled_text(&entry.original, COLOR_ORIGINAL, false);
                 if self.add_linefeed {
-                    self.append_styled_text("\r\n", 0xFFFFFF, false);
+                    self.append_styled_text("\r\n", COLOR_ORIGINAL, false);
                 }
             }
 
             if let Some(ref translation) = entry.translation
                 && self.filter != BacklogFilter::Original
             {
-                self.append_styled_text(translation, 0x90EE90, false);
+                self.append_styled_text(translation, COLOR_TRANSLATE, false);
                 if self.add_linefeed {
-                    self.append_styled_text("\r\n", 0x90EE90, false);
+                    self.append_styled_text("\r\n", COLOR_TRANSLATE, false);
                 }
             }
 
             if self.filter == BacklogFilter::All && self.add_linefeed {
-                self.append_styled_text("\r\n", 0x808080, false);
+                self.append_styled_text("\r\n", COLOR_ORIGINAL, false);
             }
 
             let _ = SendMessageW(

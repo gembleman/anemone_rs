@@ -328,14 +328,24 @@ impl TranslationConfig {
     }
 }
 
+fn default_eztrans_subpath(sub: &str) -> String {
+    let rel = PathBuf::from("eztrans_dll").join(sub);
+    if let Ok(exe_path) = std::env::current_exe()
+        && let Some(exe_dir) = exe_path.parent()
+    {
+        return exe_dir.join(&rel).to_string_lossy().into_owned();
+    }
+    rel.to_string_lossy().into_owned()
+}
+
 impl Default for TranslationConfig {
     fn default() -> Self {
         Self {
             engine: "eztrans".to_string(),
             source_lang: "ja".to_string(),
             target_lang: "ko".to_string(),
-            eztrans_dll_path: String::new(),
-            eztrans_dat_path: String::new(),
+            eztrans_dll_path: default_eztrans_subpath("J2KEngine.dll"),
+            eztrans_dat_path: default_eztrans_subpath("Dat"),
             deepl_api_key: String::new(),
             deepl_keys: Vec::new(),
             deepl_strategy: default_deepl_strategy(),

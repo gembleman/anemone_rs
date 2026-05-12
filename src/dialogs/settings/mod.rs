@@ -77,7 +77,7 @@ impl Dialog for SettingsDialog {
 
     const CLASS_NAME: PCWSTR = w!("AnemoneSettingsClass");
     const TITLE: PCWSTR = w!("아네모네 설정");
-    const WIDTH: i32 = 510;
+    const WIDTH: i32 = 485;
     const HEIGHT: i32 = 780;
     const EXTRA_STYLE: WINDOW_STYLE = WINDOW_STYLE(0);
 
@@ -276,27 +276,30 @@ impl SettingsDialog {
         unsafe {
             let dpi = crate::dpi::dpi_for_window(self.hwnd);
             let s = |v: i32| crate::dpi::scale(v, dpi);
+            let (_, win_h) = super::helpers::design_to_window_size(
+                self.hwnd, Self::WIDTH, target_height,
+            );
             let mut rect = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut rect);
             let cur_w = rect.right - rect.left;
             let _ = SetWindowPos(
                 self.hwnd, None,
                 0, 0,
-                cur_w, s(target_height),
+                cur_w, win_h,
                 SWP_NOMOVE | SWP_NOZORDER,
             );
             if let Ok(tab_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::TAB_CONTROL as i32) {
                 let _ = SetWindowPos(
                     tab_hwnd, None,
                     0, 0,
-                    s(485), s(target_height - 70),
+                    s(475), s(target_height - 70),
                     SWP_NOMOVE | SWP_NOZORDER,
                 );
             }
             if let Ok(close_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::CLOSE as i32) {
                 let _ = SetWindowPos(
                     close_hwnd, None,
-                    s(395), s(target_height - 65),
+                    s(370), s(target_height - 65),
                     0, 0,
                     SWP_NOSIZE | SWP_NOZORDER,
                 );
@@ -357,7 +360,7 @@ impl SettingsDialog {
             let _hfont = GetStockObject(DEFAULT_GUI_FONT);
 
             let tabs = ["외관", "표시·윈도우", "번역"];
-            self.create_tab_control(5, 5, 485, 400, ctrl_id::TAB_CONTROL, &tabs)?;
+            self.create_tab_control(5, 5, 475, 400, ctrl_id::TAB_CONTROL, &tabs)?;
 
             let tx = 15;
             let ty = 35;
@@ -375,7 +378,7 @@ impl SettingsDialog {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
 
-            self.create_button(395, 405, 100, 30, ctrl_id::CLOSE, "닫기")?;
+            self.create_button(370, 405, 100, 30, ctrl_id::CLOSE, "닫기")?;
 
             self.adjust_dialog_size_for_tab(TAB_APPEARANCE);
 
@@ -647,11 +650,11 @@ impl SettingsDialog {
 
             let h = self.create_label(tx + 295, ty + 25, 40, 18, "타겟:")?;
             self.register_control(tab, h);
-            let h = self.create_combobox(tx + 335, ty + 23, 80, 200, ctrl_id::TRANS_TARGET_LANG, &[], 0)?;
+            let h = self.create_combobox(tx + 335, ty + 23, 70, 200, ctrl_id::TRANS_TARGET_LANG, &[], 0)?;
             self.register_control(tab, h);
 
             let auto_detect = self.config.borrow().translation.auto_detect;
-            let h = self.create_checkbox(tx + 420, ty + 25, 55, 18, ctrl_id::TRANS_AUTO_DETECT, "자동", auto_detect)?;
+            let h = self.create_checkbox(tx + 410, ty + 25, 45, 18, ctrl_id::TRANS_AUTO_DETECT, "자동", auto_detect)?;
             self.register_control(tab, h);
 
             let h = self.create_label(tx + 15, ty + 60, 80, 18, "EzTrans DLL:")?;
@@ -840,6 +843,14 @@ impl SettingsDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_CTLCOLORSTATIC => {
+                unsafe {
+                    let hdc = HDC(wparam.0 as *mut _);
+                    let _ = SetBkMode(hdc, TRANSPARENT);
+                    let brush = GetSysColorBrush(COLOR_WINDOW);
+                    Some(LRESULT(brush.0 as isize))
+                }
+            }
             WM_DRAWITEM => {
                 unsafe {
                     let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
