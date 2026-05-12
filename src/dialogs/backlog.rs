@@ -71,6 +71,8 @@ impl LogEntry {
 pub struct BacklogDialog {
     hwnd: HWND,
     richedit: HWND,
+    group_filter: HWND,
+    group_action: HWND,
     filter: BacklogFilter,
     add_linefeed: bool,
     entries: Vec<LogEntry>,
@@ -124,6 +126,8 @@ impl Dialog for BacklogDialog {
         BacklogDialog {
             hwnd,
             richedit: HWND::default(),
+            group_filter: HWND::default(),
+            group_action: HWND::default(),
             filter: BacklogFilter::All,
             add_linefeed: true,
             entries: Vec::new(),
@@ -162,7 +166,8 @@ impl Dialog for BacklogDialog {
                 Some(LPARAM(0x282828)),
             );
 
-            self.create_group_box(10, BACKLOG_HEIGHT - 100, 350, 60, "필터")?;
+            self.group_filter =
+                self.create_group_box(10, BACKLOG_HEIGHT - 100, 350, 60, "필터")?;
 
             self.create_radio(20, BACKLOG_HEIGHT - 80, 80, 20,
                 ctrl_id::RADIO_ORIGINAL, "원문만", self.filter == BacklogFilter::Original)?;
@@ -174,7 +179,8 @@ impl Dialog for BacklogDialog {
             self.create_checkbox(260, BACKLOG_HEIGHT - 80, 90, 20,
                 ctrl_id::CHK_LINEFEED, "줄바꿈 추가", self.add_linefeed)?;
 
-            self.create_group_box(370, BACKLOG_HEIGHT - 100, 200, 60, "동작")?;
+            self.group_action =
+                self.create_group_box(370, BACKLOG_HEIGHT - 100, 200, 60, "동작")?;
 
             self.create_button(380, BACKLOG_HEIGHT - 78, 55, 28, ctrl_id::BTN_CLEAR, "초기화")?;
             self.create_button(445, BACKLOG_HEIGHT - 78, 55, 28, ctrl_id::BTN_SAVE, "저장")?;
@@ -368,11 +374,38 @@ impl BacklogDialog {
         unsafe {
             let dpi = crate::dpi::dpi_for_window(self.hwnd);
             let s = |v: i32| crate::dpi::scale(v, dpi);
+
             let _ = SetWindowPos(
                 self.richedit, None,
                 s(10), s(10), width - s(30), height - s(120),
                 SWP_NOZORDER,
             );
+
+            let dy = height - s(BACKLOG_HEIGHT);
+            let move_to = |ctrl: HWND, x: i32, y: i32, w: i32, h: i32| {
+                let _ = SetWindowPos(
+                    ctrl, None,
+                    s(x), s(y) + dy, s(w), s(h),
+                    SWP_NOZORDER,
+                );
+            };
+            let move_ctrl = |id: u16, x: i32, y: i32, w: i32, h: i32| {
+                if let Ok(ctrl) = GetDlgItem(Some(self.hwnd), id as i32) {
+                    move_to(ctrl, x, y, w, h);
+                }
+            };
+
+            move_to(self.group_filter, 10, BACKLOG_HEIGHT - 100, 350, 60);
+            move_to(self.group_action, 370, BACKLOG_HEIGHT - 100, 200, 60);
+
+            use ctrl_id::*;
+            move_ctrl(RADIO_ORIGINAL,    20, BACKLOG_HEIGHT - 80, 80, 20);
+            move_ctrl(RADIO_TRANSLATION, 105, BACKLOG_HEIGHT - 80, 80, 20);
+            move_ctrl(RADIO_ALL,         190, BACKLOG_HEIGHT - 80, 60, 20);
+            move_ctrl(CHK_LINEFEED,      260, BACKLOG_HEIGHT - 80, 90, 20);
+            move_ctrl(BTN_CLEAR,         380, BACKLOG_HEIGHT - 78, 55, 28);
+            move_ctrl(BTN_SAVE,          445, BACKLOG_HEIGHT - 78, 55, 28);
+            move_ctrl(BTN_FONT,          510, BACKLOG_HEIGHT - 78, 55, 28);
         }
     }
 }
