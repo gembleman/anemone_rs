@@ -257,10 +257,10 @@ impl SettingsDialog {
 
     fn adjust_dialog_size_for_tab(&self, tab: usize) {
         let target_height = match tab {
-            TAB_APPEARANCE => 470,
-            TAB_DISPLAY => 270,
+            TAB_APPEARANCE => 505,
+            TAB_DISPLAY => 305,
             TAB_TRANSLATION => 830,
-            _ => 470,
+            _ => 505,
         };
         unsafe {
             let dpi = crate::dpi::dpi_for_window(self.hwnd);
