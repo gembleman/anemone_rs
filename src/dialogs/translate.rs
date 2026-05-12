@@ -590,12 +590,19 @@ impl TranslateDialog {
                 .ok();
             if let Some(hmem) = hmem {
                 let ptr = GlobalLock(hmem) as *mut u16;
+                let mut ownership_transferred = false;
                 if !ptr.is_null() {
                     std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
                     let _ = GlobalUnlock(hmem);
-                    if let Err(e) = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))) {
-                        tracing::warn!("SetClipboardData failed: {e}");
+                    match SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))) {
+                        Ok(_) => ownership_transferred = true,
+                        Err(e) => tracing::warn!("SetClipboardData failed: {e}"),
                     }
+                } else {
+                    tracing::warn!("GlobalLock returned null");
+                }
+                if !ownership_transferred {
+                    let _ = GlobalFree(Some(hmem));
                 }
             }
             let _ = CloseClipboard();
