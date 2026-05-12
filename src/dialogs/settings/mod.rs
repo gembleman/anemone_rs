@@ -77,7 +77,7 @@ impl Dialog for SettingsDialog {
 
     const CLASS_NAME: PCWSTR = w!("AnemoneSettingsClass");
     const TITLE: PCWSTR = w!("아네모네 설정");
-    const WIDTH: i32 = 500;
+    const WIDTH: i32 = 510;
     const HEIGHT: i32 = 780;
     const EXTRA_STYLE: WINDOW_STYLE = WINDOW_STYLE(0);
 
@@ -296,7 +296,7 @@ impl SettingsDialog {
             if let Ok(close_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::CLOSE as i32) {
                 let _ = SetWindowPos(
                     close_hwnd, None,
-                    s(385), s(target_height - 65),
+                    s(395), s(target_height - 65),
                     0, 0,
                     SWP_NOSIZE | SWP_NOZORDER,
                 );
@@ -375,7 +375,7 @@ impl SettingsDialog {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
 
-            self.create_button(385, 405, 100, 30, ctrl_id::CLOSE, "닫기")?;
+            self.create_button(395, 405, 100, 30, ctrl_id::CLOSE, "닫기")?;
 
             self.adjust_dialog_size_for_tab(TAB_APPEARANCE);
 

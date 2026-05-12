@@ -660,6 +660,11 @@ pub trait Dialog: Sized + 'static {
                         }
                         return LRESULT(0);
                     }
+                    WM_CTLCOLORSTATIC => {
+                        let hdc = HDC(wparam.0 as *mut _);
+                        let _ = SetBkMode(hdc, TRANSPARENT);
+                        return LRESULT((COLOR_BTNFACE.0 + 1) as isize);
+                    }
                     WM_CLOSE => {
                         let _ = DestroyWindow(hwnd);
                         return LRESULT(0);
