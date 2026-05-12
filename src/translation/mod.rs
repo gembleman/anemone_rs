@@ -1,5 +1,5 @@
 pub mod deepl;
-mod detect;
+pub mod detect;
 mod eztrans;
 pub mod google;
 pub(crate) mod http_common;

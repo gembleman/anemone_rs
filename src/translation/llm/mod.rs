@@ -69,6 +69,23 @@ impl LlmProvider {
         }
     }
 
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI API",
+            Self::Anthropic => "Claude API",
+            Self::Gemini => "AI Studio",
+            Self::Grok => "Grok",
+            Self::OpenRouter => "OpenRouter",
+        }
+    }
+
+    pub const ALL: &'static [LlmProvider] = &[
+        Self::OpenAi,
+        Self::Anthropic,
+        Self::Gemini,
+        Self::Grok,
+        Self::OpenRouter,
+    ];
 }
 
 #[derive(Clone, Debug, Default)]
