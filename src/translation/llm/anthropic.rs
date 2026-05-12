@@ -25,7 +25,9 @@ pub async fn translate_async_with_client(
         "model": params.effective_model(),
         "max_tokens": params.max_tokens,
         "temperature": params.temperature,
-        "system": system,
+        "system": [
+            { "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }
+        ],
         "messages": [
             { "role": "user", "content": text },
         ],
