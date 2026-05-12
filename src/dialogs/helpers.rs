@@ -804,11 +804,12 @@ pub unsafe fn create_trackbar(
             ChildSpec { x, y, w, h, id },
         )?;
 
+        let packed = ((max & 0xFFFF) << 16) | (min & 0xFFFF);
         let _ = SendMessageW(
             hwnd,
             TBM_SETRANGE,
             Some(WPARAM(1)),
-            Some(LPARAM(((max << 16) | min) as isize)),
+            Some(LPARAM(packed as isize)),
         );
 
         Ok(hwnd)

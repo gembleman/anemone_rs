@@ -9,7 +9,7 @@ use windows::{
         Foundation::*,
         Graphics::{
             Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET},
-            Gdi::{ClientToScreen, HBRUSH, UpdateWindow},
+            Gdi::{ClientToScreen, HBRUSH, UpdateWindow, ValidateRect},
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
@@ -346,8 +346,10 @@ impl App {
             let max_width = (self.width - margin_x * 2) as f32;
             let max_height = (self.height - margin_y * 2) as f32;
             let shadow_inflate = if render_style.shadow_enabled {
-                render_style.shadow_offset_x.unsigned_abs() as i32
-                    + render_style.shadow_offset_y.unsigned_abs() as i32
+                render_style
+                    .shadow_offset_x
+                    .saturating_abs()
+                    .saturating_add(render_style.shadow_offset_y.saturating_abs())
             } else {
                 0
             };
@@ -957,6 +959,7 @@ impl App {
                             tracing::warn!("paint failed on WM_PAINT: {e}");
                         }
                     }
+                    let _ = ValidateRect(Some(hwnd), None);
                     Some(LRESULT(0))
                 }
 

@@ -46,13 +46,14 @@ pub fn set_topmost(hwnd: HWND, topmost: bool) {
 
 pub fn set_click_through(hwnd: HWND, click_through: bool) {
     unsafe {
-        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let mask = WS_EX_TRANSPARENT.0;
         let new_style = if click_through {
-            style | WS_EX_TRANSPARENT.0 as i32
+            style | mask
         } else {
-            style & !(WS_EX_TRANSPARENT.0 as i32)
+            style & !mask
         };
-        SetWindowLongW(hwnd, GWL_EXSTYLE, new_style);
+        SetWindowLongW(hwnd, GWL_EXSTYLE, new_style as i32);
     }
 }
 
@@ -70,16 +71,16 @@ pub fn hit_test_resize_border(hwnd: HWND, x: i32, y: i32, border_width: i32) -> 
         if pt.y < border_width {
             if pt.x < border_width {
                 return Some(HTTOPLEFT as i32);
-            } else if pt.x > w - border_width {
+            } else if pt.x >= w - border_width {
                 return Some(HTTOPRIGHT as i32);
             }
             return Some(HTTOP as i32);
         }
 
-        if pt.y > h - border_width {
+        if pt.y >= h - border_width {
             if pt.x < border_width {
                 return Some(HTBOTTOMLEFT as i32);
-            } else if pt.x > w - border_width {
+            } else if pt.x >= w - border_width {
                 return Some(HTBOTTOMRIGHT as i32);
             }
             return Some(HTBOTTOM as i32);
@@ -88,7 +89,7 @@ pub fn hit_test_resize_border(hwnd: HWND, x: i32, y: i32, border_width: i32) -> 
         if pt.x < border_width {
             return Some(HTLEFT as i32);
         }
-        if pt.x > w - border_width {
+        if pt.x >= w - border_width {
             return Some(HTRIGHT as i32);
         }
 
