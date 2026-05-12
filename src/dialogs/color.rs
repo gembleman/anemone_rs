@@ -339,21 +339,20 @@ impl ColorDialog {
                         SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr()));
 
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Ok(mut guard) = ctx.try_borrow_mut() {
-                            if let Some(ref mut c) = *guard {
-                                c.alpha = alpha;
-                            }
+                        if let Ok(mut guard) = ctx.try_borrow_mut()
+                            && let Some(ref mut c) = *guard
+                        {
+                            c.alpha = alpha;
                         }
                     });
 
                     let color = Self::read_dialog_argb(hdlg);
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Ok(guard) = ctx.try_borrow() {
-                            if let Some(ref c) = *guard {
-                                if let Some(ref cb) = c.callback {
-                                    cb(color);
-                                }
-                            }
+                        if let Ok(guard) = ctx.try_borrow()
+                            && let Some(ref c) = *guard
+                            && let Some(ref cb) = c.callback
+                        {
+                            cb(color);
                         }
                     });
                 }
@@ -362,12 +361,11 @@ impl ColorDialog {
                 | WM_RBUTTONUP | WM_MOUSEMOVE => {
                     let color = Self::read_dialog_argb(hdlg);
                     HOOK_CONTEXT.with(|ctx| {
-                        if let Ok(guard) = ctx.try_borrow() {
-                            if let Some(ref c) = *guard {
-                                if let Some(ref cb) = c.callback {
-                                    cb(color);
-                                }
-                            }
+                        if let Ok(guard) = ctx.try_borrow()
+                            && let Some(ref c) = *guard
+                            && let Some(ref cb) = c.callback
+                        {
+                            cb(color);
                         }
                     });
                 }
