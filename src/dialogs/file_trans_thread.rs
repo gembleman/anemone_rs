@@ -17,6 +17,7 @@ use crate::constants::{
 };
 use crate::translation::{
     TranslationEngine, get_eztrans_manager,
+    http_common::shared_client,
     worker::{TranslationDispatch, TranslationRequest},
 };
 use crate::util::to_wide;
@@ -79,7 +80,7 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
             return;
         }
     };
-    let http_client = reqwest::Client::new();
+    let http_client = shared_client();
 
     let total_lines = calculate_total_lines(&job_data.input_files);
     if total_lines < 0 {
@@ -156,6 +157,12 @@ fn calculate_total_lines(files: &[PathBuf]) -> i32 {
     total
 }
 
+fn count_lines(path: &Path) -> Result<usize, String> {
+    let file = File::open(path)
+        .map_err(|e| format!("입력 파일을 열 수 없습니다: {}\n{}", path.display(), e))?;
+    Ok(BufReader::new(file).lines().count())
+}
+
 fn process_single_file(
     input_path: &Path,
     output_path: &Path,
@@ -187,31 +194,49 @@ fn process_single_file(
         .write_all(&[0xEF, 0xBB, 0xBF])
         .map_err(|e| e.to_string())?;
 
-    let lines: Vec<String> = reader.lines().filter_map(|l| {
-        l.inspect_err(|e| tracing::warn!("Failed to read line: {e}")).ok()
-    }).collect();
-
-    let line_count = lines.len();
+    let line_count = count_lines(input_path)?;
 
     send_progress_message(progress_hwnd, WM_PROGRESS_LIST_SIZE, 0, line_count as isize);
 
-    for (i, line) in lines.iter().enumerate() {
+    let mut lines_iter = reader.lines().filter_map(|l| {
+        l.inspect_err(|e| tracing::warn!("Failed to read line: {e}")).ok()
+    });
+
+    let mut prev: Option<String> = lines_iter.next();
+    let mut idx: usize = 0;
+
+    for next in lines_iter {
         if job_data.cancel_token.load(Ordering::SeqCst) {
             return Err("사용자가 취소했습니다.".to_string());
         }
 
-        let translated = translate_line(line, job_data, rt, http_client);
+        let line = prev.take().expect("prev primed above");
+        let translated = translate_line(&line, job_data, rt, http_client);
+        write_output(&mut writer, &line, &translated, job_data.write_type, false)?;
 
-        write_output(
-            &mut writer,
-            line,
-            &translated,
-            job_data.write_type,
-            i == line_count - 1,
-        )?;
-
+        idx += 1;
         *global_current += 1;
-        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, i + 1, 0);
+        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, idx, 0);
+        send_progress_message(
+            progress_hwnd,
+            WM_PROGRESS_CURRENT,
+            0,
+            *global_current as isize,
+        );
+
+        prev = Some(next);
+    }
+
+    if let Some(line) = prev {
+        if job_data.cancel_token.load(Ordering::SeqCst) {
+            return Err("사용자가 취소했습니다.".to_string());
+        }
+        let translated = translate_line(&line, job_data, rt, http_client);
+        write_output(&mut writer, &line, &translated, job_data.write_type, true)?;
+
+        idx += 1;
+        *global_current += 1;
+        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, idx, 0);
         send_progress_message(
             progress_hwnd,
             WM_PROGRESS_CURRENT,
@@ -241,7 +266,7 @@ fn translate_line(
 
     let request = TranslationRequest {
         id: 0,
-        text: line.to_string(),
+        text: std::sync::Arc::from(line),
         engine: job_data.engine,
         source_lang: job_data.source_lang,
         target_lang: job_data.target_lang,

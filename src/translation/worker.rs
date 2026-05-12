@@ -1,3 +1,5 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -39,7 +41,7 @@ pub enum EngineCredentials {
 #[derive(Debug, Clone)]
 pub struct TranslationRequest {
     pub id: u64,
-    pub text: String,
+    pub text: Arc<str>,
     pub engine: TranslationEngine,
     pub source_lang: Language,
     pub target_lang: Language,
@@ -58,7 +60,7 @@ struct DispatchJob {
 
 struct DispatchState {
     next_id: u64,
-    pending: Vec<PendingEntry>,
+    pending: VecDeque<PendingEntry>,
 }
 
 struct PendingEntry {
@@ -71,7 +73,7 @@ impl DispatchState {
     fn new() -> Self {
         Self {
             next_id: 1,
-            pending: Vec::new(),
+            pending: VecDeque::new(),
         }
     }
 
@@ -82,7 +84,7 @@ impl DispatchState {
     }
 
     fn push_response(&mut self, entry: PendingEntry) {
-        self.pending.push(entry);
+        self.pending.push_back(entry);
         if self.pending.len() > MAX_RESPONSE_STORAGE {
             let excess = self.pending.len() - MAX_RESPONSE_STORAGE;
             tracing::warn!(
@@ -96,7 +98,7 @@ impl DispatchState {
 
     fn take_response(&mut self, req_id: u64) -> Option<TranslationResponse> {
         let idx = self.pending.iter().position(|e| e.req_id == req_id)?;
-        Some(self.pending.remove(idx).response)
+        self.pending.remove(idx).map(|e| e.response)
     }
 
     fn drop_hwnd(&mut self, hwnd_raw: usize) {
@@ -107,7 +109,7 @@ impl DispatchState {
 pub struct TranslationDispatch {
     sender: Mutex<Option<Sender<DispatchJob>>>,
     state: Mutex<DispatchState>,
-    latest_snapshot: Mutex<Vec<(usize, std::sync::Arc<AtomicU64>)>>,
+    latest_snapshot: Mutex<HashMap<usize, std::sync::Arc<AtomicU64>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -142,7 +144,7 @@ impl TranslationDispatch {
         Self {
             sender: Mutex::new(Some(tx)),
             state: Mutex::new(DispatchState::new()),
-            latest_snapshot: Mutex::new(Vec::new()),
+            latest_snapshot: Mutex::new(HashMap::new()),
             worker: Mutex::new(Some(handle)),
         }
     }
@@ -174,24 +176,19 @@ impl TranslationDispatch {
 
     fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
         let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        if let Some((_, a)) = snap.iter().find(|(h, _)| *h == hwnd_raw) {
-            return a.clone();
-        }
-        let a = std::sync::Arc::new(AtomicU64::new(0));
-        snap.push((hwnd_raw, a.clone()));
-        a
+        snap.entry(hwnd_raw)
+            .or_insert_with(|| std::sync::Arc::new(AtomicU64::new(0)))
+            .clone()
     }
 
     fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<std::sync::Arc<AtomicU64>> {
         let snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        snap.iter()
-            .find(|(h, _)| *h == hwnd_raw)
-            .map(|(_, a)| a.clone())
+        snap.get(&hwnd_raw).cloned()
     }
 
     fn drop_latest_atomic(&self, hwnd_raw: usize) {
         let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        snap.retain(|(h, _)| *h != hwnd_raw);
+        snap.remove(&hwnd_raw);
     }
 
     pub fn request(&self, hwnd: HWND, mut req: TranslationRequest) -> u64 {
@@ -233,7 +230,10 @@ impl TranslationDispatch {
     }
 
     fn worker_thread(rx: Receiver<DispatchJob>) {
-        let rt = match tokio::runtime::Runtime::new() {
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
             Ok(rt) => rt,
             Err(e) => {
                 tracing::error!("Failed to create tokio runtime: {}", e);
@@ -391,7 +391,7 @@ impl TranslationDispatch {
     ) -> TranslationResult {
         match req.engine {
             TranslationEngine::EzTrans => {
-                let text = req.text.clone();
+                let text = Arc::clone(&req.text);
                 let source = req.source_lang;
                 let target = req.target_lang;
 
@@ -500,7 +500,7 @@ pub fn translate(
         hwnd,
         TranslationRequest {
             id: 0,
-            text,
+            text: Arc::from(text),
             engine,
             source_lang,
             target_lang,
