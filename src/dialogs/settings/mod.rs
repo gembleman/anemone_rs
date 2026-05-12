@@ -840,6 +840,13 @@ impl SettingsDialog {
             self.register_control(tab, h);
             self.register_engine_control(EngineGroup::Llm, h);
 
+            let h = self.create_label(
+                tx + 15, ly + 315, 435, 18,
+                "주의: 입력 텍스트가 선택한 제공자 서버로 전송됩니다. 민감 정보 복사에 주의.",
+            )?;
+            self.register_control(tab, h);
+            self.register_engine_control(EngineGroup::Llm, h);
+
             Ok(())
         }
     }
