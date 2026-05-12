@@ -16,6 +16,14 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::window::TextRenderStyle;
 
+#[derive(Clone, Copy)]
+pub struct TextBox {
+    pub x: f32,
+    pub y: f32,
+    pub max_width: f32,
+    pub max_height: f32,
+}
+
 #[inline]
 fn argb_to_color_f(color: u32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -594,12 +602,10 @@ impl D2DRenderer {
         &mut self,
         target: &ID2D1RenderTarget,
         text: &str,
-        x: f32,
-        y: f32,
-        max_width: f32,
-        max_height: f32,
+        bbox: TextBox,
         style: &TextRenderStyle,
     ) -> Result<()> {
+        let TextBox { x, y, max_width, max_height } = bbox;
         let outline_total = style.outline1_size + style.outline2_size;
         let has_shadow =
             style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
@@ -632,7 +638,7 @@ impl D2DRenderer {
                 self.miss_tracker.last_key = Some(key_ref.to_owned());
             }
             self.miss_tracker.record(!hit);
-            return self.draw_text_direct(target, text, x, y, max_width, max_height, style);
+            return self.draw_text_direct(target, text, bbox, style);
         }
 
         let (hit, text_layout) =
@@ -678,17 +684,14 @@ impl D2DRenderer {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_text_direct(
         &mut self,
         target: &ID2D1RenderTarget,
         text: &str,
-        x: f32,
-        y: f32,
-        max_width: f32,
-        max_height: f32,
+        bbox: TextBox,
         style: &TextRenderStyle,
     ) -> Result<()> {
+        let TextBox { x, y, max_width, max_height } = bbox;
         let outline_total = (style.outline1_size + style.outline2_size).max(0);
         let has_shadow =
             style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
@@ -955,16 +958,14 @@ impl D2DRenderer {
         &mut self,
         text: &str,
         style: &TextRenderStyle,
-        max_width: f32,
-        max_height: f32,
-        origin_x: f32,
-        origin_y: f32,
+        bbox: TextBox,
         inflate: f32,
     ) -> Result<Vec<RECT>> {
         if text.is_empty() {
             return Ok(Vec::new());
         }
 
+        let TextBox { x: origin_x, y: origin_y, max_width, max_height } = bbox;
         let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
         let text_len: u32 = text.encode_utf16().count() as u32;
         if text_len == 0 {
