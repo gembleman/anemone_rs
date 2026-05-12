@@ -73,6 +73,11 @@ impl Dialog for HookSettingsDialog {
             self.create_group_box(260, 10, 180, 240, "비활성 후크")?;
             self.create_listbox(270, 30, 160, 180, ctrl_id::INACTIVE_LIST)?;
 
+            self.create_label(
+                10, 285, 430, 18,
+                "→/← 로 후크를 이동, 위/아래로 활성 후크 순서 조정. '적용' 으로 저장.",
+            )?;
+
             self.create_button(230, 315, 100, 30, ctrl_id::BTN_APPLY, "적용")?;
             self.create_button(340, 315, 100, 30, ctrl_id::BTN_CLOSE, "닫기")?;
 

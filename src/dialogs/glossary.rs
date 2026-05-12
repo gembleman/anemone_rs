@@ -67,6 +67,11 @@ impl Dialog for GlossaryDialog {
             self.create_button(20, 270, 90, 26, ctrl_id::BTN_ADD, "추가/수정")?;
             self.create_button(120, 270, 90, 26, ctrl_id::BTN_REMOVE, "삭제")?;
 
+            self.create_label(
+                20, 305, 440, 18,
+                "원문이 이미 있으면 번역만 갱신, 없으면 추가. '적용' 으로 저장.",
+            )?;
+
             self.create_button(260, 345, 100, 30, ctrl_id::BTN_APPLY, "적용")?;
             self.create_button(370, 345, 100, 30, ctrl_id::BTN_CLOSE, "닫기")?;
 
