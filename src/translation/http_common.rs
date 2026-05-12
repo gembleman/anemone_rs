@@ -7,6 +7,8 @@ static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+pub const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
 pub fn shared_client() -> reqwest::Client {
     SHARED_CLIENT
         .get_or_init(|| {

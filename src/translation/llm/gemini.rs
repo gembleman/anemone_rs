@@ -1,6 +1,6 @@
 use isolang::Language;
 
-use super::super::http_common::{send_and_read_body, validate_not_empty};
+use super::super::http_common::{LLM_REQUEST_TIMEOUT, send_and_read_body, validate_not_empty};
 use super::super::{TranslationError, TranslationResult};
 use super::{LlmCallParams, build_system_prompt_with_glossary};
 
@@ -38,6 +38,7 @@ pub async fn translate_async_with_client(
 
     let response = client
         .post(&url)
+        .timeout(LLM_REQUEST_TIMEOUT)
         .header("x-goog-api-key", &params.api_key)
         .json(&payload)
         .send()
