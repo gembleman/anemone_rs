@@ -71,7 +71,7 @@ impl Dialog for HookSettingsDialog {
             self.create_button(200, 120, 50, 30, ctrl_id::BTN_TO_ACTIVE, "<-")?;
 
             self.create_group_box(260, 10, 180, 240, "비활성 후크")?;
-            self.create_listbox(270, 30, 160, 210, ctrl_id::INACTIVE_LIST)?;
+            self.create_listbox(270, 30, 160, 180, ctrl_id::INACTIVE_LIST)?;
 
             self.create_button(270, 270, 80, 30, ctrl_id::BTN_APPLY, "적용")?;
             self.create_button(360, 270, 80, 30, ctrl_id::BTN_CLOSE, "닫기")?;
