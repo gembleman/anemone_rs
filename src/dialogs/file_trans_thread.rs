@@ -82,6 +82,11 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     };
     let http_client = shared_client();
 
+    if let Err(msg) = validate_inputs_utf8(&job_data.input_files) {
+        send_error(progress_hwnd, &msg);
+        return;
+    }
+
     let total_lines = calculate_total_lines(&job_data.input_files);
     if total_lines < 0 {
         send_error(progress_hwnd, "파일을 읽을 수 없습니다.");
@@ -136,6 +141,13 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     }
 
     send_progress_message(progress_hwnd, WM_PROGRESS_COMPLETE, 0, 0);
+}
+
+fn validate_inputs_utf8(files: &[PathBuf]) -> Result<(), String> {
+    for path in files {
+        crate::util::read_utf8_translation_input(path)?;
+    }
+    Ok(())
 }
 
 fn calculate_total_lines(files: &[PathBuf]) -> i32 {
@@ -203,6 +215,11 @@ fn process_single_file(
     });
 
     let mut prev: Option<String> = lines_iter.next();
+    if let Some(first) = prev.as_mut()
+        && let Some(stripped) = first.strip_prefix('\u{FEFF}')
+    {
+        *first = stripped.to_string();
+    }
     let mut idx: usize = 0;
 
     for next in lines_iter {
