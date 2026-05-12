@@ -72,7 +72,7 @@ impl ClipboardWatcher {
                 if byte_size == 0 {
                     return None;
                 }
-                if byte_size % 2 != 0 {
+                if !byte_size.is_multiple_of(2) {
                     tracing::warn!(
                         "CF_UNICODETEXT 가 홀수 바이트 크기({}); 손상 가능성, 마지막 바이트 무시",
                         byte_size

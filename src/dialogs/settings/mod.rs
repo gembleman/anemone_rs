@@ -1,4 +1,4 @@
-pub(self) mod ctrl_id;
+mod ctrl_id;
 mod handlers;
 
 use std::cell::RefCell;
