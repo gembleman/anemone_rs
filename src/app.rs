@@ -156,7 +156,8 @@ impl App {
             };
 
             if should_start_clipboard {
-                app.borrow_mut().clipboard.start();
+                let mut app_ref = app.borrow_mut();
+                app_ref.clipboard.start();
             }
 
             let _ = ShowWindow(hwnd, SW_SHOW);
@@ -167,10 +168,18 @@ impl App {
                 if let Err(e) = app_ref.paint() {
                     tracing::warn!("initial paint failed: {e}");
                 }
-                if let Some(iters) = crate::bench::paint_bench_detailed_iters() {
+                let ran_bench = if let Some(iters) = crate::bench::paint_bench_detailed_iters() {
                     app_ref.run_paint_bench_detailed(iters);
+                    true
                 } else if let Some(iters) = crate::bench::paint_bench_iters() {
                     app_ref.run_paint_bench(iters);
+                    true
+                } else {
+                    false
+                };
+
+                if ran_bench {
+                    PostQuitMessage(0);
                 }
             }
 
@@ -394,6 +403,11 @@ impl App {
     }
 
     fn run_paint_bench(&mut self, iters: usize) {
+        let was_watching = self.clipboard.is_watching();
+        if was_watching {
+            self.clipboard.stop();
+        }
+
         const WARMUP: usize = 16;
         for _ in 0..WARMUP {
             if let Err(e) = self.paint() {
@@ -407,16 +421,28 @@ impl App {
             let t0 = acc.timer().now();
             if let Err(e) = self.paint() {
                 tracing::warn!("bench paint failed: {e}");
+                if was_watching {
+                    self.clipboard.start();
+                }
                 return;
             }
             let t1 = acc.timer().now();
             acc.push(t1 - t0);
         }
         acc.report("paint");
+
+        if was_watching {
+            self.clipboard.start();
+        }
     }
 
     fn run_paint_bench_detailed(&mut self, iters: usize) {
         const WARMUP: usize = 16;
+
+        let was_watching = self.clipboard.is_watching();
+        if was_watching {
+            self.clipboard.stop();
+        }
 
         let no_outline = crate::bench::bench_disable_outline();
         let saved_style = if no_outline {
@@ -446,6 +472,9 @@ impl App {
                 if let Some(t) = saved_text {
                     self.current_text = t;
                 }
+                if was_watching {
+                    self.clipboard.start();
+                }
                 return;
             }
         }
@@ -467,6 +496,9 @@ impl App {
                 if let Some(t) = saved_text {
                     self.current_text = t;
                 }
+                if was_watching {
+                    self.clipboard.start();
+                }
                 return;
             }
             let t1 = outer_timer.now();
@@ -481,6 +513,9 @@ impl App {
         }
         if let Some(t) = saved_text {
             self.current_text = t;
+        }
+        if was_watching {
+            self.clipboard.start();
         }
     }
 
