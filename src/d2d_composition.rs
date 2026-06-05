@@ -26,6 +26,26 @@ pub struct CompositionRenderer {
     _dcomp_visual: IDCompositionVisual,
 }
 
+struct HandleGuard(HANDLE);
+
+impl HandleGuard {
+    fn into_inner(mut self) -> HANDLE {
+        let handle = self.0;
+        self.0 = HANDLE::default();
+        handle
+    }
+}
+
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 impl CompositionRenderer {
     pub fn new(hwnd: HWND, d2d_factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
@@ -77,6 +97,7 @@ impl CompositionRenderer {
             if frame_latency_handle.is_invalid() {
                 return Err(Error::from_hresult(E_FAIL));
             }
+            let frame_latency_handle = HandleGuard(frame_latency_handle);
 
             let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
             let d2d_context =
@@ -104,7 +125,7 @@ impl CompositionRenderer {
                 d2d_context,
                 swap_chain,
                 bitmap: Some(bitmap),
-                frame_latency_handle,
+                frame_latency_handle: frame_latency_handle.into_inner(),
                 dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -112,9 +133,9 @@ impl CompositionRenderer {
         }
     }
 
-    pub fn wait_for_back_buffer(&self, timeout_ms: u32) {
+    pub fn wait_for_back_buffer(&self, timeout_ms: u32) -> bool {
         unsafe {
-            let _ = WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false);
+            WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false).0 == 0
         }
     }
 
@@ -133,10 +154,6 @@ impl CompositionRenderer {
 
     pub fn end_draw(&self) -> Result<()> {
         unsafe { self.d2d_context.EndDraw(None, None) }
-    }
-
-    pub fn flush(&self) -> Result<()> {
-        unsafe { self.d2d_context.Flush(None, None) }
     }
 
     pub fn present(&self, sync_interval: u32) -> Result<()> {

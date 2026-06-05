@@ -1,4 +1,4 @@
-use windows::Win32::UI::WindowsAndMessaging::WM_USER;
+use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
 
 pub const INITIAL_WINDOW_WIDTH: i32 = 400;
 pub const INITIAL_WINDOW_HEIGHT: i32 = 200;
@@ -12,6 +12,8 @@ pub const WM_TRAY_ICON: u32 = WM_USER + 1;
 pub const WM_TRANSLATION_COMPLETE: u32 = WM_USER + 100;
 
 pub const WM_DEFERRED_CLIPBOARD: u32 = WM_USER + 200;
+
+pub const WM_APP_REFRESH: u32 = WM_APP + 1;
 
 pub const WM_PROGRESS_TOTAL_SIZE: u32 = WM_USER + 300;
 pub const WM_PROGRESS_TOTAL_COUNT: u32 = WM_USER + 301;

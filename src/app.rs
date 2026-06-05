@@ -9,7 +9,7 @@ use windows::{
         Foundation::*,
         Graphics::{
             Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET},
-            Gdi::{ClientToScreen, HBRUSH, UpdateWindow, ValidateRect},
+            Gdi::{BeginPaint, ClientToScreen, EndPaint, HBRUSH, PAINTSTRUCT, UpdateWindow},
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::*,
@@ -22,7 +22,7 @@ use crate::config::Config;
 use crate::constants::{
     INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
     MIN_WINDOW_SIZE, RESIZE_BORDER_WIDTH,
-    WM_DEFERRED_CLIPBOARD, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
+    WM_APP_REFRESH, WM_DEFERRED_CLIPBOARD, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
 };
 use crate::d2d::D2DRenderer;
 use crate::d2d_composition::CompositionRenderer;
@@ -165,6 +165,7 @@ impl App {
 
             {
                 let mut app_ref = app.borrow_mut();
+                app_ref.sync_window_state();
                 if let Err(e) = app_ref.paint() {
                     tracing::warn!("initial paint failed: {e}");
                 }
@@ -283,7 +284,10 @@ impl App {
         };
         let t = phase_record(PhaseField::Setup, t);
 
-        composition.wait_for_back_buffer(1000);
+        if !composition.wait_for_back_buffer(1000) {
+            tracing::warn!("DComp wait_for_back_buffer timed out or failed; skipping paint");
+            return Ok(());
+        }
         let t = phase_record(PhaseField::SwapChainWait, t);
 
         let ctx = composition.begin_draw();
@@ -319,16 +323,6 @@ impl App {
             }
         }
         let t = phase_record(PhaseField::Text, t);
-
-        if let Err(e) = composition.flush() {
-            if Self::is_device_lost(&e) {
-                tracing::warn!("DComp flush: device lost ({e}), recreating stack");
-                self.handle_device_lost();
-                return Ok(());
-            }
-            tracing::error!("DComp flush failed: {e}");
-        }
-        let t = phase_record(PhaseField::Flush, t);
 
         if let Err(e) = composition.end_draw() {
             if Self::is_device_lost(&e) {
@@ -527,10 +521,19 @@ impl App {
         self.width = width;
         self.height = height;
 
-        if let Some(composition) = self.composition.as_mut()
-            && let Err(e) = composition.resize(width as u32, height as u32)
-        {
-            tracing::error!("CompositionRenderer.resize failed: {e}");
+        let resize_failed = if let Some(composition) = self.composition.as_mut() {
+            match composition.resize(width as u32, height as u32) {
+                Ok(()) => false,
+                Err(e) => {
+                    tracing::error!("CompositionRenderer.resize failed: {e}");
+                    true
+                }
+            }
+        } else {
+            false
+        };
+        if resize_failed {
+            self.handle_device_lost();
         }
 
         self.paint()
@@ -988,13 +991,12 @@ impl App {
                 }
 
                 WM_PAINT => {
-                    if lparam.0 == 1 {
-                        self.sync_window_state();
-                        if let Err(e) = self.paint() {
-                            tracing::warn!("paint failed on WM_PAINT: {e}");
-                        }
+                    let mut ps = PAINTSTRUCT::default();
+                    let _ = BeginPaint(hwnd, &mut ps);
+                    if let Err(e) = self.paint() {
+                        tracing::warn!("paint failed on WM_PAINT: {e}");
                     }
-                    let _ = ValidateRect(Some(hwnd), None);
+                    let _ = EndPaint(hwnd, &ps);
                     Some(LRESULT(0))
                 }
 
@@ -1005,6 +1007,14 @@ impl App {
 
                 _ if msg == WM_DEFERRED_CLIPBOARD => {
                     self.handle_clipboard_change();
+                    Some(LRESULT(0))
+                }
+
+                _ if msg == WM_APP_REFRESH => {
+                    self.sync_window_state();
+                    if let Err(e) = self.paint() {
+                        tracing::warn!("paint failed on refresh: {e}");
+                    }
                     Some(LRESULT(0))
                 }
 
