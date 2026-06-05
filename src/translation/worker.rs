@@ -106,10 +106,40 @@ impl DispatchState {
     }
 }
 
-pub struct TranslationDispatch {
-    sender: Mutex<Option<Sender<DispatchJob>>>,
+struct DispatchShared {
     state: Mutex<DispatchState>,
     latest_snapshot: Mutex<HashMap<usize, std::sync::Arc<AtomicU64>>>,
+}
+
+impl DispatchShared {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(DispatchState::new()),
+            latest_snapshot: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
+        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        snap.entry(hwnd_raw)
+            .or_insert_with(|| std::sync::Arc::new(AtomicU64::new(0)))
+            .clone()
+    }
+
+    fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<std::sync::Arc<AtomicU64>> {
+        let snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        snap.get(&hwnd_raw).cloned()
+    }
+
+    fn drop_latest_atomic(&self, hwnd_raw: usize) {
+        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        snap.remove(&hwnd_raw);
+    }
+}
+
+pub struct TranslationDispatch {
+    sender: Mutex<Option<Sender<DispatchJob>>>,
+    shared: Arc<DispatchShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -136,15 +166,16 @@ pub fn shutdown() {
 impl TranslationDispatch {
     fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<DispatchJob>();
+        let shared = Arc::new(DispatchShared::new());
+        let worker_shared = shared.clone();
 
         let handle = thread::spawn(move || {
-            Self::worker_thread(rx);
+            Self::worker_thread(rx, worker_shared);
         });
 
         Self {
             sender: Mutex::new(Some(tx)),
-            state: Mutex::new(DispatchState::new()),
-            latest_snapshot: Mutex::new(HashMap::new()),
+            shared,
             worker: Mutex::new(Some(handle)),
         }
     }
@@ -174,32 +205,15 @@ impl TranslationDispatch {
         }
     }
 
-    fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
-        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        snap.entry(hwnd_raw)
-            .or_insert_with(|| std::sync::Arc::new(AtomicU64::new(0)))
-            .clone()
-    }
-
-    fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<std::sync::Arc<AtomicU64>> {
-        let snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        snap.get(&hwnd_raw).cloned()
-    }
-
-    fn drop_latest_atomic(&self, hwnd_raw: usize) {
-        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
-        snap.remove(&hwnd_raw);
-    }
-
     pub fn request(&self, hwnd: HWND, mut req: TranslationRequest) -> u64 {
         let hwnd_raw = hwnd.0 as usize;
         let id = {
-            let mut st = self.state.lock().expect("dispatch state poisoned");
+            let mut st = self.shared.state.lock().expect("dispatch state poisoned");
             st.assign_id()
         };
         req.id = id;
 
-        self.latest_atomic(hwnd_raw).store(id, Ordering::Release);
+        self.shared.latest_atomic(hwnd_raw).store(id, Ordering::Release);
 
         let send_result = {
             let s = self.sender.lock().expect("dispatch sender poisoned");
@@ -216,20 +230,20 @@ impl TranslationDispatch {
     }
 
     pub fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
-        let mut st = self.state.lock().expect("dispatch state poisoned");
+        let mut st = self.shared.state.lock().expect("dispatch state poisoned");
         st.take_response(req_id)
     }
 
     pub fn unregister_hwnd(&self, hwnd: HWND) {
         let hwnd_raw = hwnd.0 as usize;
         {
-            let mut st = self.state.lock().expect("dispatch state poisoned");
+            let mut st = self.shared.state.lock().expect("dispatch state poisoned");
             st.drop_hwnd(hwnd_raw);
         }
-        self.drop_latest_atomic(hwnd_raw);
+        self.shared.drop_latest_atomic(hwnd_raw);
     }
 
-    fn worker_thread(rx: Receiver<DispatchJob>) {
+    fn worker_thread(rx: Receiver<DispatchJob>, shared: Arc<DispatchShared>) {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -243,12 +257,11 @@ impl TranslationDispatch {
 
         rt.block_on(async {
             let client = super::http_common::shared_client();
-            let d = dispatch();
 
             while let Ok(job) = rx.recv() {
                 let DispatchJob { hwnd_raw, req } = job;
 
-                let latest = d
+                let latest = shared
                     .latest_atomic_lookup(hwnd_raw)
                     .map(|a| a.load(Ordering::Acquire))
                     .unwrap_or(0);
@@ -259,7 +272,7 @@ impl TranslationDispatch {
 
                 let result = Self::translate_async(&req, &client).await;
 
-                let latest = d
+                let latest = shared
                     .latest_atomic_lookup(hwnd_raw)
                     .map(|a| a.load(Ordering::Acquire))
                     .unwrap_or(0);
@@ -268,13 +281,13 @@ impl TranslationDispatch {
                     continue;
                 }
 
-                if d.latest_atomic_lookup(hwnd_raw).is_none() {
+                if shared.latest_atomic_lookup(hwnd_raw).is_none() {
                     tracing::debug!("응답 #{} 폐기 (대상 hwnd 등록 해제)", req.id);
                     continue;
                 }
 
                 {
-                    let mut st = d.state.lock().expect("dispatch state poisoned");
+                    let mut st = shared.state.lock().expect("dispatch state poisoned");
                     st.push_response(PendingEntry {
                         req_id: req.id,
                         hwnd_raw,

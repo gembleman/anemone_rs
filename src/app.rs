@@ -224,6 +224,10 @@ impl App {
         }
     }
 
+    fn text_layout_extent(size: i32, margin: i32) -> f32 {
+        size.saturating_sub(margin.saturating_mul(2)).max(1) as f32
+    }
+
     fn paint(&mut self) -> Result<()> {
         use crate::bench::{phase_now, phase_record, PhaseField};
 
@@ -306,8 +310,8 @@ impl App {
         let t = phase_record(PhaseField::Border, t);
 
         if !self.current_text.is_empty() {
-            let max_width = (self.width - margin_x * 2) as f32;
-            let max_height = (self.height - margin_y * 2) as f32;
+            let max_width = Self::text_layout_extent(self.width, margin_x);
+            let max_height = Self::text_layout_extent(self.height, margin_y);
             if let Err(e) = renderer.draw_text(
                 ctx,
                 &self.current_text,
@@ -346,8 +350,8 @@ impl App {
 
         self.hit_region.clear();
         if !background_visible && !self.current_text.is_empty() {
-            let max_width = (self.width - margin_x * 2) as f32;
-            let max_height = (self.height - margin_y * 2) as f32;
+            let max_width = Self::text_layout_extent(self.width, margin_x);
+            let max_height = Self::text_layout_extent(self.height, margin_y);
             let shadow_inflate = if render_style.shadow_enabled {
                 render_style
                     .shadow_offset_x
@@ -753,6 +757,19 @@ impl App {
 
     fn handle_clipboard_change(&mut self) {
         if let Some(text) = self.clipboard.on_clipboard_update() {
+            let max_len = self.config.borrow().clipboard_max_length as usize;
+            if max_len > 0 {
+                let text_len = text.chars().count();
+                if text_len > max_len {
+                    tracing::debug!(
+                        "Clipboard text skipped: length {} exceeds clipboard_max_length {}",
+                        text_len,
+                        max_len
+                    );
+                    return;
+                }
+            }
+
             tracing::debug!("Clipboard: {}", text);
 
             self.process_clipboard_text_async(&text);
