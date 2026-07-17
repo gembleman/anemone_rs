@@ -9,7 +9,6 @@ use crate::config::{ColorType, TextAlign, TextType};
 use crate::constants::WM_APP_REFRESH;
 use crate::dialogs::color::ColorDialog;
 use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
-use crate::dialogs::helpers::Dialog;
 use crate::util::to_wide;
 
 macro_rules! handle_size_button {
