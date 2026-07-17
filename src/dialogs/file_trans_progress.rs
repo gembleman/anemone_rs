@@ -1,9 +1,5 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use windows::{
     Win32::{
@@ -24,9 +20,8 @@ use super::helpers::{
     register_resource_dialog, rescale_dialog_children_for_dpi, set_window_text, show_dialog_window,
     unregister_resource_dialog,
 };
-use crate::constants::WM_PROGRESS_EVENT;
 use crate::define_dialog_instance;
-use crate::file_trans::ProgressEvent;
+use crate::file_trans::{FileTransTask, ProgressEvent};
 use crate::util::to_wide;
 
 mod ctrl_id {
@@ -48,50 +43,7 @@ struct ProgressState {
     list_size: i32,
 }
 
-#[derive(Default)]
-pub(crate) struct ProgressEventQueue {
-    events: Mutex<VecDeque<ProgressEvent>>,
-}
-
-impl ProgressEventQueue {
-    fn push(&self, event: ProgressEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_back(event);
-    }
-
-    fn drain(&self) -> Vec<ProgressEvent> {
-        self.events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .drain(..)
-            .collect()
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ProgressReporter {
-    hwnd: isize,
-    queue: Arc<ProgressEventQueue>,
-}
-
-impl ProgressReporter {
-    pub(crate) fn new(hwnd: HWND, queue: Arc<ProgressEventQueue>) -> Self {
-        Self {
-            hwnd: hwnd.0 as isize,
-            queue,
-        }
-    }
-
-    pub(crate) fn send(&self, event: ProgressEvent) {
-        self.queue.push(event);
-        let hwnd = HWND(self.hwnd as *mut std::ffi::c_void);
-        if unsafe { PostMessageW(Some(hwnd), WM_PROGRESS_EVENT, WPARAM(0), LPARAM(0)) }.is_err() {
-            tracing::warn!("진행률 이벤트 알림 전송 실패");
-        }
-    }
-}
+const PROGRESS_POLL_TIMER: usize = 1;
 
 impl ProgressState {
     fn apply(&mut self, event: &ProgressEvent) {
@@ -107,29 +59,10 @@ impl ProgressState {
     }
 }
 
-struct FileTransTask {
-    cancel_token: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl FileTransTask {
-    fn cancel(&self) {
-        self.cancel_token.store(true, Ordering::SeqCst);
-    }
-}
-
-impl Drop for FileTransTask {
-    fn drop(&mut self) {
-        self.cancel();
-        self.worker.take();
-    }
-}
-
 pub struct FileTransProgressDialog {
     hwnd: HWND,
     parent_hwnd: HWND,
     task: FileTransTask,
-    event_queue: Arc<ProgressEventQueue>,
     applied_dpi: u32,
     name_text: HWND,
     progress_bar: HWND,
@@ -145,8 +78,7 @@ define_dialog_instance!(PROGRESS_INSTANCE: FileTransProgressDialog);
 
 struct PendingProgress {
     parent: HWND,
-    cancel_token: Arc<AtomicBool>,
-    event_queue: Arc<ProgressEventQueue>,
+    task: FileTransTask,
 }
 
 thread_local! {
@@ -162,12 +94,7 @@ unsafe extern "system" fn file_trans_progress_dialog_proc(
 ) -> isize {
     if msg == WM_INITDIALOG {
         let pending = PROGRESS_PENDING.with(|slot| slot.borrow_mut().take());
-        let Some(PendingProgress {
-            parent,
-            cancel_token,
-            event_queue,
-        }) = pending
-        else {
+        let Some(PendingProgress { parent, task }) = pending else {
             PROGRESS_INIT_ERROR.with(|slot| {
                 *slot.borrow_mut() = Some("파일 번역 진행률 창 초기화 인자가 없습니다".into());
             });
@@ -175,10 +102,7 @@ unsafe extern "system" fn file_trans_progress_dialog_proc(
         };
 
         let dialog = Rc::new(RefCell::new(FileTransProgressDialog::new(
-            hwnd,
-            parent,
-            cancel_token,
-            event_queue,
+            hwnd, parent, task,
         )));
         PROGRESS_INSTANCE.with(|slot| {
             *slot.borrow_mut() = Some(dialog.clone());
@@ -209,7 +133,7 @@ unsafe extern "system" fn file_trans_progress_dialog_proc(
         return 0;
     };
 
-    if msg == WM_PROGRESS_EVENT {
+    if msg == WM_TIMER && wparam.0 == PROGRESS_POLL_TIMER {
         if let Ok(mut dialog) = dialog.try_borrow_mut() {
             dialog.drain_progress_events();
         }
@@ -232,10 +156,18 @@ unsafe extern "system" fn file_trans_progress_dialog_proc(
             }
             1
         }
-        WM_CLOSE => 1,
+        WM_CLOSE => {
+            if let Ok(mut dialog) = dialog.try_borrow_mut() {
+                dialog.handle_cancel();
+            }
+            1
+        }
         WM_DESTROY => {
             if let Ok(dialog) = dialog.try_borrow() {
                 dialog.clear_taskbar_progress();
+            }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), PROGRESS_POLL_TIMER);
             }
             unregister_resource_dialog(hwnd);
             PROGRESS_INSTANCE.with(|slot| {
@@ -250,12 +182,7 @@ unsafe extern "system" fn file_trans_progress_dialog_proc(
 }
 
 impl FileTransProgressDialog {
-    fn new(
-        hwnd: HWND,
-        parent: HWND,
-        cancel_token: Arc<AtomicBool>,
-        event_queue: Arc<ProgressEventQueue>,
-    ) -> Self {
+    fn new(hwnd: HWND, parent: HWND, task: FileTransTask) -> Self {
         let taskbar = unsafe {
             match CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
                 Ok(taskbar) => match taskbar.HrInit() {
@@ -278,11 +205,7 @@ impl FileTransProgressDialog {
         Self {
             hwnd,
             parent_hwnd: parent,
-            task: FileTransTask {
-                cancel_token,
-                worker: None,
-            },
-            event_queue,
+            task,
             applied_dpi: crate::dpi::dpi_for_window(hwnd),
             name_text: HWND::default(),
             progress_bar: HWND::default(),
@@ -295,11 +218,7 @@ impl FileTransProgressDialog {
         }
     }
 
-    pub(crate) fn show(
-        parent: HWND,
-        cancel_token: Arc<AtomicBool>,
-        event_queue: Arc<ProgressEventQueue>,
-    ) -> Result<HWND> {
+    pub(crate) fn show(parent: HWND, task: FileTransTask) -> Result<HWND> {
         let existing = PROGRESS_INSTANCE
             .with(|slot| slot.borrow().as_ref().map(|dialog| dialog.borrow().hwnd));
         if let Some(hwnd) = existing
@@ -319,11 +238,7 @@ impl FileTransProgressDialog {
             slot.borrow_mut().take();
         });
         PROGRESS_PENDING.with(|slot| {
-            *slot.borrow_mut() = Some(PendingProgress {
-                parent,
-                cancel_token,
-                event_queue,
-            });
+            *slot.borrow_mut() = Some(PendingProgress { parent, task });
         });
 
         let result = unsafe {
@@ -363,16 +278,6 @@ impl FileTransProgressDialog {
         Ok(hwnd)
     }
 
-    pub(crate) fn attach_worker(worker: JoinHandle<()>) {
-        PROGRESS_INSTANCE.with(|slot| {
-            if let Some(dialog) = slot.borrow().as_ref()
-                && let Ok(mut dialog) = dialog.try_borrow_mut()
-            {
-                dialog.task.worker = Some(worker);
-            }
-        });
-    }
-
     fn initialize_controls(&mut self) -> Result<()> {
         let get_control = |id| {
             unsafe { GetDlgItem(Some(self.hwnd), id) }.map_err(|_| {
@@ -389,6 +294,9 @@ impl FileTransProgressDialog {
         self.index_text = get_control(ctrl_id::INDEX_TEXT as i32)?;
         self.total_text = get_control(ctrl_id::TOTAL_TEXT as i32)?;
         self.cancel_btn = get_control(ctrl_id::BTN_CANCEL as i32)?;
+        unsafe {
+            SetTimer(Some(self.hwnd), PROGRESS_POLL_TIMER, 50, None);
+        }
         Ok(())
     }
 
@@ -447,7 +355,7 @@ impl FileTransProgressDialog {
     }
 
     fn drain_progress_events(&mut self) {
-        let events = self.event_queue.drain();
+        let events = self.task.drain_events();
         for event in events {
             self.handle_progress_event(event);
         }
@@ -581,9 +489,7 @@ impl FileTransProgressDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileTransTask, ProgressEvent, ProgressEventQueue, ProgressState};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use super::{ProgressEvent, ProgressState};
 
     #[test]
     fn progress_events_update_model_state() {
@@ -608,34 +514,5 @@ mod tests {
                 list_size: 40,
             }
         );
-    }
-
-    #[test]
-    fn event_queue_preserves_order_and_owns_strings() {
-        let queue = ProgressEventQueue::default();
-        queue.push(ProgressEvent::FileName("첫 파일.txt".to_string()));
-        queue.push(ProgressEvent::Error("오류".to_string()));
-
-        assert_eq!(
-            queue.drain(),
-            vec![
-                ProgressEvent::FileName("첫 파일.txt".to_string()),
-                ProgressEvent::Error("오류".to_string()),
-            ]
-        );
-        assert!(queue.drain().is_empty());
-    }
-
-    #[test]
-    fn dropping_task_requests_cancellation_without_joining() {
-        let cancel_token = Arc::new(AtomicBool::new(false));
-        let task = FileTransTask {
-            cancel_token: cancel_token.clone(),
-            worker: None,
-        };
-
-        drop(task);
-
-        assert!(cancel_token.load(Ordering::SeqCst));
     }
 }

@@ -16,8 +16,6 @@ pub const WM_DEFERRED_CLIPBOARD: u32 = WM_USER + 200;
 
 pub const WM_APP_REFRESH: u32 = WM_APP + 1;
 
-pub const WM_PROGRESS_EVENT: u32 = WM_USER + 300;
-
 pub const MAX_RESPONSE_STORAGE: usize = 100;
 
 pub const TBM_GETPOS_VAL: u32 = 1024;

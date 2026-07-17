@@ -11,7 +11,6 @@ use windows::Win32::{
 
 use super::{FileTransJobData, ProgressEvent, WriteType, validate_job_paths};
 use crate::translation::{
-    TranslationEngine, get_eztrans_manager,
     http_common::shared_client,
     worker::{TranslationDispatch, TranslationRequest},
 };
@@ -160,18 +159,6 @@ pub(crate) fn run(job_data: &FileTransJobData, report: impl Fn(ProgressEvent)) {
     if let Err(message) = validate_job_paths(&job_data.input_files, &job_data.output_files) {
         report(ProgressEvent::Error(message));
         return;
-    }
-
-    if job_data.engine == TranslationEngine::EzTrans {
-        let manager = get_eztrans_manager();
-        let init_result = match manager.lock() {
-            Ok(mut mgr) => mgr.init(&job_data.eztrans_dll_path, &job_data.eztrans_dat_path),
-            Err(_) => Err("EzTrans 매니저 잠금 실패".to_string()),
-        };
-        if let Err(e) = init_result {
-            report(ProgressEvent::Error(format!("EzTrans 초기화 실패: {e}")));
-            return;
-        }
     }
 
     let rt = match tokio::runtime::Builder::new_current_thread()
