@@ -4,7 +4,7 @@
 #[path = "../src/d2d_composition.rs"]
 mod d2d_composition;
 #[allow(dead_code)]
-#[path = "../src/bench.rs"]
+#[path = "../benchmark/bench.rs"]
 mod bench;
 
 mod util {
