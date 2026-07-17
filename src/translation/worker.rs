@@ -23,7 +23,7 @@ pub enum DeepLStrategy {
     RoundRobin,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub enum EngineCredentials {
     #[default]
     None,
@@ -36,6 +36,25 @@ pub enum EngineCredentials {
         client_secret: String,
     },
     Llm(LlmCallParams),
+}
+
+impl std::fmt::Debug for EngineCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => formatter.write_str("None"),
+            Self::DeepL { keys, strategy } => formatter
+                .debug_struct("DeepL")
+                .field("key_count", &keys.len())
+                .field("strategy", strategy)
+                .finish(),
+            Self::Papago { .. } => formatter.write_str("Papago(<redacted>)"),
+            Self::Llm(parameters) => formatter
+                .debug_struct("Llm")
+                .field("provider", &parameters.provider)
+                .field("model", &parameters.effective_model())
+                .finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

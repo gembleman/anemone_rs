@@ -82,8 +82,6 @@ pub(crate) struct FileTransJobData {
     pub source_lang: Language,
     pub target_lang: Language,
     pub credentials: EngineCredentials,
-    pub eztrans_dll_path: String,
-    pub eztrans_dat_path: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
