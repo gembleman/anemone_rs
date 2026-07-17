@@ -38,8 +38,10 @@ use crate::translation::{request_translation, take_response, unregister_translat
 use crate::tray::{self, TrayIcon};
 use crate::window::{self, TextRenderStyle};
 
+#[cfg(feature = "benchmark")]
 #[path = "../benchmark/bench.rs"]
 mod bench;
+#[cfg(feature = "benchmark")]
 #[path = "../benchmark/app.rs"]
 mod bench_app;
 
@@ -174,18 +176,21 @@ impl App {
                 if let Err(e) = app_ref.paint() {
                     tracing::warn!("initial paint failed: {e}");
                 }
-                let ran_bench = if let Some(iters) = bench::paint_bench_detailed_iters() {
-                    app_ref.run_paint_bench_detailed(iters);
-                    true
-                } else if let Some(iters) = bench::paint_bench_iters() {
-                    app_ref.run_paint_bench(iters);
-                    true
-                } else {
-                    false
-                };
+                #[cfg(feature = "benchmark")]
+                {
+                    let ran_bench = if let Some(iters) = bench::paint_bench_detailed_iters() {
+                        app_ref.run_paint_bench_detailed(iters);
+                        true
+                    } else if let Some(iters) = bench::paint_bench_iters() {
+                        app_ref.run_paint_bench(iters);
+                        true
+                    } else {
+                        false
+                    };
 
-                if ran_bench {
-                    PostQuitMessage(0);
+                    if ran_bench {
+                        PostQuitMessage(0);
+                    }
                 }
             }
 
@@ -240,8 +245,10 @@ impl App {
     }
 
     fn paint(&mut self) -> Result<()> {
+        #[cfg(feature = "benchmark")]
         use self::bench::{PhaseField, phase_now, phase_record};
 
+        #[cfg(feature = "benchmark")]
         let t = phase_now();
         if self.composition.is_none() {
             let Some(d2d_renderer) = self.d2d_renderer.as_ref() else {
@@ -259,6 +266,7 @@ impl App {
                 }
             }
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::LazyInit, t);
 
         let cfg = self.config.borrow();
@@ -297,12 +305,14 @@ impl App {
             Some(r) => r,
             None => return Ok(()),
         };
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::Setup, t);
 
         if !composition.wait_for_back_buffer(1000) {
             tracing::warn!("DComp wait_for_back_buffer timed out or failed; skipping paint");
             return Ok(());
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::SwapChainWait, t);
 
         let ctx = composition.begin_draw();
@@ -315,6 +325,7 @@ impl App {
             0
         };
         renderer.clear(ctx, clear_color);
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::BeginClear, t);
 
         if border_visible
@@ -323,6 +334,7 @@ impl App {
         {
             tracing::error!("D2D draw_border failed: {e}");
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::Border, t);
 
         if !self.current_text.is_empty() {
@@ -342,6 +354,7 @@ impl App {
                 tracing::error!("D2D draw_text failed: {e}");
             }
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::Text, t);
 
         if let Err(e) = composition.end_draw() {
@@ -352,6 +365,7 @@ impl App {
             }
             tracing::error!("DComp end_draw failed: {e}");
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::EndDraw, t);
 
         if let Err(e) = composition.present(0) {
@@ -362,6 +376,7 @@ impl App {
             }
             tracing::error!("DComp present failed: {e}");
         }
+        #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::Present, t);
 
         self.hit_region.clear();
@@ -396,6 +411,7 @@ impl App {
                 }
             }
         }
+        #[cfg(feature = "benchmark")]
         let _ = phase_record(PhaseField::HitRegion, t);
 
         Ok(())
