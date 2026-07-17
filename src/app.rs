@@ -20,7 +20,7 @@ use windows::{
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
 use crate::constants::{
-    INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
+    APP_ICON_ID, INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
     MIN_WINDOW_SIZE, RESIZE_BORDER_WIDTH, WM_APP_REFRESH, WM_DEFERRED_CLIPBOARD,
     WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
 };
@@ -144,7 +144,7 @@ impl App {
             let should_start_clipboard = {
                 let mut app_ref = app.borrow_mut();
 
-                app_ref.tray.create(hwnd, 0)?;
+                app_ref.tray.create(hwnd, APP_ICON_ID)?;
 
                 let mut hotkey = HotkeyManager::new(hwnd);
                 if let Err(e) = hotkey.register_defaults() {
@@ -186,6 +186,16 @@ impl App {
 
             let mut msg: MSG = zeroed();
             while GetMessageW(&mut msg, None, 0, 0).into() {
+                let handled_by_settings = app
+                    .try_borrow()
+                    .ok()
+                    .and_then(|app| app.settings_hwnd)
+                    .is_some_and(|hwnd| {
+                        IsWindow(Some(hwnd)).as_bool() && IsDialogMessageW(hwnd, &msg).as_bool()
+                    });
+                if handled_by_settings {
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -208,7 +218,10 @@ impl App {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: instance.into(),
-                hIcon: LoadIconW(None, IDI_APPLICATION)?,
+                hIcon: LoadIconW(
+                    Some(instance.into()),
+                    PCWSTR(APP_ICON_ID as usize as *const u16),
+                )?,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
                 hbrBackground: HBRUSH(null_mut()),
                 lpszMenuName: PCWSTR::null(),

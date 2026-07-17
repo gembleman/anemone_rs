@@ -1,5 +1,6 @@
 use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
 
+pub const APP_ICON_ID: u32 = 1;
 pub const INITIAL_WINDOW_WIDTH: i32 = 400;
 pub const INITIAL_WINDOW_HEIGHT: i32 = 200;
 pub const INITIAL_WINDOW_X: i32 = 100;
