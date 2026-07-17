@@ -23,9 +23,9 @@ fn harden_dll_search_path() {
         LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS, SetDefaultDllDirectories,
     };
     unsafe {
-        if let Err(e) = SetDefaultDllDirectories(
-            LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS,
-        ) {
+        if let Err(e) =
+            SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)
+        {
             eprintln!("SetDefaultDllDirectories failed: {e}");
         }
     }

@@ -77,7 +77,10 @@ impl CompositionRenderer {
                 Height: height,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 Stereo: false.into(),
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: 2,
                 Scaling: DXGI_SCALING_STRETCH,
@@ -86,11 +89,8 @@ impl CompositionRenderer {
                 Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
             };
 
-            let swap_chain_v1 = dxgi_factory.CreateSwapChainForComposition(
-                &dxgi_device,
-                &desc,
-                None,
-            )?;
+            let swap_chain_v1 =
+                dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)?;
             let swap_chain: IDXGISwapChain2 = swap_chain_v1.cast()?;
             swap_chain.SetMaximumFrameLatency(1)?;
             let frame_latency_handle = swap_chain.GetFrameLatencyWaitableObject();
@@ -100,8 +100,7 @@ impl CompositionRenderer {
             let frame_latency_handle = HandleGuard(frame_latency_handle);
 
             let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
-            let d2d_context =
-                d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let d2d_context = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
 
             let bitmap = create_bitmap_from_swapchain(&d2d_context, &swap_chain)?;
             d2d_context.SetTarget(&bitmap);
@@ -110,10 +109,7 @@ impl CompositionRenderer {
                 DCompositionCreateDevice2(&dxgi_device)?;
             let dcomp_device: IDCompositionDevice = dcomp_device_v2.cast()?;
 
-            let dcomp_target = dcomp_device.CreateTargetForHwnd(
-                hwnd,
-                true,
-            )?;
+            let dcomp_target = dcomp_device.CreateTargetForHwnd(hwnd, true)?;
 
             let dcomp_visual = dcomp_device.CreateVisual()?;
             dcomp_visual.SetContent(&swap_chain)?;
@@ -134,9 +130,7 @@ impl CompositionRenderer {
     }
 
     pub fn wait_for_back_buffer(&self, timeout_ms: u32) -> bool {
-        unsafe {
-            WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false).0 == 0
-        }
+        unsafe { WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false).0 == 0 }
     }
 
     pub fn begin_draw(&self) -> &ID2D1DeviceContext {
@@ -157,7 +151,11 @@ impl CompositionRenderer {
     }
 
     pub fn present(&self, sync_interval: u32) -> Result<()> {
-        unsafe { self.swap_chain.Present(sync_interval, DXGI_PRESENT::default()).ok() }
+        unsafe {
+            self.swap_chain
+                .Present(sync_interval, DXGI_PRESENT::default())
+                .ok()
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {

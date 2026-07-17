@@ -1,5 +1,4 @@
 pub mod deepl;
-pub mod detect;
 mod eztrans;
 pub mod google;
 pub(crate) mod http_common;
@@ -7,7 +6,6 @@ pub mod llm;
 pub mod papago;
 pub mod worker;
 
-pub use detect::is_source_language;
 pub use eztrans::EzTransTranslator;
 pub use isolang::Language;
 pub use llm::LlmProvider;

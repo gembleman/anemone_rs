@@ -212,7 +212,9 @@ fn render_frame(sync_interval: u32, mode: RenderMode) -> Result<()> {
         let Ok(borrowed) = r.try_borrow() else {
             return Ok(());
         };
-        let renderer = borrowed.as_ref().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let renderer = borrowed
+            .as_ref()
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
 
         renderer.wait_for_back_buffer(1000);
 
@@ -266,7 +268,9 @@ fn draw_interactive(ctx: &ID2D1DeviceContext) -> Result<()> {
         let Ok(mut borrowed_d2d) = c.try_borrow_mut() else {
             return Ok(());
         };
-        let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
+        let Some(d2d) = borrowed_d2d.as_mut() else {
+            return Ok(());
+        };
 
         d2d.configure_frame(ctx);
 
@@ -290,7 +294,12 @@ fn draw_interactive(ctx: &ID2D1DeviceContext) -> Result<()> {
         d2d.draw_text(
             ctx,
             "D2DRenderer ▸ DComp 결합 OK",
-            TextBox { x: 20.0, y: 300.0, max_width: 600.0, max_height: 40.0 },
+            TextBox {
+                x: 20.0,
+                y: 300.0,
+                max_width: 600.0,
+                max_height: 40.0,
+            },
             &style,
         )?;
         Ok(())
@@ -299,11 +308,17 @@ fn draw_interactive(ctx: &ID2D1DeviceContext) -> Result<()> {
 
 fn draw_bench_match_app(ctx: &ID2D1DeviceContext) -> Result<()> {
     let bg = premul(0.0, 0.0, 0.0, 0.0);
-    unsafe { ctx.Clear(Some(&bg)); }
+    unsafe {
+        ctx.Clear(Some(&bg));
+    }
 
     D2D.with(|c| -> Result<()> {
-        let Ok(mut borrowed_d2d) = c.try_borrow_mut() else { return Ok(()); };
-        let Some(d2d) = borrowed_d2d.as_mut() else { return Ok(()); };
+        let Ok(mut borrowed_d2d) = c.try_borrow_mut() else {
+            return Ok(());
+        };
+        let Some(d2d) = borrowed_d2d.as_mut() else {
+            return Ok(());
+        };
 
         d2d.configure_frame(ctx);
 
@@ -450,7 +465,10 @@ fn diagnose_pipeline(hwnd: HWND) {
             Height: height,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             Stereo: false.into(),
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 2,
             Scaling: DXGI_SCALING_STRETCH,
@@ -458,7 +476,8 @@ fn diagnose_pipeline(hwnd: HWND) {
             AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
             Flags: 0,
         };
-        let swap_chain = match dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None) {
+        let swap_chain = match dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)
+        {
             Ok(s) => {
                 eprintln!("  4. CreateSwapChainForComposition: OK");
                 s
@@ -582,7 +601,12 @@ fn diagnose_pipeline(hwnd: HWND) {
         eprintln!("  7g. Commit: OK");
 
         d2d_context.BeginDraw();
-        let red = D2D1_COLOR_F { r: 1.0 * 0.85, g: 0.2 * 0.85, b: 0.2 * 0.85, a: 0.85 };
+        let red = D2D1_COLOR_F {
+            r: 1.0 * 0.85,
+            g: 0.2 * 0.85,
+            b: 0.2 * 0.85,
+            a: 0.85,
+        };
         d2d_context.Clear(Some(&red));
         match d2d_context.EndDraw(None, None) {
             Ok(()) => eprintln!("  8. EndDraw after Clear: OK"),

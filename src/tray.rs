@@ -67,7 +67,6 @@ impl TrayIcon {
             }
         }
     }
-
 }
 
 unsafe fn set_sz_tip(ptr: *mut [u16; 128], tip: &str) {

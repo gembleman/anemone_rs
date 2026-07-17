@@ -120,19 +120,28 @@ impl DispatchShared {
     }
 
     fn latest_atomic(&self, hwnd_raw: usize) -> std::sync::Arc<AtomicU64> {
-        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        let mut snap = self
+            .latest_snapshot
+            .lock()
+            .expect("latest_snapshot poisoned");
         snap.entry(hwnd_raw)
             .or_insert_with(|| std::sync::Arc::new(AtomicU64::new(0)))
             .clone()
     }
 
     fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<std::sync::Arc<AtomicU64>> {
-        let snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        let snap = self
+            .latest_snapshot
+            .lock()
+            .expect("latest_snapshot poisoned");
         snap.get(&hwnd_raw).cloned()
     }
 
     fn drop_latest_atomic(&self, hwnd_raw: usize) {
-        let mut snap = self.latest_snapshot.lock().expect("latest_snapshot poisoned");
+        let mut snap = self
+            .latest_snapshot
+            .lock()
+            .expect("latest_snapshot poisoned");
         snap.remove(&hwnd_raw);
     }
 }
@@ -213,7 +222,9 @@ impl TranslationDispatch {
         };
         req.id = id;
 
-        self.shared.latest_atomic(hwnd_raw).store(id, Ordering::Release);
+        self.shared
+            .latest_atomic(hwnd_raw)
+            .store(id, Ordering::Release);
 
         let send_result = {
             let s = self.sender.lock().expect("dispatch sender poisoned");
@@ -339,8 +350,7 @@ impl TranslationDispatch {
             if key.is_empty() {
                 continue;
             }
-            match super::deepl::translate_async_with_client(client, text, source, target, key)
-                .await
+            match super::deepl::translate_async_with_client(client, text, source, target, key).await
             {
                 Ok(s) => return Ok(s),
                 Err(e) => {
@@ -414,7 +424,10 @@ impl TranslationDispatch {
                 .await
                 {
                     Ok(result) => result,
-                    Err(e) => Err(TranslationError::Engine(format!("EzTrans 실행 오류: {}", e))),
+                    Err(e) => Err(TranslationError::Engine(format!(
+                        "EzTrans 실행 오류: {}",
+                        e
+                    ))),
                 }
             }
             TranslationEngine::Google => {

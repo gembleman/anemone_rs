@@ -1,6 +1,6 @@
+use super::TranslationError;
 use std::sync::OnceLock;
 use std::time::Duration;
-use super::TranslationError;
 
 static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -24,9 +24,7 @@ pub fn shared_client() -> reqwest::Client {
         .clone()
 }
 
-pub async fn send_and_read_body(
-    response: reqwest::Response,
-) -> Result<String, TranslationError> {
+pub async fn send_and_read_body(response: reqwest::Response) -> Result<String, TranslationError> {
     let status = response.status();
     let body = response
         .text()

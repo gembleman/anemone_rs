@@ -10,6 +10,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::PostMessageW,
 };
 
+use super::file_trans::{FileTransJobData, WriteType};
 use crate::constants::{
     WM_PROGRESS_COMPLETE, WM_PROGRESS_CURRENT, WM_PROGRESS_ERROR, WM_PROGRESS_INDEX,
     WM_PROGRESS_LIST_SIZE, WM_PROGRESS_NAME, WM_PROGRESS_TOTAL_COUNT, WM_PROGRESS_TOTAL_SIZE,
@@ -21,7 +22,6 @@ use crate::translation::{
     worker::{TranslationDispatch, TranslationRequest},
 };
 use crate::util::to_wide;
-use super::file_trans::{FileTransJobData, WriteType};
 
 struct SleepBlocker;
 
@@ -73,10 +73,7 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     {
         Ok(rt) => rt,
         Err(e) => {
-            send_error(
-                progress_hwnd,
-                &format!("tokio 런타임 생성 실패: {}", e),
-            );
+            send_error(progress_hwnd, &format!("tokio 런타임 생성 실패: {}", e));
             return;
         }
     };
@@ -211,7 +208,8 @@ fn process_single_file(
     send_progress_message(progress_hwnd, WM_PROGRESS_LIST_SIZE, 0, line_count as isize);
 
     let mut lines_iter = reader.lines().filter_map(|l| {
-        l.inspect_err(|e| tracing::warn!("Failed to read line: {e}")).ok()
+        l.inspect_err(|e| tracing::warn!("Failed to read line: {e}"))
+            .ok()
     });
 
     let mut prev: Option<String> = lines_iter.next();

@@ -215,8 +215,6 @@ pub struct TranslationConfig {
     pub papago_client_secret: String,
     #[serde(default)]
     pub llm: LlmConfig,
-    #[serde(default = "default_auto_detect")]
-    pub auto_detect: bool,
 }
 
 fn default_engine() -> String {
@@ -229,10 +227,6 @@ fn default_source_lang() -> String {
 
 fn default_target_lang() -> String {
     "ko".to_string()
-}
-
-fn default_auto_detect() -> bool {
-    true
 }
 
 fn default_deepl_strategy() -> String {
@@ -289,14 +283,22 @@ impl TranslationConfig {
         supported.iter().position(|&l| l == lang).unwrap_or(0)
     }
 
-    pub fn set_source_lang_by_index(&mut self, index: usize, engine: crate::translation::TranslationEngine) {
+    pub fn set_source_lang_by_index(
+        &mut self,
+        index: usize,
+        engine: crate::translation::TranslationEngine,
+    ) {
         let supported = engine.supported_source_languages();
         if let Some(&lang) = supported.get(index) {
             self.set_source_language(lang);
         }
     }
 
-    pub fn set_target_lang_by_index(&mut self, index: usize, engine: crate::translation::TranslationEngine) {
+    pub fn set_target_lang_by_index(
+        &mut self,
+        index: usize,
+        engine: crate::translation::TranslationEngine,
+    ) {
         let supported = engine.supported_target_languages();
         if let Some(&lang) = supported.get(index) {
             self.set_target_language(lang);
@@ -352,7 +354,6 @@ impl Default for TranslationConfig {
             papago_client_id: String::new(),
             papago_client_secret: String::new(),
             llm: LlmConfig::default(),
-            auto_detect: true,
         }
     }
 }

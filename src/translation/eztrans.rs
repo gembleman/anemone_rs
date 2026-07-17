@@ -12,8 +12,7 @@ unsafe impl Sync for EzTransTranslator {}
 
 impl EzTransTranslator {
     pub fn new(dll_path: &str, dat_path: &str) -> Result<Self, String> {
-        let engine = EzTransEngine::new(dll_path)
-            .map_err(|e| format!("DLL 로드 실패: {:?}", e))?;
+        let engine = EzTransEngine::new(dll_path).map_err(|e| format!("DLL 로드 실패: {:?}", e))?;
 
         engine
             .initialize_ex("CSUSER123455", dat_path)
