@@ -2,7 +2,6 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::{
@@ -10,8 +9,7 @@ use windows::Win32::{
     System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
 };
 
-use super::file_trans::{FileTransJobData, WriteType, validate_job_paths};
-use super::file_trans_progress::ProgressEvent;
+use super::{FileTransJobData, ProgressEvent, WriteType, validate_job_paths};
 use crate::translation::{
     TranslationEngine, get_eztrans_manager,
     http_common::shared_client,
@@ -149,18 +147,18 @@ impl Drop for SleepBlocker {
     }
 }
 
-pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
+pub(crate) fn run(job_data: &FileTransJobData, report: impl Fn(ProgressEvent)) {
     let _sleep_guard = SleepBlocker::new();
 
     if job_data.input_files.len() != job_data.output_files.len() {
-        job_data.progress.send(ProgressEvent::Error(
+        report(ProgressEvent::Error(
             "입력 파일과 출력 파일 수가 일치하지 않습니다.".to_string(),
         ));
         return;
     }
 
     if let Err(message) = validate_job_paths(&job_data.input_files, &job_data.output_files) {
-        job_data.progress.send(ProgressEvent::Error(message));
+        report(ProgressEvent::Error(message));
         return;
     }
 
@@ -171,9 +169,7 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
             Err(_) => Err("EzTrans 매니저 잠금 실패".to_string()),
         };
         if let Err(e) = init_result {
-            job_data
-                .progress
-                .send(ProgressEvent::Error(format!("EzTrans 초기화 실패: {e}")));
+            report(ProgressEvent::Error(format!("EzTrans 초기화 실패: {e}")));
             return;
         }
     }
@@ -184,18 +180,20 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     {
         Ok(rt) => rt,
         Err(e) => {
-            job_data
-                .progress
-                .send(ProgressEvent::Error(format!("tokio 런타임 생성 실패: {e}")));
+            report(ProgressEvent::Error(format!("tokio 런타임 생성 실패: {e}")));
             return;
         }
     };
     let http_client = shared_client();
+    let translation = TranslationContext {
+        runtime: &rt,
+        http_client: &http_client,
+    };
 
     let file_line_counts = match preflight_inputs(&job_data.input_files) {
         Ok(counts) => counts,
         Err(error) => {
-            job_data.progress.send(ProgressEvent::Error(error));
+            report(ProgressEvent::Error(error));
             return;
         }
     };
@@ -206,19 +204,15 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     }) {
         Some(total) => total,
         None => {
-            job_data.progress.send(ProgressEvent::Error(
+            report(ProgressEvent::Error(
                 "입력 파일의 전체 줄 수가 너무 많습니다.".to_string(),
             ));
             return;
         }
     };
 
-    job_data
-        .progress
-        .send(ProgressEvent::TotalFiles(job_data.input_files.len() as i32));
-    job_data
-        .progress
-        .send(ProgressEvent::TotalLines(total_lines));
+    report(ProgressEvent::TotalFiles(job_data.input_files.len() as i32));
+    report(ProgressEvent::TotalLines(total_lines));
 
     let mut global_current_line = 0;
 
@@ -229,36 +223,37 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
         .enumerate()
     {
         if job_data.cancel_token.load(Ordering::SeqCst) {
-            job_data
-                .progress
-                .send(ProgressEvent::Error("사용자가 취소했습니다.".to_string()));
+            report(ProgressEvent::Error("사용자가 취소했습니다.".to_string()));
             return;
         }
 
-        job_data
-            .progress
-            .send(ProgressEvent::FileIndex((idx + 1) as i32));
+        report(ProgressEvent::FileIndex((idx + 1) as i32));
 
-        send_filename(&job_data, input_path);
+        send_filename(input_path, &report);
 
         match process_single_file(
             input_path,
             output_path,
-            &job_data,
+            job_data,
             file_line_counts[idx],
             &mut global_current_line,
-            &rt,
-            &http_client,
+            &translation,
+            &report,
         ) {
             Ok(()) => {}
             Err(e) => {
-                job_data.progress.send(ProgressEvent::Error(e));
+                report(ProgressEvent::Error(e));
                 return;
             }
         }
     }
 
-    job_data.progress.send(ProgressEvent::Complete);
+    report(ProgressEvent::Complete);
+}
+
+struct TranslationContext<'a> {
+    runtime: &'a tokio::runtime::Runtime,
+    http_client: &'a reqwest::Client,
 }
 
 fn preflight_inputs(files: &[PathBuf]) -> Result<Vec<usize>, String> {
@@ -286,8 +281,8 @@ fn process_single_file(
     job_data: &FileTransJobData,
     line_count: usize,
     global_current: &mut i32,
-    rt: &tokio::runtime::Runtime,
-    http_client: &reqwest::Client,
+    translation: &TranslationContext<'_>,
+    report: &impl Fn(ProgressEvent),
 ) -> Result<(), String> {
     let input_file = File::open(input_path).map_err(|e| {
         format!(
@@ -305,9 +300,7 @@ fn process_single_file(
         .write_all(&[0xEF, 0xBB, 0xBF])
         .map_err(|e| e.to_string())?;
 
-    job_data
-        .progress
-        .send(ProgressEvent::FileLines(line_count as i32));
+    report(ProgressEvent::FileLines(line_count as i32));
 
     let mut lines_iter = reader.lines();
 
@@ -336,7 +329,7 @@ fn process_single_file(
         }
 
         let line = prev.take().expect("prev primed above");
-        let translated = translate_line(&line, job_data, rt, http_client);
+        let translated = translate_line(&line, job_data, translation);
         write_output(
             pending_output.writer(),
             &line,
@@ -347,12 +340,8 @@ fn process_single_file(
 
         idx += 1;
         *global_current += 1;
-        job_data
-            .progress
-            .send(ProgressEvent::FileProgress(idx as i32));
-        job_data
-            .progress
-            .send(ProgressEvent::TotalProgress(*global_current));
+        report(ProgressEvent::FileProgress(idx as i32));
+        report(ProgressEvent::TotalProgress(*global_current));
 
         prev = Some(next);
     }
@@ -361,7 +350,7 @@ fn process_single_file(
         if job_data.cancel_token.load(Ordering::SeqCst) {
             return Err("사용자가 취소했습니다.".to_string());
         }
-        let translated = translate_line(&line, job_data, rt, http_client);
+        let translated = translate_line(&line, job_data, translation);
         write_output(
             pending_output.writer(),
             &line,
@@ -372,12 +361,8 @@ fn process_single_file(
 
         idx += 1;
         *global_current += 1;
-        job_data
-            .progress
-            .send(ProgressEvent::FileProgress(idx as i32));
-        job_data
-            .progress
-            .send(ProgressEvent::TotalProgress(*global_current));
+        report(ProgressEvent::FileProgress(idx as i32));
+        report(ProgressEvent::TotalProgress(*global_current));
     }
 
     pending_output.persist()
@@ -386,8 +371,7 @@ fn process_single_file(
 fn translate_line(
     line: &str,
     job_data: &FileTransJobData,
-    rt: &tokio::runtime::Runtime,
-    http_client: &reqwest::Client,
+    translation: &TranslationContext<'_>,
 ) -> String {
     if line.is_empty() {
         return line.to_string();
@@ -406,7 +390,12 @@ fn translate_line(
         credentials: job_data.credentials.clone(),
     };
 
-    let result = rt.block_on(TranslationDispatch::translate_async(&request, http_client));
+    let result = translation
+        .runtime
+        .block_on(TranslationDispatch::translate_async(
+            &request,
+            translation.http_client,
+        ));
 
     match result {
         Ok(translated) => translated,
@@ -448,13 +437,13 @@ fn write_output(
     Ok(())
 }
 
-fn send_filename(job_data: &FileTransJobData, path: &Path) {
+fn send_filename(path: &Path, report: &impl Fn(ProgressEvent)) {
     let filename = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
-    job_data.progress.send(ProgressEvent::FileName(filename));
+    report(ProgressEvent::FileName(filename));
 }
 
 #[cfg(test)]
