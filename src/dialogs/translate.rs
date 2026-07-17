@@ -17,12 +17,14 @@ use windows::{
 };
 
 use super::helpers::{
-    center_dialog_on_monitor, register_resource_dialog, rescale_dialog_children_for_dpi,
-    show_dialog_window, unregister_resource_dialog,
+    center_dialog_on_monitor, get_window_text, register_resource_dialog,
+    rescale_dialog_children_for_dpi, set_window_text, show_dialog_window,
+    unregister_resource_dialog,
 };
 use crate::define_dialog_instance;
 use crate::util::to_wide;
 
+use crate::clipboard::{ClipboardGuard, OwnedGlobalMemory};
 use crate::config::Config;
 use crate::constants::WM_TRANSLATION_COMPLETE;
 use crate::translation::{
@@ -371,8 +373,8 @@ impl TranslateDialog {
                 Some(WPARAM(provider_index)),
                 None,
             );
-            Self::set_edit_text(self.llm_model_edit, &model);
-            Self::set_edit_text(self.llm_api_key_edit, &api_key);
+            let _ = set_window_text(self.llm_model_edit, &model);
+            let _ = set_window_text(self.llm_api_key_edit, &api_key);
         }
         self.update_llm_group_visibility(engine);
         Ok(())
@@ -485,12 +487,12 @@ impl TranslateDialog {
     }
 
     fn apply_llm_model(&self) {
-        let text = unsafe { Self::get_edit_text(self.llm_model_edit) };
+        let text = get_window_text(self.llm_model_edit);
         self.config.borrow_mut().translation.llm.model = text;
     }
 
     fn apply_llm_api_key(&self) {
-        let text = unsafe { Self::get_edit_text(self.llm_api_key_edit) };
+        let text = get_window_text(self.llm_api_key_edit);
         self.config.borrow_mut().translation.llm.api_key = text;
     }
 
@@ -528,30 +530,11 @@ impl TranslateDialog {
     }
 
     fn get_source_text(&self) -> String {
-        unsafe { Self::get_edit_text(self.source_edit) }
-    }
-
-    unsafe fn get_edit_text(hwnd: HWND) -> String {
-        unsafe {
-            let len = GetWindowTextLengthW(hwnd);
-            if len == 0 {
-                return String::new();
-            }
-            let mut buffer: Vec<u16> = vec![0; (len + 1) as usize];
-            GetWindowTextW(hwnd, &mut buffer);
-            String::from_utf16_lossy(&buffer[..len as usize])
-        }
-    }
-
-    unsafe fn set_edit_text(hwnd: HWND, text: &str) {
-        unsafe {
-            let wide = to_wide(text);
-            let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
-        }
+        get_window_text(self.source_edit)
     }
 
     fn set_dest_text(&self, text: &str) {
-        unsafe { Self::set_edit_text(self.dest_edit, text) }
+        let _ = set_window_text(self.dest_edit, text);
     }
 
     fn init_translation_engine(&mut self) -> std::result::Result<(), String> {
@@ -699,56 +682,56 @@ impl TranslateDialog {
     }
 
     fn copy_to_clipboard(&self) {
-        unsafe {
-            let text = Self::get_edit_text(self.dest_edit);
-            if text.is_empty() {
-                return;
-            }
-            Self::set_clipboard_text(&text, self.hwnd);
+        let text = get_window_text(self.dest_edit);
+        if text.is_empty() {
+            return;
         }
+        Self::set_clipboard_text(&text, self.hwnd);
     }
 
-    unsafe fn set_clipboard_text(text: &str, hwnd: HWND) {
+    fn set_clipboard_text(text: &str, hwnd: HWND) {
         unsafe {
             let wide = to_wide(text);
             let byte_len = wide.len() * 2;
 
-            if let Err(e) = OpenClipboard(Some(hwnd)) {
-                tracing::warn!("OpenClipboard failed: {e}");
-                return;
-            }
+            let _clipboard = match ClipboardGuard::open(hwnd) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    tracing::warn!("OpenClipboard failed: {error}");
+                    return;
+                }
+            };
             if let Err(e) = EmptyClipboard() {
                 tracing::warn!("EmptyClipboard failed: {e}");
+                return;
             }
 
-            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len)
-                .inspect_err(|e| tracing::warn!("GlobalAlloc failed: {e}"))
-                .ok();
-            if let Some(hmem) = hmem {
-                let ptr = GlobalLock(hmem) as *mut u16;
-                let mut ownership_transferred = false;
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-                    let _ = GlobalUnlock(hmem);
-                    match SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(hmem.0))) {
-                        Ok(_) => ownership_transferred = true,
-                        Err(e) => tracing::warn!("SetClipboardData failed: {e}"),
-                    }
-                } else {
-                    tracing::warn!("GlobalLock returned null");
+            let mut memory = match OwnedGlobalMemory::allocate(byte_len) {
+                Ok(memory) => memory,
+                Err(error) => {
+                    tracing::warn!("GlobalAlloc failed: {error}");
+                    return;
                 }
-                if !ownership_transferred {
-                    let _ = GlobalFree(Some(hmem));
-                }
+            };
+            let handle = memory.handle();
+            let ptr = GlobalLock(handle) as *mut u16;
+            if ptr.is_null() {
+                tracing::warn!("GlobalLock returned null");
+                return;
             }
-            let _ = CloseClipboard();
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            let _ = GlobalUnlock(handle);
+            match SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0))) {
+                Ok(_) => memory.release_to_system(),
+                Err(error) => tracing::warn!("SetClipboardData failed: {error}"),
+            }
         }
     }
 
     fn clear_text(&self) {
         unsafe {
-            Self::set_edit_text(self.source_edit, "");
-            Self::set_edit_text(self.dest_edit, "");
+            let _ = set_window_text(self.source_edit, "");
+            let _ = set_window_text(self.dest_edit, "");
             let _ = SetFocus(Some(self.source_edit));
         }
     }

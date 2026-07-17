@@ -2,17 +2,15 @@ use std::collections::HashMap;
 
 use windows::{
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::Controls::*,
-        UI::HiDpi::AdjustWindowRectExForDpi, UI::WindowsAndMessaging::*,
+        Foundation::*, Graphics::Gdi::*, UI::HiDpi::AdjustWindowRectExForDpi,
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
 
-use crate::{constants::APP_ICON_ID, util::to_wide};
+use crate::util::to_wide;
 
 thread_local! {
-    static DIALOG_APPLIED_DPI: std::cell::RefCell<HashMap<isize, u32>> =
-        std::cell::RefCell::new(HashMap::new());
     static RESOURCE_DIALOGS: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -84,10 +82,6 @@ pub unsafe fn center_dialog_on_monitor(hwnd: HWND, parent: HWND) {
     }
 }
 
-pub fn dialog_font() -> HFONT {
-    dialog_font_for_dpi(crate::dpi::dpi_for_window(HWND::default()))
-}
-
 pub fn dialog_font_for_dpi(dpi: u32) -> HFONT {
     thread_local! {
         static CACHED: std::cell::RefCell<HashMap<u32, isize>> =
@@ -125,74 +119,6 @@ pub fn dialog_font_for_dpi(dpi: u32) -> HFONT {
         cache.borrow_mut().insert(dpi, hfont.0 as isize);
         hfont
     })
-}
-
-fn remember_dialog_dpi(hwnd: HWND, dpi: u32) {
-    let dpi = if dpi > 0 { dpi } else { crate::dpi::BASE_DPI };
-    DIALOG_APPLIED_DPI.with(|m| {
-        m.borrow_mut().insert(hwnd.0 as isize, dpi);
-    });
-}
-
-fn take_remembered_dialog_dpi(hwnd: HWND) {
-    DIALOG_APPLIED_DPI.with(|m| {
-        m.borrow_mut().remove(&(hwnd.0 as isize));
-    });
-}
-
-fn remembered_dialog_dpi(hwnd: HWND) -> u32 {
-    DIALOG_APPLIED_DPI.with(|m| {
-        m.borrow()
-            .get(&(hwnd.0 as isize))
-            .copied()
-            .unwrap_or_else(|| crate::dpi::dpi_for_window(hwnd))
-    })
-}
-
-pub unsafe fn register_dialog_class(
-    class_name: PCWSTR,
-    wndproc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
-) -> Result<()> {
-    unsafe {
-        let instance = GetModuleHandleW(None)?;
-
-        let wc = WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(wndproc),
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: instance.into(),
-            hIcon: LoadIconW(
-                Some(instance.into()),
-                PCWSTR(APP_ICON_ID as usize as *const u16),
-            )?,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as *mut _),
-            lpszMenuName: PCWSTR::null(),
-            lpszClassName: class_name,
-            hIconSm: HICON::default(),
-        };
-
-        let atom = RegisterClassExW(&wc);
-        if atom == 0 {
-            let err = GetLastError();
-            if err != ERROR_CLASS_ALREADY_EXISTS {
-                return Err(Error::from_hresult(HRESULT::from_win32(err.0)));
-            }
-        }
-
-        Ok(())
-    }
-}
-
-pub struct DialogWindowOptions {
-    pub class_name: PCWSTR,
-    pub title: PCWSTR,
-    pub width: i32,
-    pub height: i32,
-    pub parent: HWND,
-    pub extra_style: WINDOW_STYLE,
 }
 
 fn client_size_to_window_size(
@@ -307,85 +233,6 @@ pub(super) fn rescale_dialog_children_for_dpi(hwnd: HWND, old_dpi: u32, new_dpi:
     }
 }
 
-pub unsafe fn create_dialog_window(opts: &DialogWindowOptions) -> Result<HWND> {
-    unsafe {
-        let instance = GetModuleHandleW(None)?;
-
-        let dpi = crate::dpi::dpi_for_window(opts.parent);
-        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style;
-        let (w, h) =
-            client_size_to_window_size(opts.width, opts.height, style, WS_EX_TOOLWINDOW, dpi);
-
-        let monitor = MonitorFromWindow(opts.parent, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let work = if GetMonitorInfoW(monitor, &mut mi).as_bool() {
-            mi.rcWork
-        } else {
-            RECT {
-                left: 0,
-                top: 0,
-                right: GetSystemMetrics(SM_CXSCREEN),
-                bottom: GetSystemMetrics(SM_CYSCREEN),
-            }
-        };
-        let x = work.left + (work.right - work.left - w) / 2;
-        let y = work.top + (work.bottom - work.top - h) / 2;
-
-        let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            opts.class_name,
-            opts.title,
-            style,
-            x,
-            y,
-            w,
-            h,
-            Some(opts.parent),
-            None,
-            Some(instance.into()),
-            None,
-        )?;
-
-        Ok(hwnd)
-    }
-}
-
-pub unsafe fn create_dialog_window_centered_on_parent(opts: &DialogWindowOptions) -> Result<HWND> {
-    unsafe {
-        let instance = GetModuleHandleW(None)?;
-
-        let dpi = crate::dpi::dpi_for_window(opts.parent);
-        let style = WS_POPUP | WS_CAPTION | WS_SYSMENU | opts.extra_style;
-        let (w, h) =
-            client_size_to_window_size(opts.width, opts.height, style, WS_EX_TOOLWINDOW, dpi);
-
-        let mut parent_rect = RECT::default();
-        let _ = GetWindowRect(opts.parent, &mut parent_rect);
-        let x = parent_rect.left + (parent_rect.right - parent_rect.left - w) / 2;
-        let y = parent_rect.top + (parent_rect.bottom - parent_rect.top - h) / 2;
-
-        let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            opts.class_name,
-            opts.title,
-            style,
-            x,
-            y,
-            w,
-            h,
-            Some(opts.parent),
-            None,
-            Some(instance.into()),
-            None,
-        )?;
-
-        Ok(hwnd)
-    }
-}
-
 pub unsafe fn show_dialog_window(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -393,365 +240,84 @@ pub unsafe fn show_dialog_window(hwnd: HWND) {
     }
 }
 
-struct ChildSpec {
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    id: u16,
+pub fn set_window_text(hwnd: HWND, text: &str) -> Result<()> {
+    let wide = to_wide(text);
+    unsafe { SetWindowTextW(hwnd, PCWSTR(wide.as_ptr())) }
 }
 
-unsafe fn create_child(
-    parent: HWND,
-    class: PCWSTR,
-    text: PCWSTR,
-    style: WINDOW_STYLE,
-    ex_style: WINDOW_EX_STYLE,
-    spec: ChildSpec,
-) -> Result<HWND> {
+pub fn get_window_text(hwnd: HWND) -> String {
     unsafe {
-        let hinst = GetModuleHandleW(None)?;
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0; (len + 1) as usize];
+        let copied = GetWindowTextW(hwnd, &mut buffer);
+        String::from_utf16_lossy(&buffer[..copied as usize])
+    }
+}
 
-        let dpi = crate::dpi::dpi_for_window(parent);
-        let sx = crate::dpi::scale(spec.x, dpi);
-        let sy = crate::dpi::scale(spec.y, dpi);
-        let sw = crate::dpi::scale(spec.w, dpi);
-        let sh = crate::dpi::scale(spec.h, dpi);
-
-        let hwnd = CreateWindowExW(
-            ex_style,
-            class,
-            text,
-            style,
-            sx,
-            sy,
-            sw,
-            sh,
-            Some(parent),
-            Some(HMENU(spec.id as isize as *mut _)),
-            Some(hinst.into()),
-            None,
-        )?;
-
-        let hfont = dialog_font();
+pub fn listbox_add_item(hwnd: HWND, text: &str) {
+    let wide = to_wide(text);
+    unsafe {
         let _ = SendMessageW(
             hwnd,
-            WM_SETFONT,
-            Some(WPARAM(hfont.0 as usize)),
+            LB_ADDSTRING,
+            Some(WPARAM(0)),
+            Some(LPARAM(wide.as_ptr() as isize)),
+        );
+    }
+}
+
+pub fn listbox_reset(hwnd: HWND) {
+    unsafe {
+        let _ = SendMessageW(hwnd, LB_RESETCONTENT, Some(WPARAM(0)), Some(LPARAM(0)));
+    }
+}
+
+pub fn listbox_get_sel(hwnd: HWND) -> i32 {
+    unsafe { SendMessageW(hwnd, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32 }
+}
+
+pub fn listbox_set_sel(hwnd: HWND, index: i32) {
+    unsafe {
+        let _ = SendMessageW(
+            hwnd,
+            LB_SETCURSEL,
+            Some(WPARAM(index as usize)),
             Some(LPARAM(0)),
         );
-
-        Ok(hwnd)
     }
 }
 
-pub unsafe fn create_group_box(
-    parent: HWND,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    text: &str,
-) -> Result<HWND> {
-    let text_wide = to_wide(text);
+pub fn listbox_get_count(hwnd: HWND) -> i32 {
+    unsafe { SendMessageW(hwnd, LB_GETCOUNT, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32 }
+}
+
+pub fn listbox_get_text(hwnd: HWND, index: i32) -> Option<String> {
     unsafe {
-        create_child(
-            parent,
-            w!("BUTTON"),
-            PCWSTR(text_wide.as_ptr()),
-            WINDOW_STYLE(BS_GROUPBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-            WINDOW_EX_STYLE::default(),
-            ChildSpec { x, y, w, h, id: 0 },
+        let len = SendMessageW(
+            hwnd,
+            LB_GETTEXTLEN,
+            Some(WPARAM(index as usize)),
+            Some(LPARAM(0)),
         )
-    }
-}
-
-pub unsafe fn create_button(
-    parent: HWND,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    id: u16,
-    text: &str,
-) -> Result<HWND> {
-    let text_wide = to_wide(text);
-    unsafe {
-        create_child(
-            parent,
-            w!("BUTTON"),
-            PCWSTR(text_wide.as_ptr()),
-            WINDOW_STYLE(BS_PUSHBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-            WINDOW_EX_STYLE::default(),
-            ChildSpec { x, y, w, h, id },
+        .0 as i32;
+        if len == LB_ERR || len < 0 {
+            return None;
+        }
+        let mut buffer = vec![0; (len + 1) as usize];
+        let copied = SendMessageW(
+            hwnd,
+            LB_GETTEXT,
+            Some(WPARAM(index as usize)),
+            Some(LPARAM(buffer.as_mut_ptr() as isize)),
         )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn create_checkbox(
-    parent: HWND,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    id: u16,
-    text: &str,
-    checked: bool,
-) -> Result<HWND> {
-    let text_wide = to_wide(text);
-    unsafe {
-        let hwnd = create_child(
-            parent,
-            w!("BUTTON"),
-            PCWSTR(text_wide.as_ptr()),
-            WINDOW_STYLE(BS_AUTOCHECKBOX as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-            WINDOW_EX_STYLE::default(),
-            ChildSpec { x, y, w, h, id },
-        )?;
-
-        if checked {
-            let _ = SendMessageW(
-                hwnd,
-                BM_SETCHECK,
-                Some(WPARAM(BST_CHECKED.0 as usize)),
-                Some(LPARAM(0)),
-            );
-        }
-
-        Ok(hwnd)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn create_radio(
-    parent: HWND,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    id: u16,
-    text: &str,
-    checked: bool,
-) -> Result<HWND> {
-    let text_wide = to_wide(text);
-    unsafe {
-        let hwnd = create_child(
-            parent,
-            w!("BUTTON"),
-            PCWSTR(text_wide.as_ptr()),
-            WINDOW_STYLE(BS_AUTORADIOBUTTON as u32 | WS_CHILD.0 | WS_VISIBLE.0),
-            WINDOW_EX_STYLE::default(),
-            ChildSpec { x, y, w, h, id },
-        )?;
-
-        if checked {
-            let _ = SendMessageW(
-                hwnd,
-                BM_SETCHECK,
-                Some(WPARAM(BST_CHECKED.0 as usize)),
-                Some(LPARAM(0)),
-            );
-        }
-
-        Ok(hwnd)
-    }
-}
-
-pub trait DialogControls {
-    fn dialog_hwnd(&self) -> HWND;
-
-    unsafe fn create_group_box(&self, x: i32, y: i32, w: i32, h: i32, text: &str) -> Result<HWND> {
-        unsafe { create_group_box(self.dialog_hwnd(), x, y, w, h, text) }
-    }
-
-    unsafe fn create_button(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-    ) -> Result<HWND> {
-        unsafe { create_button(self.dialog_hwnd(), x, y, w, h, id, text) }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    unsafe fn create_checkbox(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-        checked: bool,
-    ) -> Result<HWND> {
-        unsafe { create_checkbox(self.dialog_hwnd(), x, y, w, h, id, text, checked) }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    unsafe fn create_radio(
-        &self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        id: u16,
-        text: &str,
-        checked: bool,
-    ) -> Result<HWND> {
-        unsafe { create_radio(self.dialog_hwnd(), x, y, w, h, id, text, checked) }
-    }
-}
-
-pub trait Dialog: Sized + 'static {
-    type Params;
-
-    const CLASS_NAME: PCWSTR;
-    const TITLE: PCWSTR;
-    const WIDTH: i32;
-    const HEIGHT: i32;
-    const EXTRA_STYLE: WINDOW_STYLE;
-
-    #[allow(clippy::type_complexity)]
-    fn instance_slot() -> &'static std::thread::LocalKey<
-        std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<Self>>>>,
-    >;
-
-    fn init(hwnd: HWND, parent: HWND, params: Self::Params) -> Self;
-
-    fn create_controls(&mut self) -> Result<()>;
-
-    fn handle_command(&mut self, id: u16, notify_code: u32);
-
-    fn handle_message(&mut self, _msg: u32, _w: WPARAM, _l: LPARAM) -> Option<LRESULT> {
-        None
-    }
-
-    fn on_orphan_message(_msg: u32, _w: WPARAM, _l: LPARAM) {}
-
-    fn use_parent_centered() -> bool {
-        false
-    }
-
-    fn show(parent: HWND, params: Self::Params) -> Result<HWND> {
-        let opts = DialogWindowOptions {
-            class_name: Self::CLASS_NAME,
-            title: Self::TITLE,
-            width: Self::WIDTH,
-            height: Self::HEIGHT,
-            parent,
-            extra_style: Self::EXTRA_STYLE,
-        };
-
-        let hwnd = unsafe {
-            register_dialog_class(opts.class_name, Self::wndproc_thunk)?;
-            if Self::use_parent_centered() {
-                create_dialog_window_centered_on_parent(&opts)?
-            } else {
-                create_dialog_window(&opts)?
-            }
-        };
-
-        let this = Self::init(hwnd, parent, params);
-        let dialog = std::rc::Rc::new(std::cell::RefCell::new(this));
-
-        Self::instance_slot().with(|cell| {
-            *cell.borrow_mut() = Some(dialog.clone());
-        });
-
-        dialog.borrow_mut().create_controls()?;
-        remember_dialog_dpi(hwnd, crate::dpi::dpi_for_window(hwnd));
-
-        unsafe {
-            show_dialog_window(hwnd);
-        }
-
-        Ok(hwnd)
-    }
-
-    unsafe extern "system" fn wndproc_thunk(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        unsafe {
-            let instance = Self::instance_slot().with(|cell| {
-                let Ok(guard) = cell.try_borrow() else {
-                    return None;
-                };
-                guard.clone()
-            });
-
-            if let Some(dialog) = instance {
-                if let Ok(mut d) = dialog.try_borrow_mut()
-                    && let Some(result) = d.handle_message(msg, wparam, lparam)
-                {
-                    return result;
-                }
-
-                match msg {
-                    WM_DPICHANGED => {
-                        let old_dpi = remembered_dialog_dpi(hwnd);
-                        let new_dpi = (wparam.0 & 0xFFFF) as u32;
-                        rescale_dialog_children_for_dpi(hwnd, old_dpi, new_dpi);
-                        remember_dialog_dpi(hwnd, new_dpi);
-                        if lparam.0 != 0 {
-                            let rect = &*(lparam.0 as *const RECT);
-                            let _ = SetWindowPos(
-                                hwnd,
-                                None,
-                                rect.left,
-                                rect.top,
-                                rect.right - rect.left,
-                                rect.bottom - rect.top,
-                                SWP_NOZORDER | SWP_NOACTIVATE,
-                            );
-                        }
-                        return LRESULT(0);
-                    }
-                    WM_COMMAND => {
-                        let id = (wparam.0 & 0xFFFF) as u16;
-                        let notify_code = ((wparam.0 >> 16) & 0xFFFF) as u32;
-                        if let Ok(mut d) = dialog.try_borrow_mut() {
-                            d.handle_command(id, notify_code);
-                        }
-                        return LRESULT(0);
-                    }
-                    WM_CLOSE => {
-                        let _ = DestroyWindow(hwnd);
-                        return LRESULT(0);
-                    }
-                    WM_DESTROY => {
-                        take_remembered_dialog_dpi(hwnd);
-                        Self::instance_slot().with(|cell| {
-                            if let Ok(mut guard) = cell.try_borrow_mut() {
-                                *guard = None;
-                            }
-                        });
-                        return LRESULT(0);
-                    }
-                    WM_LBUTTONDOWN => {
-                        let _ = SendMessageW(
-                            hwnd,
-                            WM_NCLBUTTONDOWN,
-                            Some(WPARAM(HTCAPTION as usize)),
-                            Some(LPARAM(0)),
-                        );
-                        return LRESULT(0);
-                    }
-                    _ => {
-                        Self::on_orphan_message(msg, wparam, lparam);
-                    }
-                }
-            } else {
-                Self::on_orphan_message(msg, wparam, lparam);
-            }
-
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+        .0 as i32;
+        if copied == LB_ERR {
+            None
+        } else {
+            Some(String::from_utf16_lossy(&buffer[..copied as usize]))
         }
     }
 }

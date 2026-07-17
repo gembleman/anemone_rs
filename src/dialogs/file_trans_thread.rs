@@ -197,13 +197,13 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
         return;
     }
 
-    let total_lines = calculate_total_lines(&job_data.input_files);
-    if total_lines < 0 {
-        job_data
-            .progress
-            .send(ProgressEvent::Error("파일을 읽을 수 없습니다.".to_string()));
-        return;
-    }
+    let total_lines = match calculate_total_lines(&job_data.input_files) {
+        Ok(total) => total,
+        Err(error) => {
+            job_data.progress.send(ProgressEvent::Error(error));
+            return;
+        }
+    };
 
     job_data
         .progress
@@ -259,29 +259,29 @@ fn validate_inputs_utf8(files: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-fn calculate_total_lines(files: &[PathBuf]) -> i32 {
+fn calculate_total_lines(files: &[PathBuf]) -> Result<i32, String> {
     let mut total = 0i32;
 
     for path in files {
-        match File::open(path) {
-            Ok(file) => {
-                let reader = BufReader::new(file);
-                total += reader.lines().count() as i32;
-            }
-            Err(e) => {
-                tracing::error!("Failed to open file {}: {e}", path.display());
-                return -1;
-            }
-        }
+        let file = File::open(path)
+            .map_err(|e| format!("입력 파일을 열 수 없습니다: {}\n{e}", path.display()))?;
+        total += count_reader_lines(BufReader::new(file), path)? as i32;
     }
 
-    total
+    Ok(total)
+}
+
+fn count_reader_lines<R: BufRead>(reader: R, path: &Path) -> Result<usize, String> {
+    reader.lines().try_fold(0usize, |count, line| {
+        line.map(|_| count + 1)
+            .map_err(|e| format!("입력 파일을 읽을 수 없습니다: {}\n{e}", path.display()))
+    })
 }
 
 fn count_lines(path: &Path) -> Result<usize, String> {
     let file = File::open(path)
         .map_err(|e| format!("입력 파일을 열 수 없습니다: {}\n{}", path.display(), e))?;
-    Ok(BufReader::new(file).lines().count())
+    count_reader_lines(BufReader::new(file), path)
 }
 
 fn process_single_file(
@@ -314,12 +314,14 @@ fn process_single_file(
         .progress
         .send(ProgressEvent::FileLines(line_count as i32));
 
-    let mut lines_iter = reader.lines().filter_map(|l| {
-        l.inspect_err(|e| tracing::warn!("Failed to read line: {e}"))
-            .ok()
-    });
+    let mut lines_iter = reader.lines();
 
-    let mut prev: Option<String> = lines_iter.next();
+    let mut prev = lines_iter.next().transpose().map_err(|e| {
+        format!(
+            "입력 파일을 읽을 수 없습니다: {}\n{e}",
+            input_path.display()
+        )
+    })?;
     if let Some(first) = prev.as_mut()
         && let Some(stripped) = first.strip_prefix('\u{FEFF}')
     {
@@ -328,6 +330,12 @@ fn process_single_file(
     let mut idx: usize = 0;
 
     for next in lines_iter {
+        let next = next.map_err(|e| {
+            format!(
+                "입력 파일을 읽을 수 없습니다: {}\n{e}",
+                input_path.display()
+            )
+        })?;
         if job_data.cancel_token.load(Ordering::SeqCst) {
             return Err("사용자가 취소했습니다.".to_string());
         }
@@ -456,9 +464,9 @@ fn send_filename(job_data: &FileTransJobData, path: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::PendingOutput;
-    use std::io::Write;
-    use std::path::PathBuf;
+    use super::{PendingOutput, count_reader_lines};
+    use std::io::{BufReader, Cursor, Write};
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -510,5 +518,15 @@ mod tests {
 
         assert_eq!(std::fs::read_to_string(output).unwrap(), "완성 결과");
         assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn line_read_error_is_returned_instead_of_skipped() {
+        let reader = BufReader::new(Cursor::new(vec![0xFF, b'\n']));
+
+        let error = count_reader_lines(reader, Path::new("invalid.txt")).unwrap_err();
+
+        assert!(error.contains("invalid.txt"));
+        assert!(error.contains("입력 파일을 읽을 수 없습니다"));
     }
 }
