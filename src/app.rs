@@ -186,14 +186,15 @@ impl App {
 
             let mut msg: MSG = zeroed();
             while GetMessageW(&mut msg, None, 0, 0).into() {
-                let handled_by_settings = app
-                    .try_borrow()
-                    .ok()
-                    .and_then(|app| app.settings_hwnd)
-                    .is_some_and(|hwnd| {
-                        IsWindow(Some(hwnd)).as_bool() && IsDialogMessageW(hwnd, &msg).as_bool()
-                    });
-                if handled_by_settings {
+                let handled_by_resource_dialog = app.try_borrow().ok().is_some_and(|app| {
+                    [app.settings_hwnd, app.hook_settings_hwnd]
+                        .into_iter()
+                        .flatten()
+                        .any(|hwnd| {
+                            IsWindow(Some(hwnd)).as_bool() && IsDialogMessageW(hwnd, &msg).as_bool()
+                        })
+                });
+                if handled_by_resource_dialog {
                     continue;
                 }
                 let _ = TranslateMessage(&msg);
