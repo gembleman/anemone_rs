@@ -6,24 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
     Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
     System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
-    UI::WindowsAndMessaging::PostMessageW,
 };
 
 use super::file_trans::{FileTransJobData, WriteType, validate_job_paths};
-use crate::constants::{
-    WM_PROGRESS_COMPLETE, WM_PROGRESS_CURRENT, WM_PROGRESS_ERROR, WM_PROGRESS_INDEX,
-    WM_PROGRESS_LIST_SIZE, WM_PROGRESS_NAME, WM_PROGRESS_TOTAL_COUNT, WM_PROGRESS_TOTAL_SIZE,
-    WM_PROGRESS_UPDATE,
-};
+use super::file_trans_progress::ProgressEvent;
 use crate::translation::{
     TranslationEngine, get_eztrans_manager,
     http_common::shared_client,
     worker::{TranslationDispatch, TranslationRequest},
 };
-use crate::util::to_wide;
 
 struct SleepBlocker;
 
@@ -159,18 +152,15 @@ impl Drop for SleepBlocker {
 pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     let _sleep_guard = SleepBlocker::new();
 
-    let progress_hwnd = HWND(job_data.progress_hwnd as *mut std::ffi::c_void);
-
     if job_data.input_files.len() != job_data.output_files.len() {
-        send_error(
-            progress_hwnd,
-            "입력 파일과 출력 파일 수가 일치하지 않습니다.",
-        );
+        job_data.progress.send(ProgressEvent::Error(
+            "입력 파일과 출력 파일 수가 일치하지 않습니다.".to_string(),
+        ));
         return;
     }
 
     if let Err(message) = validate_job_paths(&job_data.input_files, &job_data.output_files) {
-        send_error(progress_hwnd, &message);
+        job_data.progress.send(ProgressEvent::Error(message));
         return;
     }
 
@@ -181,7 +171,9 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
             Err(_) => Err("EzTrans 매니저 잠금 실패".to_string()),
         };
         if let Err(e) = init_result {
-            send_error(progress_hwnd, &format!("EzTrans 초기화 실패: {}", e));
+            job_data
+                .progress
+                .send(ProgressEvent::Error(format!("EzTrans 초기화 실패: {e}")));
             return;
         }
     }
@@ -192,35 +184,33 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
     {
         Ok(rt) => rt,
         Err(e) => {
-            send_error(progress_hwnd, &format!("tokio 런타임 생성 실패: {}", e));
+            job_data
+                .progress
+                .send(ProgressEvent::Error(format!("tokio 런타임 생성 실패: {e}")));
             return;
         }
     };
     let http_client = shared_client();
 
     if let Err(msg) = validate_inputs_utf8(&job_data.input_files) {
-        send_error(progress_hwnd, &msg);
+        job_data.progress.send(ProgressEvent::Error(msg));
         return;
     }
 
     let total_lines = calculate_total_lines(&job_data.input_files);
     if total_lines < 0 {
-        send_error(progress_hwnd, "파일을 읽을 수 없습니다.");
+        job_data
+            .progress
+            .send(ProgressEvent::Error("파일을 읽을 수 없습니다.".to_string()));
         return;
     }
 
-    send_progress_message(
-        progress_hwnd,
-        WM_PROGRESS_TOTAL_COUNT,
-        0,
-        job_data.input_files.len() as isize,
-    );
-    send_progress_message(
-        progress_hwnd,
-        WM_PROGRESS_TOTAL_SIZE,
-        0,
-        total_lines as isize,
-    );
+    job_data
+        .progress
+        .send(ProgressEvent::TotalFiles(job_data.input_files.len() as i32));
+    job_data
+        .progress
+        .send(ProgressEvent::TotalLines(total_lines));
 
     let mut global_current_line = 0;
 
@@ -231,32 +221,35 @@ pub fn file_trans_thread(job_data: Arc<FileTransJobData>) {
         .enumerate()
     {
         if job_data.cancel_token.load(Ordering::SeqCst) {
-            send_error(progress_hwnd, "사용자가 취소했습니다.");
+            job_data
+                .progress
+                .send(ProgressEvent::Error("사용자가 취소했습니다.".to_string()));
             return;
         }
 
-        send_progress_message(progress_hwnd, WM_PROGRESS_INDEX, 0, (idx + 1) as isize);
+        job_data
+            .progress
+            .send(ProgressEvent::FileIndex((idx + 1) as i32));
 
-        send_filename(progress_hwnd, input_path);
+        send_filename(&job_data, input_path);
 
         match process_single_file(
             input_path,
             output_path,
             &job_data,
-            progress_hwnd,
             &mut global_current_line,
             &rt,
             &http_client,
         ) {
             Ok(()) => {}
             Err(e) => {
-                send_error(progress_hwnd, &e);
+                job_data.progress.send(ProgressEvent::Error(e));
                 return;
             }
         }
     }
 
-    send_progress_message(progress_hwnd, WM_PROGRESS_COMPLETE, 0, 0);
+    job_data.progress.send(ProgressEvent::Complete);
 }
 
 fn validate_inputs_utf8(files: &[PathBuf]) -> Result<(), String> {
@@ -295,7 +288,6 @@ fn process_single_file(
     input_path: &Path,
     output_path: &Path,
     job_data: &FileTransJobData,
-    progress_hwnd: HWND,
     global_current: &mut i32,
     rt: &tokio::runtime::Runtime,
     http_client: &reqwest::Client,
@@ -318,7 +310,9 @@ fn process_single_file(
 
     let line_count = count_lines(input_path)?;
 
-    send_progress_message(progress_hwnd, WM_PROGRESS_LIST_SIZE, 0, line_count as isize);
+    job_data
+        .progress
+        .send(ProgressEvent::FileLines(line_count as i32));
 
     let mut lines_iter = reader.lines().filter_map(|l| {
         l.inspect_err(|e| tracing::warn!("Failed to read line: {e}"))
@@ -350,13 +344,12 @@ fn process_single_file(
 
         idx += 1;
         *global_current += 1;
-        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, idx, 0);
-        send_progress_message(
-            progress_hwnd,
-            WM_PROGRESS_CURRENT,
-            0,
-            *global_current as isize,
-        );
+        job_data
+            .progress
+            .send(ProgressEvent::FileProgress(idx as i32));
+        job_data
+            .progress
+            .send(ProgressEvent::TotalProgress(*global_current));
 
         prev = Some(next);
     }
@@ -376,13 +369,12 @@ fn process_single_file(
 
         idx += 1;
         *global_current += 1;
-        send_progress_message(progress_hwnd, WM_PROGRESS_UPDATE, idx, 0);
-        send_progress_message(
-            progress_hwnd,
-            WM_PROGRESS_CURRENT,
-            0,
-            *global_current as isize,
-        );
+        job_data
+            .progress
+            .send(ProgressEvent::FileProgress(idx as i32));
+        job_data
+            .progress
+            .send(ProgressEvent::TotalProgress(*global_current));
     }
 
     pending_output.persist()
@@ -453,34 +445,13 @@ fn write_output(
     Ok(())
 }
 
-fn send_progress_message(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) {
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), msg, WPARAM(wparam), LPARAM(lparam));
-    }
-}
-
-fn send_filename(hwnd: HWND, path: &Path) {
+fn send_filename(job_data: &FileTransJobData, path: &Path) {
     let filename = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
-    post_wide_string(hwnd, WM_PROGRESS_NAME, &filename);
-}
-
-fn send_error(hwnd: HWND, message: &str) {
-    post_wide_string(hwnd, WM_PROGRESS_ERROR, message);
-}
-
-fn post_wide_string(hwnd: HWND, msg: u32, s: &str) {
-    let boxed: Box<Vec<u16>> = Box::new(to_wide(s));
-    let raw = Box::into_raw(boxed);
-
-    let result = unsafe { PostMessageW(Some(hwnd), msg, WPARAM(0), LPARAM(raw as isize)) };
-    if result.is_err() {
-        let _ = unsafe { Box::from_raw(raw) };
-        tracing::warn!("PostMessageW failed for msg {msg:#x}");
-    }
+    job_data.progress.send(ProgressEvent::FileName(filename));
 }
 
 #[cfg(test)]
