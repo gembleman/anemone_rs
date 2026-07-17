@@ -1,9 +1,11 @@
 mod cache;
 mod color;
+mod composition;
 mod outline_text_renderer;
 mod renderer;
 mod text;
 
+pub use composition::CompositionRenderer;
 pub use renderer::D2DRenderer;
 
 #[derive(Clone, Copy)]

@@ -1,9 +1,6 @@
 #![cfg(windows)]
 
 #[allow(dead_code)]
-#[path = "../src/d2d_composition.rs"]
-mod d2d_composition;
-#[allow(dead_code)]
 #[path = "../benchmark/bench.rs"]
 mod bench;
 
@@ -34,8 +31,7 @@ mod window {
 mod d2d;
 
 use bench::{BenchAccumulator, paint_bench_iters};
-use d2d::{D2DRenderer, TextBox};
-use d2d_composition::CompositionRenderer;
+use d2d::{CompositionRenderer, D2DRenderer, TextBox};
 use std::cell::RefCell;
 use window::TextRenderStyle;
 use windows::{
