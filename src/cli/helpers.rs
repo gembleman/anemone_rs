@@ -1,12 +1,3 @@
-pub(super) fn get_value(args: &[String], i: &mut usize, name: &str) -> Result<String, String> {
-    let next = args
-        .get(*i + 1)
-        .cloned()
-        .ok_or_else(|| format!("{name} 뒤에 값이 필요합니다."))?;
-    *i += 2;
-    Ok(next)
-}
-
 pub(super) enum JsonVal<'a> {
     Str(&'a str),
     Bool(bool),
