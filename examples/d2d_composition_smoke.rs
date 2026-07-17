@@ -30,7 +30,7 @@ mod window {
     }
 }
 #[allow(dead_code)]
-#[path = "../src/d2d.rs"]
+#[path = "../src/d2d/mod.rs"]
 mod d2d;
 
 use bench::{BenchAccumulator, paint_bench_iters};

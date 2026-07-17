@@ -1,0 +1,214 @@
+use std::sync::Arc;
+
+use crate::window::TextRenderStyle;
+use windows::Win32::Graphics::{Direct2D::*, DirectWrite::*};
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub(super) struct TextLayoutKey {
+    pub(super) text: Arc<str>,
+    pub(super) font_face: Arc<str>,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) max_width_bits: u32,
+    pub(super) max_height_bits: u32,
+}
+
+pub(super) struct LayoutKeyRef<'a> {
+    pub(super) text: &'a str,
+    pub(super) font_face: &'a str,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) max_width_bits: u32,
+    pub(super) max_height_bits: u32,
+}
+
+impl<'a> LayoutKeyRef<'a> {
+    pub(super) fn from_style(
+        text: &'a str,
+        style: &'a TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Self {
+        Self {
+            text,
+            font_face: &style.font_face,
+            font_size: style.font_size,
+            font_style: style.font_style,
+            max_width_bits: max_width.to_bits(),
+            max_height_bits: max_height.to_bits(),
+        }
+    }
+
+    pub(super) fn matches(&self, key: &TextLayoutKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.max_width_bits == key.max_width_bits
+            && self.max_height_bits == key.max_height_bits
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
+    pub(super) fn to_owned(&self) -> TextLayoutKey {
+        TextLayoutKey {
+            text: Arc::from(self.text),
+            font_face: Arc::from(self.font_face),
+            font_size: self.font_size,
+            font_style: self.font_style,
+            max_width_bits: self.max_width_bits,
+            max_height_bits: self.max_height_bits,
+        }
+    }
+}
+
+pub(super) struct TextLayoutCache {
+    pub(super) key: TextLayoutKey,
+    pub(super) layout: IDWriteTextLayout,
+    pub(super) outline: Option<ID2D1PathGeometry>,
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub(super) struct OutlineBitmapKey {
+    pub(super) text: Arc<str>,
+    pub(super) font_face: Arc<str>,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) max_width_bits: u32,
+    pub(super) max_height_bits: u32,
+    pub(super) outline1_size: i32,
+    pub(super) outline1_color: u32,
+    pub(super) outline2_size: i32,
+    pub(super) outline2_color: u32,
+    pub(super) shadow_enabled: bool,
+    pub(super) shadow_color: u32,
+    pub(super) shadow_offset_x: i32,
+    pub(super) shadow_offset_y: i32,
+}
+
+pub(super) struct OutlineBitmapKeyRef<'a> {
+    pub(super) text: &'a str,
+    pub(super) font_face: &'a str,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) max_width_bits: u32,
+    pub(super) max_height_bits: u32,
+    pub(super) outline1_size: i32,
+    pub(super) outline1_color: u32,
+    pub(super) outline2_size: i32,
+    pub(super) outline2_color: u32,
+    pub(super) shadow_enabled: bool,
+    pub(super) shadow_color: u32,
+    pub(super) shadow_offset_x: i32,
+    pub(super) shadow_offset_y: i32,
+}
+
+impl<'a> OutlineBitmapKeyRef<'a> {
+    pub(super) fn from_style(
+        text: &'a str,
+        style: &'a TextRenderStyle,
+        max_width: f32,
+        max_height: f32,
+    ) -> Self {
+        Self {
+            text,
+            font_face: &style.font_face,
+            font_size: style.font_size,
+            font_style: style.font_style,
+            max_width_bits: max_width.to_bits(),
+            max_height_bits: max_height.to_bits(),
+            outline1_size: style.outline1_size,
+            outline1_color: style.outline1_color,
+            outline2_size: style.outline2_size,
+            outline2_color: style.outline2_color,
+            shadow_enabled: style.shadow_enabled,
+            shadow_color: style.shadow_color,
+            shadow_offset_x: style.shadow_offset_x,
+            shadow_offset_y: style.shadow_offset_y,
+        }
+    }
+
+    pub(super) fn matches(&self, key: &OutlineBitmapKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.max_width_bits == key.max_width_bits
+            && self.max_height_bits == key.max_height_bits
+            && self.outline1_size == key.outline1_size
+            && self.outline1_color == key.outline1_color
+            && self.outline2_size == key.outline2_size
+            && self.outline2_color == key.outline2_color
+            && self.shadow_enabled == key.shadow_enabled
+            && self.shadow_color == key.shadow_color
+            && self.shadow_offset_x == key.shadow_offset_x
+            && self.shadow_offset_y == key.shadow_offset_y
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
+    pub(super) fn to_owned(&self) -> OutlineBitmapKey {
+        OutlineBitmapKey {
+            text: Arc::from(self.text),
+            font_face: Arc::from(self.font_face),
+            font_size: self.font_size,
+            font_style: self.font_style,
+            max_width_bits: self.max_width_bits,
+            max_height_bits: self.max_height_bits,
+            outline1_size: self.outline1_size,
+            outline1_color: self.outline1_color,
+            outline2_size: self.outline2_size,
+            outline2_color: self.outline2_color,
+            shadow_enabled: self.shadow_enabled,
+            shadow_color: self.shadow_color,
+            shadow_offset_x: self.shadow_offset_x,
+            shadow_offset_y: self.shadow_offset_y,
+        }
+    }
+}
+
+pub(super) struct OutlineBitmap {
+    pub(super) key: OutlineBitmapKey,
+    pub(super) bitmap: ID2D1Bitmap,
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) pad_left: f32,
+    pub(super) pad_top: f32,
+}
+
+pub(super) struct MissTracker {
+    pub(super) ring: u16,
+    pub(super) filled: u8,
+    pub(super) threshold: u8,
+    pub(super) last_key: Option<OutlineBitmapKey>,
+}
+
+impl MissTracker {
+    const WINDOW: u8 = 8;
+    const DEFAULT_THRESHOLD: u8 = 5;
+    const RING_MASK: u16 = (1u16 << Self::WINDOW) - 1;
+
+    pub(super) fn new() -> Self {
+        Self {
+            ring: 0,
+            filled: 0,
+            threshold: Self::resolve_threshold(),
+            last_key: None,
+        }
+    }
+
+    pub(super) fn resolve_threshold() -> u8 {
+        std::env::var("ANEMONE_MISS_THRESHOLD")
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok())
+            .filter(|&v| (1..=Self::WINDOW).contains(&v))
+            .unwrap_or(Self::DEFAULT_THRESHOLD)
+    }
+
+    pub(super) fn record(&mut self, miss: bool) {
+        self.ring = ((self.ring << 1) & Self::RING_MASK) | (miss as u16);
+        if self.filled < Self::WINDOW {
+            self.filled += 1;
+        }
+    }
+
+    pub(super) fn is_overloaded(&self) -> bool {
+        self.filled >= Self::WINDOW && self.ring.count_ones() as u8 >= self.threshold
+    }
+}
