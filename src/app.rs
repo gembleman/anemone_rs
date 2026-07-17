@@ -42,6 +42,14 @@ const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
 const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
 const WINDOW_TITLE: PCWSTR = w!("아네모네");
 
+fn should_translate_clipboard_text(
+    text: &str,
+    auto_detect: bool,
+    source_lang: isolang::Language,
+) -> bool {
+    !auto_detect || crate::translation::is_source_language(text, source_lang)
+}
+
 pub struct App {
     hwnd: HWND,
     width: i32,
@@ -778,23 +786,11 @@ impl App {
 
     fn process_clipboard_text_async(&mut self, text: &str) {
         let config = self.config.borrow();
-
-        if !config.translation.auto_detect {
-            drop(config);
-            self.current_text = text.to_string();
-            if let Err(e) = self.paint() {
-                tracing::warn!("paint failed after clipboard text: {e}");
-            }
-
-            let entry = LogEntry::new(text.to_string());
-            add_to_backlog(entry);
-            return;
-        }
-
+        let auto_detect = config.translation.auto_detect;
         let source_lang = config.translation.get_source_language();
         drop(config);
 
-        if !crate::translation::is_source_language(text, source_lang) {
+        if !should_translate_clipboard_text(text, auto_detect, source_lang) {
             self.current_text = text.to_string();
             if let Err(e) = self.paint() {
                 tracing::warn!("paint failed after non-source text: {e}");
@@ -1134,5 +1130,20 @@ impl App {
         }
 
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_translate_clipboard_text;
+    use isolang::Language;
+
+    #[test]
+    fn clipboard_translation_skips_detection_when_auto_detect_is_disabled() {
+        assert!(should_translate_clipboard_text(
+            "언어 감지 결과와 관계없이 번역",
+            false,
+            Language::Jpn,
+        ));
     }
 }
