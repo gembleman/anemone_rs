@@ -1,5 +1,9 @@
+use std::collections::VecDeque;
 use std::io::Write;
 use std::path::Path;
+
+pub const MAX_BACKLOG_ENTRIES: usize = 1_000;
+pub const MAX_BACKLOG_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextKind {
@@ -46,7 +50,8 @@ impl LogEntry {
 
 #[derive(Default)]
 pub struct BacklogStore {
-    entries: Vec<LogEntry>,
+    entries: VecDeque<LogEntry>,
+    text_bytes: usize,
 }
 
 impl BacklogStore {
@@ -54,12 +59,27 @@ impl BacklogStore {
         Self::default()
     }
 
-    pub fn push(&mut self, entry: LogEntry) {
-        self.entries.push(entry);
+    pub(crate) fn push(&mut self, entry: LogEntry) -> bool {
+        self.text_bytes = self.text_bytes.saturating_add(entry_text_bytes(&entry));
+        self.entries.push_back(entry);
+
+        let mut evicted = false;
+        while self.entries.len() > MAX_BACKLOG_ENTRIES
+            || (self.text_bytes > MAX_BACKLOG_TEXT_BYTES && self.entries.len() > 1)
+        {
+            let removed = self
+                .entries
+                .pop_front()
+                .expect("backlog limit requires at least one removable entry");
+            self.text_bytes = self.text_bytes.saturating_sub(entry_text_bytes(&removed));
+            evicted = true;
+        }
+        evicted
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.text_bytes = 0;
     }
 
     pub fn render(&self, filter: BacklogFilter, add_linefeed: bool) -> Vec<StyledText> {
@@ -107,6 +127,15 @@ impl BacklogStore {
         }
         content
     }
+}
+
+fn entry_text_bytes(entry: &LogEntry) -> usize {
+    entry
+        .name
+        .as_ref()
+        .map_or(0, String::len)
+        .saturating_add(entry.original.len())
+        .saturating_add(entry.translation.as_ref().map_or(0, String::len))
 }
 
 #[derive(Debug, thiserror::Error)]
