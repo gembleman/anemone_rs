@@ -13,10 +13,50 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use super::{
     TextBox,
-    cache::{OutlineBitmap, OutlineBitmapKey, OutlineBitmapKeyRef},
+    cache::{EffectiveOutlineStyle, OutlineBitmap, OutlineBitmapKey, OutlineBitmapKeyRef},
     color::argb_to_color_f,
     renderer::D2DRenderer,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OutlineBitmapBounds {
+    width: f32,
+    height: f32,
+    layout_origin_x: f32,
+    layout_origin_y: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_outline_bitmap_bounds(
+    layout_width: f32,
+    layout_height: f32,
+    overhang: DWRITE_OVERHANG_METRICS,
+    outline_total: f32,
+    shadow_dx: f32,
+    shadow_dy: f32,
+) -> OutlineBitmapBounds {
+    let effect_left = outline_total + (-shadow_dx).max(0.0);
+    let effect_top = outline_total + (-shadow_dy).max(0.0);
+    let effect_right = outline_total + shadow_dx.max(0.0);
+    let effect_bottom = outline_total + shadow_dy.max(0.0);
+    let overhang_left = overhang.left.max(0.0);
+    let overhang_top = overhang.top.max(0.0);
+    let overhang_right = overhang.right.max(0.0);
+    let overhang_bottom = overhang.bottom.max(0.0);
+    let layout_origin_x = effect_left + overhang_left;
+    let layout_origin_y = effect_top + overhang_top;
+
+    OutlineBitmapBounds {
+        width: (layout_origin_x + layout_width.max(0.0) + overhang_right + effect_right)
+            .ceil()
+            .max(1.0),
+        height: (layout_origin_y + layout_height.max(0.0) + overhang_bottom + effect_bottom)
+            .ceil()
+            .max(1.0),
+        layout_origin_x,
+        layout_origin_y,
+    }
+}
 
 impl D2DRenderer {
     pub fn draw_text(
@@ -32,10 +72,9 @@ impl D2DRenderer {
             max_width,
             max_height,
         } = bbox;
-        let outline_total = style.outline1_size + style.outline2_size;
-        let has_shadow =
-            style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
-        let has_outline = outline_total > 0;
+        let effects = EffectiveOutlineStyle::from_style(style);
+        let has_shadow = effects.has_shadow;
+        let has_outline = effects.outline_total > 0;
 
         if !has_outline && !has_shadow {
             let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
@@ -123,18 +162,18 @@ impl D2DRenderer {
             max_width,
             max_height,
         } = bbox;
-        let outline_total = (style.outline1_size + style.outline2_size).max(0);
-        let has_shadow =
-            style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0);
+        let effects = EffectiveOutlineStyle::from_style(style);
+        let outline_total = effects.outline_total;
+        let has_shadow = effects.has_shadow;
 
         let _ = self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
         let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
 
         unsafe {
             if has_shadow {
-                let sx = x + style.shadow_offset_x as f32;
-                let sy = y + style.shadow_offset_y as f32;
-                let shadow_brush = self.get_or_create_brush(target, style.shadow_color)?;
+                let sx = x + effects.shadow_offset_x as f32;
+                let sy = y + effects.shadow_offset_y as f32;
+                let shadow_brush = self.get_or_create_brush(target, effects.shadow_color)?;
                 if outline_total > 0 {
                     self.stroke_fill_outline_at(target, sx, sy, outline_total, &shadow_brush);
                 }
@@ -146,14 +185,14 @@ impl D2DRenderer {
                 );
             }
 
-            if style.outline2_size > 0 && outline_total > 0 {
-                let brush = self.get_or_create_brush(target, style.outline2_color)?;
+            if effects.outline2_size > 0 && outline_total > 0 {
+                let brush = self.get_or_create_brush(target, effects.outline2_color)?;
                 self.stroke_fill_outline_at(target, x, y, outline_total, &brush);
             }
 
-            if style.outline1_size > 0 {
-                let brush = self.get_or_create_brush(target, style.outline1_color)?;
-                self.stroke_fill_outline_at(target, x, y, style.outline1_size, &brush);
+            if effects.outline1_size > 0 {
+                let brush = self.get_or_create_brush(target, effects.outline1_color)?;
+                self.stroke_fill_outline_at(target, x, y, effects.outline1_size, &brush);
             }
 
             let text_brush = self.get_or_create_brush(target, style.color)?;
@@ -233,28 +272,28 @@ impl D2DRenderer {
         max_height: f32,
         key: OutlineBitmapKey,
     ) -> Result<(OutlineBitmap, IDWriteTextLayout)> {
-        let outline_total = (style.outline1_size + style.outline2_size).max(0) as f32;
-        let (shadow_dx, shadow_dy) =
-            if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
-                (style.shadow_offset_x as f32, style.shadow_offset_y as f32)
-            } else {
-                (0.0, 0.0)
-            };
-        let pad_left = outline_total + (-shadow_dx).max(0.0);
-        let pad_top = outline_total + (-shadow_dy).max(0.0);
-        let pad_right = outline_total + shadow_dx.max(0.0);
-        let pad_bot = outline_total + shadow_dy.max(0.0);
-
+        let effects = EffectiveOutlineStyle::from_style(style);
+        let outline_total = effects.outline_total as f32;
+        let shadow_dx = effects.shadow_offset_x as f32;
+        let shadow_dy = effects.shadow_offset_y as f32;
         let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
         let mut tm = DWRITE_TEXT_METRICS::default();
-        unsafe {
+        let overhang = unsafe {
             layout.GetMetrics(&mut tm)?;
-        }
-        let text_w = tm.widthIncludingTrailingWhitespace.max(0.0);
-        let text_h = tm.height.max(0.0);
-
-        let bm_w = (pad_left + text_w + pad_right).ceil().max(1.0);
-        let bm_h = (pad_top + text_h + pad_bot).ceil().max(1.0);
+            layout.GetOverhangMetrics()?
+        };
+        let bounds = compute_outline_bitmap_bounds(
+            tm.layoutWidth,
+            tm.layoutHeight,
+            overhang,
+            outline_total,
+            shadow_dx,
+            shadow_dy,
+        );
+        let bm_w = bounds.width;
+        let bm_h = bounds.height;
+        let pad_left = bounds.layout_origin_x;
+        let pad_top = bounds.layout_origin_y;
 
         unsafe {
             let size = D2D_SIZE_F {
@@ -276,11 +315,11 @@ impl D2DRenderer {
             let origin_x = pad_left;
             let origin_y = pad_top;
 
-            if style.shadow_enabled && (style.shadow_offset_x != 0 || style.shadow_offset_y != 0) {
+            if effects.has_shadow {
                 let sx = origin_x + shadow_dx;
                 let sy = origin_y + shadow_dy;
                 let shadow_brush =
-                    inner_rt.CreateSolidColorBrush(&argb_to_color_f(style.shadow_color), None)?;
+                    inner_rt.CreateSolidColorBrush(&argb_to_color_f(effects.shadow_color), None)?;
 
                 if outline_total > 0.0 {
                     self.draw_outline_only(
@@ -303,9 +342,9 @@ impl D2DRenderer {
                 );
             }
 
-            if style.outline2_size > 0 && outline_total > 0.0 {
-                let brush =
-                    inner_rt.CreateSolidColorBrush(&argb_to_color_f(style.outline2_color), None)?;
+            if effects.outline2_size > 0 && outline_total > 0.0 {
+                let brush = inner_rt
+                    .CreateSolidColorBrush(&argb_to_color_f(effects.outline2_color), None)?;
                 self.draw_outline_only(
                     inner_rt,
                     text,
@@ -319,9 +358,9 @@ impl D2DRenderer {
                 )?;
             }
 
-            if style.outline1_size > 0 {
-                let brush =
-                    inner_rt.CreateSolidColorBrush(&argb_to_color_f(style.outline1_color), None)?;
+            if effects.outline1_size > 0 {
+                let brush = inner_rt
+                    .CreateSolidColorBrush(&argb_to_color_f(effects.outline1_color), None)?;
                 self.draw_outline_only(
                     inner_rt,
                     text,
@@ -330,7 +369,7 @@ impl D2DRenderer {
                     max_height,
                     origin_x,
                     origin_y,
-                    style.outline1_size,
+                    effects.outline1_size,
                     &brush,
                 )?;
             }
@@ -441,3 +480,7 @@ impl D2DRenderer {
         Ok(rects)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/d2d/text.rs"]
+mod tests;

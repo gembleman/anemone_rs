@@ -32,6 +32,7 @@ mod window_proc;
 const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
 const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
 const WINDOW_TITLE: PCWSTR = w!("아네모네");
+pub(super) const COMPOSITION_RETRY_TIMER: usize = 0xD2D0;
 
 pub struct App {
     hwnd: HWND,
@@ -47,6 +48,8 @@ pub struct App {
     magnetic: Option<MagneticManager>,
     d2d_renderer: Option<D2DRenderer>,
     composition: Option<CompositionRenderer>,
+    composition_init_failures: u32,
+    composition_retry_scheduled: bool,
     hit_region: Vec<RECT>,
 }
 

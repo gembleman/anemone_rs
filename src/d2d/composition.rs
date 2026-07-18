@@ -14,6 +14,13 @@ use windows::{
     core::*,
 };
 
+#[must_use]
+pub enum WaitOutcome {
+    Ready,
+    Timeout,
+    Failed(Error),
+}
+
 pub struct CompositionRenderer {
     _d3d_device: ID3D11Device,
     d2d_context: ID2D1DeviceContext,
@@ -49,19 +56,29 @@ impl Drop for HandleGuard {
 impl CompositionRenderer {
     pub fn new(hwnd: HWND, d2d_factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
-            let mut d3d_device: Option<ID3D11Device> = None;
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut d3d_device),
-                None,
-                None,
-            )?;
-            let d3d_device = d3d_device.ok_or_else(|| Error::from_hresult(E_FAIL))?;
+            let d3d_device = match create_d3d_device(D3D_DRIVER_TYPE_HARDWARE) {
+                Ok(device) => device,
+                Err(hardware_error) => {
+                    tracing::warn!(
+                        "D3D11 hardware device creation failed ({hardware_error}); trying WARP"
+                    );
+                    match create_d3d_device(D3D_DRIVER_TYPE_WARP) {
+                        Ok(device) => {
+                            tracing::warn!("D3D11 WARP renderer is active");
+                            device
+                        }
+                        Err(warp_error) => {
+                            return Err(Error::new(
+                                warp_error.code(),
+                                format!(
+                                    "D3D11 device creation failed: hardware={hardware_error}; \
+                                     WARP={warp_error}"
+                                ),
+                            ));
+                        }
+                    }
+                }
+            };
 
             let dxgi_device: IDXGIDevice = d3d_device.cast()?;
             let dxgi_adapter: IDXGIAdapter = dxgi_device.GetAdapter()?;
@@ -129,8 +146,17 @@ impl CompositionRenderer {
         }
     }
 
-    pub fn wait_for_back_buffer(&self, timeout_ms: u32) -> bool {
-        unsafe { WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false).0 == 0 }
+    pub fn wait_for_back_buffer(&self, timeout_ms: u32) -> WaitOutcome {
+        let result = unsafe { WaitForSingleObjectEx(self.frame_latency_handle, timeout_ms, false) };
+        match result {
+            WAIT_OBJECT_0 => WaitOutcome::Ready,
+            WAIT_TIMEOUT => WaitOutcome::Timeout,
+            WAIT_FAILED => WaitOutcome::Failed(Error::from_thread()),
+            _ => WaitOutcome::Failed(Error::new(
+                E_UNEXPECTED,
+                format!("unexpected frame wait result: 0x{:08X}", result.0),
+            )),
+        }
     }
 
     pub fn begin_draw(&self) -> &ID2D1DeviceContext {
@@ -184,6 +210,24 @@ impl CompositionRenderer {
     pub fn commit(&self) -> Result<()> {
         unsafe { self.dcomp_device.Commit() }
     }
+}
+
+unsafe fn create_d3d_device(driver_type: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+    let mut device = None;
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            driver_type,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    device.ok_or_else(|| Error::from_hresult(E_FAIL))
 }
 
 impl Drop for CompositionRenderer {
