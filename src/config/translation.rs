@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::LlmConfig;
+use super::{CustomApiConfig, LlmConfig};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TranslationConfig {
@@ -34,6 +34,8 @@ pub struct TranslationConfig {
     pub papago_client_secret: String,
     #[serde(default)]
     pub llm: LlmConfig,
+    #[serde(default)]
+    pub custom: CustomApiConfig,
 }
 
 fn default_engine() -> String {
@@ -178,6 +180,7 @@ impl Default for TranslationConfig {
             papago_client_id: String::new(),
             papago_client_secret: String::new(),
             llm: LlmConfig::default(),
+            custom: CustomApiConfig::default(),
         }
     }
 }

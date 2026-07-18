@@ -36,6 +36,7 @@ pub(super) enum EngineGroup {
     DeepL = 1,
     Papago = 2,
     Llm = 3,
+    Custom = 4,
 }
 
 pub(super) fn repeat_mode_label(mode: u8) -> String {
@@ -83,7 +84,7 @@ pub struct SettingsDialog {
     scroll_pos: i32,
     scroll_max: i32,
     pending_disk_save: Cell<bool>,
-    pub(super) engine_controls: [Vec<HWND>; 4],
+    pub(super) engine_controls: [Vec<HWND>; 5],
 }
 
 define_dialog_instance!(SETTINGS_INSTANCE: SettingsDialog);
@@ -131,7 +132,7 @@ unsafe extern "system" fn settings_dialog_proc(
                 scroll_pos: 0,
                 scroll_max: 0,
                 pending_disk_save: Cell::new(false),
-                engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+                engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             }));
             SETTINGS_INSTANCE.with(|slot| {
                 *slot.borrow_mut() = Some(dialog.clone());
@@ -426,7 +427,7 @@ impl SettingsDialog {
         let target_height = match tab {
             TAB_APPEARANCE => 505,
             TAB_DISPLAY => 305,
-            TAB_TRANSLATION => 865,
+            TAB_TRANSLATION => 1180,
             _ => 505,
         };
         unsafe {
@@ -632,6 +633,7 @@ impl SettingsDialog {
             TranslationEngine::DeepL => EngineGroup::DeepL as usize,
             TranslationEngine::Papago => EngineGroup::Papago as usize,
             TranslationEngine::Llm => EngineGroup::Llm as usize,
+            TranslationEngine::Custom => EngineGroup::Custom as usize,
             TranslationEngine::Google => usize::MAX,
         };
         unsafe {

@@ -10,6 +10,7 @@ use crate::constants::MAX_RESPONSE_STORAGE;
 use thiserror::Error;
 use tokio::sync::{Semaphore, watch};
 
+use super::custom::CustomApiCallParams;
 use super::llm::{LlmCallParams, LlmProvider};
 use super::{Language, TranslationEngine, TranslationError, TranslationResult};
 
@@ -39,6 +40,7 @@ pub enum EngineCredentials {
         client_secret: String,
     },
     Llm(LlmCallParams),
+    Custom(CustomApiCallParams),
 }
 
 impl std::fmt::Debug for EngineCredentials {
@@ -56,6 +58,7 @@ impl std::fmt::Debug for EngineCredentials {
                 .field("provider", &parameters.provider)
                 .field("model", &parameters.effective_model())
                 .finish(),
+            Self::Custom(_) => formatter.write_str("Custom(<redacted>)"),
         }
     }
 }
@@ -670,6 +673,20 @@ impl TranslationDispatch {
                     super::llm::usage::record(req.text.len(), output.len());
                 }
                 result
+            }
+            TranslationEngine::Custom => {
+                let params = match &req.credentials {
+                    EngineCredentials::Custom(params) => params,
+                    _ => return Err(TranslationError::EngineNotInitialized("Custom API")),
+                };
+                super::custom::translate_async_with_client(
+                    client,
+                    &req.text,
+                    req.source_lang,
+                    req.target_lang,
+                    params,
+                )
+                .await
             }
         }
     }

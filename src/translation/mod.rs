@@ -1,3 +1,4 @@
+pub mod custom;
 pub mod deepl;
 mod error;
 mod eztrans;
