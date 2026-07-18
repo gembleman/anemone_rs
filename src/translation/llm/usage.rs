@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
+use time::{Date, OffsetDateTime};
 
 const DAILY_CALL_WARN_THRESHOLD: u32 = 500;
 
@@ -38,13 +39,35 @@ fn lock() -> &'static Mutex<UsageFile> {
     })
 }
 
-fn today_key() -> String {
-    use windows::Win32::System::SystemInformation::GetLocalTime;
-    let st = unsafe { GetLocalTime() };
-    if st.wYear == 0 {
-        return "1970-01-01".to_string();
+trait DateProvider {
+    fn today(&self) -> Date;
+}
+
+struct SystemDateProvider;
+
+impl DateProvider for SystemDateProvider {
+    fn today(&self) -> Date {
+        match OffsetDateTime::now_local() {
+            Ok(now) => now.date(),
+            Err(error) => {
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if !WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!("로컬 날짜 확인 실패, UTC 날짜 사용: {error}");
+                }
+                OffsetDateTime::now_utc().date()
+            }
+        }
     }
-    format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
+}
+
+fn today_key(provider: &impl DateProvider) -> String {
+    let date = provider.today();
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
 }
 
 fn prune(file: &mut UsageFile) {
@@ -71,35 +94,54 @@ fn save_to_path(file: &UsageFile, path: &std::path::Path) -> Result<(), String> 
     crate::fs_util::atomic_write(path, serialized.as_bytes()).map_err(|error| error.to_string())
 }
 
+struct RecordOutcome {
+    key: String,
+    calls: u32,
+    threshold_crossed: bool,
+}
+
+fn apply_record(
+    file: &mut UsageFile,
+    provider: &impl DateProvider,
+    input_bytes: usize,
+    output_bytes: usize,
+) -> RecordOutcome {
+    let key = today_key(provider);
+    let entry = file.days.entry(key.clone()).or_default();
+    let prev_calls = entry.calls;
+    entry.calls = entry.calls.saturating_add(1);
+    entry.input_bytes = entry.input_bytes.saturating_add(input_bytes as u64);
+    entry.output_bytes = entry.output_bytes.saturating_add(output_bytes as u64);
+    let outcome = RecordOutcome {
+        key,
+        calls: entry.calls,
+        threshold_crossed: prev_calls < DAILY_CALL_WARN_THRESHOLD
+            && entry.calls >= DAILY_CALL_WARN_THRESHOLD,
+    };
+    prune(file);
+    outcome
+}
+
 pub fn record(input_bytes: usize, output_bytes: usize) {
-    let key = today_key();
-    let (today_calls, threshold_crossed) = {
+    let outcome = {
         let mut g = match lock().lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
-        let entry = g.days.entry(key.clone()).or_default();
-        let prev_calls = entry.calls;
-        entry.calls = entry.calls.saturating_add(1);
-        entry.input_bytes = entry.input_bytes.saturating_add(input_bytes as u64);
-        entry.output_bytes = entry.output_bytes.saturating_add(output_bytes as u64);
-        let crossed =
-            prev_calls < DAILY_CALL_WARN_THRESHOLD && entry.calls >= DAILY_CALL_WARN_THRESHOLD;
-        let calls = entry.calls;
-        prune(&mut g);
+        let outcome = apply_record(&mut g, &SystemDateProvider, input_bytes, output_bytes);
         save_locked(&g);
-        (calls, crossed)
+        outcome
     };
 
-    if threshold_crossed {
+    if outcome.threshold_crossed {
         static WARNED: AtomicBool = AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 "LLM 일일 호출 수 임계({}) 초과 — 오늘({}) 현재 {} 회. \
                  비용 폭주에 주의. llm_usage.json 확인.",
                 DAILY_CALL_WARN_THRESHOLD,
-                key,
-                today_calls,
+                outcome.key,
+                outcome.calls,
             );
         }
     }
@@ -108,6 +150,56 @@ pub fn record(input_bytes: usize, output_bytes: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FixedDate(Date);
+
+    impl DateProvider for FixedDate {
+        fn today(&self) -> Date {
+            self.0
+        }
+    }
+
+    fn date(year: i32, month: time::Month, day: u8) -> Date {
+        Date::from_calendar_date(year, month, day).unwrap()
+    }
+
+    #[test]
+    fn injected_local_date_changes_the_bucket_at_midnight() {
+        let mut file = UsageFile::default();
+        apply_record(
+            &mut file,
+            &FixedDate(date(2026, time::Month::July, 18)),
+            10,
+            20,
+        );
+        apply_record(
+            &mut file,
+            &FixedDate(date(2026, time::Month::July, 19)),
+            30,
+            40,
+        );
+
+        assert_eq!(file.days["2026-07-18"].calls, 1);
+        assert_eq!(file.days["2026-07-19"].calls, 1);
+        assert_eq!(file.days["2026-07-19"].input_bytes, 30);
+    }
+
+    #[test]
+    fn retention_keeps_the_newest_thirty_injected_dates() {
+        let mut file = UsageFile::default();
+        for day in 1u8..=31 {
+            apply_record(
+                &mut file,
+                &FixedDate(date(2026, time::Month::January, day)),
+                1,
+                1,
+            );
+        }
+
+        assert_eq!(file.days.len(), RETAIN_DAYS);
+        assert!(!file.days.contains_key("2026-01-01"));
+        assert!(file.days.contains_key("2026-01-31"));
+    }
 
     #[test]
     fn usage_file_is_replaced_atomically_with_valid_json() {

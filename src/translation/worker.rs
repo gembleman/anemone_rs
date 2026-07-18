@@ -1,18 +1,14 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use crate::constants::MAX_RESPONSE_STORAGE;
 use thiserror::Error;
 use tokio::sync::{Semaphore, watch};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
-use crate::constants::{MAX_RESPONSE_STORAGE, WM_TRANSLATION_COMPLETE};
 
 use super::llm::{LlmCallParams, LlmProvider};
 use super::{Language, TranslationEngine, TranslationError, TranslationResult};
@@ -79,8 +75,25 @@ pub struct TranslationResponse {
     pub result: TranslationResult,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TargetId(usize);
+
+impl TargetId {
+    pub(crate) const fn new(raw: usize) -> Self {
+        Self(raw)
+    }
+
+    pub(crate) const fn get(self) -> usize {
+        self.0
+    }
+}
+
+pub(crate) trait CompletionNotifier: Send + Sync {
+    fn notify(&self, target: TargetId, request_id: u64) -> Result<(), String>;
+}
+
 struct DispatchJob {
-    hwnd_raw: usize,
+    target: TargetId,
     req: TranslationRequest,
     route: Arc<RouteSlot>,
     cancellation: watch::Receiver<u64>,
@@ -119,7 +132,7 @@ struct DispatchState {
 
 struct PendingEntry {
     req_id: u64,
-    hwnd_raw: usize,
+    target: TargetId,
     response: TranslationResponse,
 }
 
@@ -155,50 +168,53 @@ impl DispatchState {
         self.pending.remove(idx).map(|e| e.response)
     }
 
-    #[cfg(not(test))]
     fn drop_response(&mut self, req_id: u64) {
         self.pending.retain(|entry| entry.req_id != req_id);
     }
 
-    fn drop_hwnd(&mut self, hwnd_raw: usize) {
-        self.pending.retain(|e| e.hwnd_raw != hwnd_raw);
+    fn drop_target(&mut self, target: TargetId) {
+        self.pending.retain(|entry| entry.target != target);
     }
 }
 
 struct DispatchShared {
     state: Mutex<DispatchState>,
     routes: Mutex<HashMap<usize, Arc<RouteSlot>>>,
+    notifier: Arc<dyn CompletionNotifier>,
 }
 
 impl DispatchShared {
-    fn new() -> Self {
+    fn new(notifier: Arc<dyn CompletionNotifier>) -> Self {
         Self {
             state: Mutex::new(DispatchState::new()),
             routes: Mutex::new(HashMap::new()),
+            notifier,
         }
     }
 
-    fn route(&self, hwnd_raw: usize) -> Arc<RouteSlot> {
+    fn route(&self, target: TargetId) -> Arc<RouteSlot> {
         let mut routes = self.routes.lock().expect("routes poisoned");
         routes
-            .entry(hwnd_raw)
+            .entry(target.get())
             .or_insert_with(|| Arc::new(RouteSlot::new()))
             .clone()
     }
 
     #[cfg(test)]
-    fn latest_atomic_lookup(&self, hwnd_raw: usize) -> Option<Arc<AtomicU64>> {
+    fn latest_atomic_lookup(&self, target: TargetId) -> Option<Arc<AtomicU64>> {
         let routes = self.routes.lock().expect("routes poisoned");
-        routes.get(&hwnd_raw).map(|route| route.latest_id.clone())
+        routes
+            .get(&target.get())
+            .map(|route| route.latest_id.clone())
     }
 
-    fn unregister(&self, hwnd_raw: usize) {
+    fn unregister(&self, target: TargetId) {
         let mut routes = self.routes.lock().expect("routes poisoned");
-        if let Some(route) = routes.remove(&hwnd_raw) {
+        if let Some(route) = routes.remove(&target.get()) {
             route.cancel();
         }
         let mut state = self.state.lock().expect("dispatch state poisoned");
-        state.drop_hwnd(hwnd_raw);
+        state.drop_target(target);
     }
 }
 
@@ -208,34 +224,10 @@ pub struct TranslationDispatch {
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
-static DISPATCH: OnceLock<TranslationDispatch> = OnceLock::new();
-
-pub fn dispatch() -> &'static TranslationDispatch {
-    DISPATCH.get_or_init(TranslationDispatch::spawn)
-}
-
-pub fn take_response(req_id: u64) -> Option<TranslationResponse> {
-    dispatch().take_response(req_id)
-}
-
-pub fn unregister_hwnd(hwnd: HWND) {
-    dispatch().unregister_hwnd(hwnd);
-}
-
-pub fn cancel(hwnd: HWND) {
-    dispatch().cancel(hwnd);
-}
-
-pub fn shutdown() {
-    if let Some(d) = DISPATCH.get() {
-        d.shutdown();
-    }
-}
-
 impl TranslationDispatch {
-    fn spawn() -> Self {
+    pub(crate) fn spawn(notifier: Arc<dyn CompletionNotifier>) -> Self {
         let (tx, rx) = mpsc::channel::<DispatchJob>();
-        let shared = Arc::new(DispatchShared::new());
+        let shared = Arc::new(DispatchShared::new(notifier));
         let worker_shared = shared.clone();
 
         let handle = thread::spawn(move || {
@@ -249,7 +241,7 @@ impl TranslationDispatch {
         }
     }
 
-    fn shutdown(&self) {
+    pub(crate) fn shutdown(&self) {
         {
             let mut s = self.sender.lock().expect("dispatch sender poisoned");
             *s = None;
@@ -274,26 +266,25 @@ impl TranslationDispatch {
         }
     }
 
-    pub fn request(
+    pub(crate) fn request(
         &self,
-        hwnd: HWND,
+        target: TargetId,
         mut req: TranslationRequest,
     ) -> Result<u64, TranslationRequestError> {
-        let hwnd_raw = hwnd.0 as usize;
         let id = {
             let mut st = self.shared.state.lock().expect("dispatch state poisoned");
             st.assign_id()
         };
         req.id = id;
 
-        let route = self.shared.route(hwnd_raw);
+        let route = self.shared.route(target);
         let cancellation = route.set_latest(id);
 
         let send_result = {
             let s = self.sender.lock().expect("dispatch sender poisoned");
             match s.as_ref() {
                 Some(tx) => tx.send(DispatchJob {
-                    hwnd_raw,
+                    target,
                     req,
                     route: route.clone(),
                     cancellation,
@@ -325,18 +316,17 @@ impl TranslationDispatch {
         Ok(id)
     }
 
-    pub fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
+    pub(crate) fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
         let mut st = self.shared.state.lock().expect("dispatch state poisoned");
         st.take_response(req_id)
     }
 
-    pub fn unregister_hwnd(&self, hwnd: HWND) {
-        let hwnd_raw = hwnd.0 as usize;
-        self.shared.unregister(hwnd_raw);
+    pub(crate) fn unregister(&self, target: TargetId) {
+        self.shared.unregister(target);
     }
 
-    pub fn cancel(&self, hwnd: HWND) {
-        self.shared.unregister(hwnd.0 as usize);
+    pub(crate) fn cancel(&self, target: TargetId) {
+        self.shared.unregister(target);
     }
 
     fn worker_thread(rx: Receiver<DispatchJob>, shared: Arc<DispatchShared>) {
@@ -379,7 +369,7 @@ impl TranslationDispatch {
         http_limit: Arc<Semaphore>,
     ) {
         let DispatchJob {
-            hwnd_raw,
+            target,
             req,
             route,
             mut cancellation,
@@ -405,7 +395,7 @@ impl TranslationDispatch {
             }
         };
 
-        Self::route_response(&shared, hwnd_raw, &route, req.id, result);
+        Self::route_response(&shared, target, &route, req.id, result);
     }
 
     async fn wait_until_superseded(cancellation: &mut watch::Receiver<u64>, req_id: u64) {
@@ -421,14 +411,14 @@ impl TranslationDispatch {
 
     fn route_response(
         shared: &DispatchShared,
-        hwnd_raw: usize,
+        target: TargetId,
         route: &Arc<RouteSlot>,
         req_id: u64,
         result: TranslationResult,
     ) {
         let routes = shared.routes.lock().expect("routes poisoned");
-        let Some(current) = routes.get(&hwnd_raw) else {
-            tracing::debug!("응답 #{} 폐기 (대상 HWND 등록 해제)", req_id);
+        let Some(current) = routes.get(&target.get()) else {
+            tracing::debug!("응답 #{} 폐기 (대상 등록 해제)", req_id);
             return;
         };
         if !Arc::ptr_eq(current, route) || route.latest_id.load(Ordering::Acquire) != req_id {
@@ -440,27 +430,15 @@ impl TranslationDispatch {
             let mut state = shared.state.lock().expect("dispatch state poisoned");
             state.push_response(PendingEntry {
                 req_id,
-                hwnd_raw,
+                target,
                 response: TranslationResponse { result },
             });
         }
 
-        let posted = unsafe {
-            let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-            PostMessageW(
-                Some(hwnd),
-                WM_TRANSLATION_COMPLETE,
-                WPARAM(req_id as usize),
-                LPARAM(0),
-            )
-        };
-        if let Err(error) = posted {
-            #[cfg(not(test))]
-            {
-                let mut state = shared.state.lock().expect("dispatch state poisoned");
-                state.drop_response(req_id);
-            }
-            tracing::warn!("번역 완료 메시지 게시 실패 (#{}): {}", req_id, error);
+        if let Err(error) = shared.notifier.notify(target, req_id) {
+            let mut state = shared.state.lock().expect("dispatch state poisoned");
+            state.drop_response(req_id);
+            tracing::warn!("번역 완료 통지 실패 (#{}): {}", req_id, error);
         }
         drop(routes);
     }
@@ -695,27 +673,6 @@ impl TranslationDispatch {
             }
         }
     }
-}
-
-pub fn translate(
-    hwnd: HWND,
-    text: String,
-    engine: TranslationEngine,
-    source_lang: Language,
-    target_lang: Language,
-    credentials: EngineCredentials,
-) -> Result<u64, TranslationRequestError> {
-    dispatch().request(
-        hwnd,
-        TranslationRequest {
-            id: 0,
-            text: Arc::from(text),
-            engine,
-            source_lang,
-            target_lang,
-            credentials,
-        },
-    )
 }
 
 #[cfg(test)]

@@ -12,10 +12,7 @@ pub mod worker;
 pub use eztrans::EzTransTranslator;
 pub use job::TranslationJobSpec;
 pub use llm::LlmProvider;
-pub use worker::{
-    EngineCredentials, cancel as cancel_translation, shutdown, take_response,
-    translate as request_translation, unregister_hwnd as unregister_translation_hwnd,
-};
+pub use worker::EngineCredentials;
 
 use std::path::Path;
 use std::sync::{OnceLock, mpsc};
