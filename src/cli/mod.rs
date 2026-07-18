@@ -1,6 +1,5 @@
 mod config;
 mod file_trans;
-mod helpers;
 mod list;
 mod translate;
 
@@ -32,10 +31,6 @@ CONFIG KEYS (대표):\n\
     after_help = AFTER_HELP
 )]
 struct Cli {
-    #[arg(help = "결과를 JSON 한 줄로 출력")]
-    #[arg(long, global = true)]
-    json: bool,
-
     #[command(subcommand)]
     command: Command,
 }
@@ -106,12 +101,12 @@ pub fn run() -> CliOutcome {
     };
 
     let result = match cli.command {
-        Command::Translate(args) => translate::run(args, cli.json),
-        Command::FileTrans(args) => file_trans::run(args, cli.json),
-        Command::ListEngines => list::engines(cli.json),
-        Command::ListLangs(args) => list::languages(args, cli.json),
-        Command::Config { command } => config::run(command, cli.json),
-        Command::ConfigPath => config::print_path(cli.json),
+        Command::Translate(args) => translate::run(args),
+        Command::FileTrans(args) => file_trans::run(args),
+        Command::ListEngines => list::engines(),
+        Command::ListLangs(args) => list::languages(args),
+        Command::Config { command } => config::run(command),
+        Command::ConfigPath => config::print_path(),
     };
 
     match result {
