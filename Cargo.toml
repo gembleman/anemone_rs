@@ -46,8 +46,10 @@ serde_json = "1.0"
 toml = "1.1"
 windows-numerics = "0.3"
 windows-core = "0.62"
-eztrans-rs = { git = "https://github.com/gembleman/eztrans-rs.git", rev = "bf67b8935bed7ff7701319c782eb8645f7ae415d" }
-time = { version = "0.3", default-features = false, features = ["local-offset"] }
+eztrans-rs = { path = "../eztrans-rs" }
+time = { version = "0.3", default-features = false, features = [
+    "local-offset",
+] }
 
 thiserror = "2.0"
 tracing = "0.1"
@@ -55,7 +57,13 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "fmt",
 ] }
 
-tokio = { version = "1.53", features = ["rt", "rt-multi-thread", "sync", "macros", "time"] }
+tokio = { version = "1.53", features = [
+    "rt",
+    "rt-multi-thread",
+    "sync",
+    "macros",
+    "time",
+] }
 reqwest = { version = "0.13", features = [
     "json",
     "native-tls",
