@@ -20,6 +20,11 @@ impl CancelHandle {
     pub(crate) fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 pub(crate) struct FileTransTask {
@@ -34,6 +39,11 @@ impl FileTransTask {
     }
     pub(crate) fn drain_events(&self) -> Vec<ProgressEvent> {
         self.events.try_iter().collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cancel_handle(&self) -> CancelHandle {
+        self.cancel.clone()
     }
 }
 
