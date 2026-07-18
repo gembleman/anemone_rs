@@ -4,6 +4,7 @@ pub mod openai_compat;
 pub mod usage;
 
 use super::{EnumParseError, Language, lang_utils};
+use secrecy::SecretString;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LlmProvider {
@@ -101,7 +102,7 @@ pub struct GlossaryEntry {
 pub struct LlmCallParams {
     pub provider: LlmProvider,
     pub model: String,
-    pub api_key: String,
+    pub api_key: SecretString,
     pub base_url: String,
     pub system_prompt: String,
     pub temperature: f32,

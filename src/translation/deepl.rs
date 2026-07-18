@@ -1,15 +1,17 @@
 use super::Language;
 use super::http_common::{send_and_read_body, validate_not_empty};
 use super::{TranslationError, TranslationResult, lang_utils};
+use secrecy::{ExposeSecret, SecretString};
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,
     text: &str,
     source: Language,
     target: Language,
-    api_key: &str,
+    api_key: &SecretString,
 ) -> TranslationResult {
     validate_not_empty(text)?;
+    let api_key = api_key.expose_secret();
 
     if api_key.is_empty() {
         return Err(TranslationError::MissingApiKey);
