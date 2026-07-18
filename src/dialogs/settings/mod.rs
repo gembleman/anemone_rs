@@ -209,6 +209,7 @@ unsafe extern "system" fn settings_dialog_proc(
 
 impl SettingsDialog {
     const WIDTH: i32 = 485;
+    const MIN_HEIGHT: i32 = 180;
 
     pub fn show(
         parent: HWND,
@@ -423,17 +424,19 @@ impl SettingsDialog {
         self.adjust_dialog_size_for_tab(new_tab);
     }
 
-    fn adjust_dialog_size_for_tab(&mut self, tab: usize) {
-        let target_height = match tab {
+    fn target_height_for_tab(tab: usize) -> i32 {
+        match tab {
             TAB_APPEARANCE => 505,
             TAB_DISPLAY => 305,
             TAB_TRANSLATION => 1180,
             _ => 505,
-        };
+        }
+    }
+
+    fn adjust_dialog_size_for_tab(&mut self, tab: usize) {
+        let target_height = Self::target_height_for_tab(tab);
         unsafe {
             self.scroll_to(0);
-            let dpi = crate::dpi::dpi_for_window(self.hwnd);
-            let s = |v: i32| crate::dpi::scale(v, dpi);
             let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -490,41 +493,76 @@ impl SettingsDialog {
                 win_height,
                 SWP_NOZORDER | SWP_FRAMECHANGED,
             );
+        }
+        self.layout_for_current_size();
+    }
+
+    fn layout_for_current_size(&mut self) {
+        unsafe {
+            let mut client = RECT::default();
+            if GetClientRect(self.hwnd, &mut client).is_err() {
+                return;
+            }
+            let height = (client.bottom - client.top).max(1);
+            let dpi = crate::dpi::dpi_for_window(self.hwnd);
+            let s = |v: i32| crate::dpi::scale(v, dpi);
+            let content_height = s(Self::target_height_for_tab(self.current_tab));
+            let scroll_max = (content_height - height).max(0);
+            let new_scroll_pos = self.scroll_pos.clamp(0, scroll_max);
+
+            let _ = ShowScrollBar(self.hwnd, SB_VERT, scroll_max > 0);
+            let _ = GetClientRect(self.hwnd, &mut client);
+            let width = (client.right - client.left).max(1);
+            let height = (client.bottom - client.top).max(1);
+
+            if new_scroll_pos != self.scroll_pos {
+                let delta = self.scroll_pos - new_scroll_pos;
+                self.offset_scroll_children(delta);
+            }
+            self.scroll_pos = new_scroll_pos;
+            self.scroll_max = scroll_max;
+
             if let Ok(tab_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::TAB_CONTROL as i32) {
                 let _ = SetWindowPos(
                     tab_hwnd,
                     None,
-                    0,
-                    0,
-                    s(475),
-                    s(target_height - 70),
-                    SWP_NOMOVE | SWP_NOZORDER,
-                );
-            }
-            if let Ok(close_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::CLOSE as i32) {
-                let _ = SetWindowPos(
-                    close_hwnd,
-                    None,
-                    s(370),
-                    s(target_height - 65),
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOZORDER,
+                    s(5),
+                    s(5) - new_scroll_pos,
+                    (width - s(10)).max(1),
+                    (content_height.max(height) - s(70)).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
 
-            let mut client = RECT::default();
-            let _ = GetClientRect(self.hwnd, &mut client);
-            let viewport_height = (client.bottom - client.top).max(1);
-            let content_height = s(target_height);
-            self.scroll_max = (content_height - viewport_height).max(0);
+            if let Ok(close_hwnd) = GetDlgItem(Some(self.hwnd), ctrl_id::CLOSE as i32) {
+                let mut close_rect = RECT::default();
+                if GetWindowRect(close_hwnd, &mut close_rect).is_ok() {
+                    let close_width = close_rect.right - close_rect.left;
+                    let close_height = close_rect.bottom - close_rect.top;
+                    let close_y = if scroll_max == 0 {
+                        height - s(65)
+                    } else {
+                        content_height - s(65) - new_scroll_pos
+                    };
+                    let _ = SetWindowPos(
+                        close_hwnd,
+                        None,
+                        width - s(15) - close_width,
+                        close_y,
+                        close_width,
+                        close_height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+
             let scroll_info = SCROLLINFO {
                 cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
                 fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
                 nMin: 0,
                 nMax: content_height.saturating_sub(1),
-                nPage: viewport_height as u32,
-                nPos: 0,
+                nPage: height as u32,
+                nPos: new_scroll_pos,
                 ..Default::default()
             };
             SetScrollInfo(self.hwnd, SB_VERT, &scroll_info, true);
@@ -708,6 +746,24 @@ impl SettingsDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_GETMINMAXINFO => {
+                unsafe {
+                    let mm = &mut *(lparam.0 as *mut MINMAXINFO);
+                    let (min_width, min_height) = super::helpers::design_to_window_size(
+                        self.hwnd,
+                        Self::WIDTH,
+                        Self::MIN_HEIGHT,
+                    );
+                    crate::window::set_min_track_size(mm, min_width, min_height);
+                }
+                Some(LRESULT(1))
+            }
+            WM_SIZE => {
+                if wparam.0 != SIZE_MINIMIZED as usize {
+                    self.layout_for_current_size();
+                }
+                Some(LRESULT(1))
+            }
             WM_CTLCOLORSTATIC => unsafe {
                 let hdc = HDC(wparam.0 as *mut _);
                 let _ = SetBkMode(hdc, TRANSPARENT);
