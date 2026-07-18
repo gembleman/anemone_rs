@@ -1,8 +1,5 @@
 use super::TranslationError;
-use std::sync::OnceLock;
 use std::time::Duration;
-
-static SHARED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -12,19 +9,15 @@ pub const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const SUCCESS_BODY_LIMIT: usize = 8 * 1024 * 1024;
 const ERROR_BODY_LIMIT: usize = 64 * 1024;
 
-pub fn shared_client() -> reqwest::Client {
-    SHARED_CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .connect_timeout(CONNECT_TIMEOUT)
-                .build()
-                .unwrap_or_else(|e| {
-                    tracing::warn!("reqwest 클라이언트 빌드 실패, 기본값 사용: {}", e);
-                    reqwest::Client::new()
-                })
+pub fn create_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .unwrap_or_else(|error| {
+            tracing::warn!("reqwest 클라이언트 빌드 실패, 기본값 사용: {error}");
+            reqwest::Client::new()
         })
-        .clone()
 }
 
 pub async fn send_and_read_body(

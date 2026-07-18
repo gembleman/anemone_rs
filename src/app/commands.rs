@@ -143,7 +143,10 @@ impl App {
     fn open_translate_dialog(&mut self) {
         let main_hwnd = self.hwnd;
         let config = self.config.clone();
-        Self::open_dialog_generic("translate", || TranslateDialog::show(main_hwnd, config));
+        let translation = self.services.translation_ui.clone();
+        Self::open_dialog_generic("translate", || {
+            TranslateDialog::show(main_hwnd, config, translation)
+        });
     }
 
     fn open_backlog_dialog(&mut self) {
@@ -155,7 +158,10 @@ impl App {
     fn open_file_trans_dialog(&mut self) {
         let main_hwnd = self.hwnd;
         let config = self.config.clone();
-        Self::open_dialog_generic("file_trans", || FileTransDialog::show(main_hwnd, config));
+        let supervisor = self.services.file_translation.clone();
+        Self::open_dialog_generic("file_trans", || {
+            FileTransDialog::show(main_hwnd, config, supervisor)
+        });
     }
 
     pub(super) fn sync_window_state(&mut self) {
