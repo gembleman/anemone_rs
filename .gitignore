@@ -5,6 +5,7 @@ nul
 /docs
 *.md
 /UI_screenshots
+/docs/*
 bench_pid.txt
 bench_paint.log
 *.png
