@@ -23,6 +23,7 @@ pub struct D2DRenderer {
     pub(super) stroke_style: Option<ID2D1StrokeStyle>,
     pub(super) text_cache: Option<TextLayoutCache>,
     pub(super) outline_bitmap: Option<OutlineBitmap>,
+    pub(super) hit_test_cache: Option<HitTestCache>,
     pub(super) miss_tracker: MissTracker,
 }
 
@@ -54,6 +55,7 @@ impl D2DRenderer {
                 stroke_style: Some(stroke_style),
                 text_cache: None,
                 outline_bitmap: None,
+                hit_test_cache: None,
                 miss_tracker: MissTracker::new(),
             })
         }
@@ -186,6 +188,7 @@ impl D2DRenderer {
         self.brush_cache.clear();
         self.text_cache = None;
         self.outline_bitmap = None;
+        self.hit_test_cache = None;
         self.miss_tracker = MissTracker::new();
     }
 
