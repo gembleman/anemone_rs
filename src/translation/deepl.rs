@@ -1,6 +1,6 @@
+use super::Language;
 use super::http_common::{send_and_read_body, validate_not_empty};
 use super::{TranslationError, TranslationResult, lang_utils};
-use isolang::Language;
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,
@@ -15,8 +15,8 @@ pub async fn translate_async_with_client(
         return Err(TranslationError::MissingApiKey);
     }
 
-    let source_code = lang_utils::to_deepl_code(source);
-    let target_code = lang_utils::to_deepl_code(target);
+    let source_code = lang_utils::to_deepl_code(source)?;
+    let target_code = lang_utils::to_deepl_code(target)?;
 
     let base_url = if api_key.ends_with(":fx") {
         "https://api-free.deepl.com"
@@ -62,6 +62,7 @@ fn parse_deepl_response(json: &str) -> TranslationResult {
         return Err(TranslationError::Api {
             code: 0,
             message: s.to_string(),
+            retry_after: None,
         });
     }
 

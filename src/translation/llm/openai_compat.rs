@@ -1,7 +1,5 @@
-use isolang::Language;
-
 use super::super::http_common::{LLM_REQUEST_TIMEOUT, send_and_read_body, validate_not_empty};
-use super::super::{TranslationError, TranslationResult};
+use super::super::{Language, TranslationError, TranslationResult};
 use super::{LlmCallParams, LlmProvider, build_system_prompt_with_glossary};
 
 pub async fn translate_async_with_client(
@@ -17,8 +15,12 @@ pub async fn translate_async_with_client(
         return Err(TranslationError::MissingApiKey);
     }
 
-    let system =
-        build_system_prompt_with_glossary(&params.system_prompt, source, target, &params.glossary);
+    let system = build_system_prompt_with_glossary(
+        params.effective_system_prompt(),
+        source,
+        target,
+        &params.glossary,
+    );
     let payload = serde_json::json!({
         "model": params.effective_model(),
         "messages": [
@@ -64,17 +66,9 @@ fn parse_chat_completion(json: &str) -> TranslationResult {
     if let Some(text) = extracted {
         let trimmed = text.trim().to_string();
         if finish_reason == "length" {
-            return Err(TranslationError::Api {
-                code: 0,
-                message: format!(
-                    "LLM 응답이 max_tokens 한계로 절단됨 (finish_reason=length). 부분 결과: {}",
-                    if trimmed.chars().count() > 80 {
-                        let head: String = trimmed.chars().take(80).collect();
-                        format!("{head}...")
-                    } else {
-                        trimmed.clone()
-                    }
-                ),
+            return Err(TranslationError::OutputTruncated {
+                provider: "OpenAI 호환 API",
+                reason: "finish_reason=length".to_string(),
             });
         }
         if !trimmed.is_empty() {
@@ -90,6 +84,7 @@ fn parse_chat_completion(json: &str) -> TranslationResult {
         return Err(TranslationError::Api {
             code: 0,
             message: format!("LLM 응답 거부됨: {refusal}"),
+            retry_after: None,
         });
     }
 
@@ -104,13 +99,18 @@ fn parse_chat_completion(json: &str) -> TranslationResult {
             .and_then(|v| v.as_str())
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(0);
-        return Err(TranslationError::Api { code, message });
+        return Err(TranslationError::Api {
+            code,
+            message,
+            retry_after: None,
+        });
     }
 
     if !finish_reason.is_empty() && finish_reason != "stop" {
         return Err(TranslationError::Api {
             code: 0,
             message: format!("LLM 응답에 텍스트 없음 (finish_reason={finish_reason})"),
+            retry_after: None,
         });
     }
 
