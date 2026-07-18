@@ -1,4 +1,4 @@
-mod worker;
+pub mod worker;
 
 use std::collections::HashSet;
 use std::fs;
@@ -6,43 +6,48 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::translation::{EngineCredentials, EzTransProcessConfig, Language, TranslationEngine};
 
-pub(crate) use worker::{run, split_eztrans_batch};
+pub use worker::run;
+pub use worker::split_eztrans_batch;
 
 #[derive(Clone)]
-pub(crate) struct CancelHandle(Arc<AtomicBool>);
+pub struct CancelHandle(Arc<AtomicBool>);
 
 impl CancelHandle {
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
 }
 
-pub(crate) struct FileTransTask {
+pub struct FileTransTask {
     cancel: CancelHandle,
     events: Receiver<ProgressEvent>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl FileTransTask {
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.cancel.cancel();
     }
-    pub(crate) fn drain_events(&self) -> Vec<ProgressEvent> {
+    pub fn drain_events(&self) -> Vec<ProgressEvent> {
         self.events.try_iter().collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn cancel_handle(&self) -> CancelHandle {
+    pub fn recv_event_timeout(&self, timeout: Duration) -> Result<ProgressEvent, RecvTimeoutError> {
+        self.events.recv_timeout(timeout)
+    }
+
+    pub fn cancel_handle(&self) -> CancelHandle {
         self.cancel.clone()
     }
 }
@@ -54,10 +59,10 @@ impl Drop for FileTransTask {
     }
 }
 
-pub(crate) struct FileTransRunner;
+pub struct FileTransRunner;
 
 impl FileTransRunner {
-    pub(crate) fn start(mut job: FileTransJobData) -> FileTransTask {
+    pub fn start(mut job: FileTransJobData) -> FileTransTask {
         let (sender, events) = mpsc::channel();
         let cancel = CancelHandle(Arc::new(AtomicBool::new(false)));
         job.cancel_token = cancel.0.clone();
@@ -75,14 +80,14 @@ impl FileTransRunner {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum WriteType {
+pub enum WriteType {
     #[default]
     TranslationOnly,
     OriginalAndTrans,
     OriginalTransNewline,
 }
 
-pub(crate) struct FileTransJobData {
+pub struct FileTransJobData {
     pub input_files: Vec<PathBuf>,
     pub output_files: Vec<PathBuf>,
     pub write_type: WriteType,
@@ -96,7 +101,7 @@ pub(crate) struct FileTransJobData {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ProgressEvent {
+pub enum ProgressEvent {
     TotalFiles(i32),
     TotalLines(i32),
     FileIndex(i32),
@@ -125,7 +130,7 @@ fn normalized_path_key(path: &Path) -> Result<String, String> {
     Ok(text.to_lowercase())
 }
 
-pub(crate) fn validate_job_paths(inputs: &[PathBuf], outputs: &[PathBuf]) -> Result<(), String> {
+pub fn validate_job_paths(inputs: &[PathBuf], outputs: &[PathBuf]) -> Result<(), String> {
     if inputs.len() != outputs.len() {
         return Err("입력 파일과 출력 파일 수가 일치하지 않습니다.".to_string());
     }
@@ -156,7 +161,7 @@ pub(crate) fn validate_job_paths(inputs: &[PathBuf], outputs: &[PathBuf]) -> Res
     Ok(())
 }
 
-pub(crate) fn default_output_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+pub fn default_output_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let input_keys = inputs
         .iter()
         .map(|path| normalized_path_key(path))
@@ -186,11 +191,3 @@ pub(crate) fn default_output_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, S
 
     Ok(outputs)
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/file_trans/mod.rs"]
-mod tests;
-
-#[cfg(all(test, feature = "benchmark"))]
-#[path = "../../benchmark/file_trans/mod.rs"]
-mod benchmarks;

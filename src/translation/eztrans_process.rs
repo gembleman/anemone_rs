@@ -12,7 +12,7 @@ use super::{EzTransTranslator, Language};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EzTransProcessConfig {
+pub struct EzTransProcessConfig {
     pub dll_path: String,
     pub dat_path: String,
     pub process_count: usize,
@@ -28,7 +28,7 @@ struct WorkerResponse {
     result: Result<String, String>,
 }
 
-pub(crate) trait EzTransBatchTranslator: Send + Sync {
+pub trait EzTransBatchTranslator: Send + Sync {
     fn process_count(&self) -> usize;
 
     fn translate_batches(
