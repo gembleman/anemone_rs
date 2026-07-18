@@ -7,6 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use isolang::Language;
+use thiserror::Error;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -15,6 +16,12 @@ use crate::constants::{MAX_RESPONSE_STORAGE, WM_TRANSLATION_COMPLETE};
 
 use super::llm::{LlmCallParams, LlmProvider};
 use super::{TranslationEngine, TranslationError, TranslationResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum TranslationRequestError {
+    #[error("번역 워커가 종료되어 요청을 받을 수 없습니다.")]
+    WorkerUnavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeepLStrategy {
@@ -233,7 +240,11 @@ impl TranslationDispatch {
         }
     }
 
-    pub fn request(&self, hwnd: HWND, mut req: TranslationRequest) -> u64 {
+    pub fn request(
+        &self,
+        hwnd: HWND,
+        mut req: TranslationRequest,
+    ) -> Result<u64, TranslationRequestError> {
         let hwnd_raw = hwnd.0 as usize;
         let id = {
             let mut st = self.shared.state.lock().expect("dispatch state poisoned");
@@ -241,22 +252,26 @@ impl TranslationDispatch {
         };
         req.id = id;
 
-        self.shared
-            .latest_atomic(hwnd_raw)
-            .store(id, Ordering::Release);
+        let latest = self.shared.latest_atomic(hwnd_raw);
+        latest.store(id, Ordering::Release);
 
         let send_result = {
             let s = self.sender.lock().expect("dispatch sender poisoned");
             match s.as_ref() {
                 Some(tx) => tx.send(DispatchJob { hwnd_raw, req }),
-                None => return id,
+                None => {
+                    let _ = latest.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+                    return Err(TranslationRequestError::WorkerUnavailable);
+                }
             }
         };
-        if let Err(e) = send_result {
-            tracing::error!("Failed to send translation request: {}", e);
+        if let Err(error) = send_result {
+            let _ = latest.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+            tracing::error!("Failed to send translation request: {error}");
+            return Err(TranslationRequestError::WorkerUnavailable);
         }
 
-        id
+        Ok(id)
     }
 
     pub fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
@@ -544,7 +559,7 @@ pub fn translate(
     source_lang: Language,
     target_lang: Language,
     credentials: EngineCredentials,
-) -> u64 {
+) -> Result<u64, TranslationRequestError> {
     dispatch().request(
         hwnd,
         TranslationRequest {
@@ -556,4 +571,42 @@ pub fn translate(
             credentials,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnected_worker_rejects_request_and_rolls_back_latest_id() {
+        let (sender, receiver) = mpsc::channel();
+        drop(receiver);
+        let shared = Arc::new(DispatchShared::new());
+        let dispatch = TranslationDispatch {
+            sender: Mutex::new(Some(sender)),
+            shared: shared.clone(),
+            worker: Mutex::new(None),
+        };
+
+        let result = dispatch.request(
+            HWND::default(),
+            TranslationRequest {
+                id: 0,
+                text: Arc::from("source"),
+                engine: TranslationEngine::Google,
+                source_lang: Language::Jpn,
+                target_lang: Language::Kor,
+                credentials: EngineCredentials::None,
+            },
+        );
+
+        assert_eq!(result, Err(TranslationRequestError::WorkerUnavailable));
+        assert_eq!(
+            shared
+                .latest_atomic_lookup(0)
+                .expect("request allocated a latest-id slot")
+                .load(Ordering::Acquire),
+            0
+        );
+    }
 }

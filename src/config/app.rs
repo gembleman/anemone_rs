@@ -142,10 +142,6 @@ impl Config {
         self.border_visible = !self.border_visible;
     }
 
-    pub fn toggle_magnetic_mode(&mut self) {
-        self.magnetic_mode = !self.magnetic_mode;
-    }
-
     pub fn get_text_style_mut(&mut self, text_type: TextType) -> &mut TextStyle {
         match text_type {
             TextType::Name => &mut self.name_style,

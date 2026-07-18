@@ -12,9 +12,12 @@ pub const WM_TRAY_ICON: u32 = WM_USER + 1;
 
 pub const WM_TRANSLATION_COMPLETE: u32 = WM_USER + 100;
 
-pub const WM_DEFERRED_CLIPBOARD: u32 = WM_USER + 200;
-
 pub const WM_APP_REFRESH: u32 = WM_APP + 1;
+
+pub const WM_APP_SET_MAGNETIC: u32 = WM_APP + 2;
+
+pub const WM_DEFERRED_RESIZE: u32 = WM_APP + 3;
+pub const WM_DEFERRED_PAINT: u32 = WM_APP + 4;
 
 pub const MAX_RESPONSE_STORAGE: usize = 100;
 

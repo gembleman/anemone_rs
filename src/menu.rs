@@ -5,6 +5,10 @@ use windows::{
 
 use crate::config::Config;
 
+fn popup_flags() -> TRACK_POPUP_MENU_FLAGS {
+    TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY
+}
+
 pub mod id {
     pub const WINDOW_SHOW: u16 = 101;
     pub const CLICK_THROUGH: u16 = 103;
@@ -115,20 +119,19 @@ impl ContextMenu {
         }
     }
 
-    pub fn show(&self, hwnd: HWND, x: i32, y: i32) -> Result<()> {
+    pub fn show(&self, hwnd: HWND, x: i32, y: i32) -> Result<Option<u16>> {
         unsafe {
             let _ = SetForegroundWindow(hwnd);
-            let _ = TrackPopupMenu(
-                self.hmenu,
-                TPM_LEFTALIGN | TPM_RIGHTBUTTON,
-                x,
-                y,
-                None,
-                hwnd,
-                None,
-            );
+            SetLastError(WIN32_ERROR(0));
+            let command = TrackPopupMenu(self.hmenu, popup_flags(), x, y, None, hwnd, None);
+            if command.0 == 0 {
+                let error = GetLastError();
+                if error.0 != 0 {
+                    return Err(Error::from_hresult(HRESULT::from_win32(error.0)));
+                }
+            }
             PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0))?;
-            Ok(())
+            Ok((command.0 != 0).then_some(command.0 as u16))
         }
     }
 }
@@ -138,5 +141,17 @@ impl Drop for ContextMenu {
         unsafe {
             let _ = DestroyMenu(self.hmenu);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_returns_commands_without_notifying_owner() {
+        let flags = popup_flags().0;
+        assert_ne!(flags & TPM_RETURNCMD.0, 0);
+        assert_ne!(flags & TPM_NONOTIFY.0, 0);
     }
 }

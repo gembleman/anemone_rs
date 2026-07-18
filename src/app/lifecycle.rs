@@ -1,7 +1,92 @@
-use super::*;
+use std::cell::RefCell;
+use std::mem::zeroed;
+use std::ptr::null_mut;
+use std::rc::Rc;
+
+use windows::{
+    Win32::{
+        Foundation::{GetLastError, HMODULE, HWND},
+        Graphics::Gdi::{HBRUSH, UpdateWindow},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW,
+            HICON, IDC_ARROW, IsWindow, LoadCursorW, LoadIconW, MSG, RegisterClassExW,
+            TranslateMessage, WNDCLASSEXW, WNDPROC, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
+        },
+    },
+    core::{Error, HRESULT, PCWSTR, Result},
+};
+
+#[cfg(feature = "benchmark")]
+use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
+
+use super::{APP, App, CLASS_NAME, DialogWindows, PARENT_CLASS_NAME, WINDOW_TITLE, state};
+use crate::clipboard::ClipboardWatcher;
+use crate::config::Config;
+use crate::constants::{
+    APP_ICON_ID, INITIAL_WINDOW_HEIGHT, INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_X, INITIAL_WINDOW_Y,
+};
+use crate::d2d::D2DRenderer;
+use crate::dialogs::BacklogStore;
+use crate::dialogs::helpers::dispatch_resource_dialog_message;
+use crate::hotkey::HotkeyManager;
+use crate::menu::ContextMenu;
+use crate::translation::unregister_translation_hwnd;
+use crate::tray::{self, TrayIcon};
+
+#[cfg(feature = "benchmark")]
+use super::bench;
+
+struct AppCleanupGuard;
+
+impl Drop for AppCleanupGuard {
+    fn drop(&mut self) {
+        APP.with(|cell| {
+            let Ok(mut slot) = cell.try_borrow_mut() else {
+                tracing::error!("APP remained borrowed during cleanup");
+                return;
+            };
+            if let Some(app) = slot.take()
+                && let Ok(app) = app.try_borrow()
+            {
+                unregister_translation_hwnd(app.hwnd);
+                if let Err(error) = app.config.borrow().save() {
+                    tracing::error!("설정 저장 실패: {error}");
+                }
+            }
+        });
+        crate::translation::shutdown();
+    }
+}
+
+struct CreatedWindows {
+    parent: HWND,
+    main: Option<HWND>,
+}
+
+impl Drop for CreatedWindows {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(hwnd) = self.main
+                && IsWindow(Some(hwnd)).as_bool()
+            {
+                let _ = DestroyWindow(hwnd);
+            }
+            if IsWindow(Some(self.parent)).as_bool() {
+                let _ = DestroyWindow(self.parent);
+            }
+        }
+    }
+}
 
 impl App {
     pub fn run() -> Result<()> {
+        let _cleanup = AppCleanupGuard;
+        unsafe { Self::run_inner() }
+    }
+
+    unsafe fn run_inner() -> Result<()> {
         unsafe {
             let instance = GetModuleHandleW(None)?;
 
@@ -22,6 +107,10 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
+            let mut created_windows = CreatedWindows {
+                parent: hwnd_parent,
+                main: None,
+            };
 
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -37,8 +126,10 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
+            created_windows.main = Some(hwnd);
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
+            Self::set_taskbar_created_message(taskbar_created_msg);
 
             let d2d_renderer = D2DRenderer::new()?;
             tracing::info!("Direct2D renderer initialized");
@@ -47,25 +138,25 @@ impl App {
 
             let app = Rc::new(RefCell::new(App {
                 hwnd,
-                width: INITIAL_WINDOW_WIDTH,
-                height: INITIAL_WINDOW_HEIGHT,
+                state: state::AppState {
+                    client_size: state::ClientSize::new(
+                        INITIAL_WINDOW_WIDTH,
+                        INITIAL_WINDOW_HEIGHT,
+                    ),
+                    current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
+                    pending_translation: None,
+                },
                 config,
                 tray: TrayIcon::new(),
                 menu: ContextMenu::new()?,
                 hotkey: None,
                 clipboard: ClipboardWatcher::new(hwnd),
                 taskbar_created_msg,
-                settings_hwnd: None,
-                translate_hwnd: None,
-                backlog_hwnd: None,
+                dialogs: DialogWindows::default(),
                 backlog_store: Rc::new(RefCell::new(BacklogStore::new())),
-                file_trans_hwnd: None,
-                hook_settings_hwnd: None,
                 magnetic: None,
-                current_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
                 d2d_renderer: Some(d2d_renderer),
                 composition: None,
-                pending_original_text: None,
                 hit_region: Vec::new(),
             }));
 
@@ -86,14 +177,13 @@ impl App {
 
                 app_ref.config.borrow().clipboard_watch
             };
+            Self::drain_deferred_messages(&app);
 
             if should_start_clipboard {
                 let mut app_ref = app.borrow_mut();
                 app_ref.clipboard.start();
             }
-
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = UpdateWindow(hwnd);
+            Self::drain_deferred_messages(&app);
 
             {
                 let mut app_ref = app.borrow_mut();
@@ -118,20 +208,26 @@ impl App {
                     }
                 }
             }
+            Self::drain_deferred_messages(&app);
+            let _ = UpdateWindow(hwnd);
 
             let mut msg: MSG = zeroed();
-            while GetMessageW(&mut msg, None, 0, 0).into() {
+            loop {
+                let status = GetMessageW(&mut msg, None, 0, 0).0;
+                if status == 0 {
+                    break;
+                }
+                if status == -1 {
+                    let error = Error::from_hresult(HRESULT::from_win32(GetLastError().0));
+                    tracing::error!("GetMessageW failed: {error}");
+                    return Err(error);
+                }
                 if dispatch_resource_dialog_message(&msg) {
                     continue;
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-
-            APP.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
-            crate::translation::shutdown();
 
             Ok(())
         }

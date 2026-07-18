@@ -57,7 +57,7 @@ impl App {
 
         let force_cache_miss = bench::bench_force_cache_miss();
         let saved_text = if force_cache_miss {
-            Some(self.current_text.clone())
+            Some(self.state.current_text.clone())
         } else {
             None
         };
@@ -69,7 +69,7 @@ impl App {
                     self.config.borrow_mut().translation_style = s;
                 }
                 if let Some(t) = saved_text {
-                    self.current_text = t;
+                    self.state.current_text = t;
                 }
                 if was_watching {
                     self.clipboard.start();
@@ -82,7 +82,7 @@ impl App {
         let outer_timer = bench::QpcTimer::new();
         for i in 0..iters {
             if let Some(orig) = saved_text.as_ref() {
-                self.current_text = format!("{}#{}", orig, i);
+                self.state.current_text = format!("{}#{}", orig, i);
             }
             bench::phase_begin();
             let t0 = outer_timer.now();
@@ -93,7 +93,7 @@ impl App {
                     self.config.borrow_mut().translation_style = s;
                 }
                 if let Some(t) = saved_text {
-                    self.current_text = t;
+                    self.state.current_text = t;
                 }
                 if was_watching {
                     self.clipboard.start();
@@ -111,7 +111,7 @@ impl App {
             self.config.borrow_mut().translation_style = s;
         }
         if let Some(t) = saved_text {
-            self.current_text = t;
+            self.state.current_text = t;
         }
         if was_watching {
             self.clipboard.start();

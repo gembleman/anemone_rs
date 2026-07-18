@@ -597,14 +597,17 @@ impl TranslateDialog {
         self.set_dest_text("[번역 중...]");
         self.translating = true;
 
-        request_translation(
+        if let Err(error) = request_translation(
             self.hwnd,
             text,
             spec.engine(),
             spec.source_lang(),
             spec.target_lang(),
             spec.credentials(),
-        );
+        ) {
+            self.translating = false;
+            self.set_dest_text(&format!("[오류] {error}"));
+        }
     }
 
     fn handle_translation_complete(&mut self, req_id: u64) {
