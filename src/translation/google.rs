@@ -1,6 +1,6 @@
+use super::Language;
 use super::http_common::{send_and_read_body, validate_not_empty};
 use super::{TranslationError, TranslationResult, lang_utils};
-use isolang::Language;
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,
@@ -10,17 +10,15 @@ pub async fn translate_async_with_client(
 ) -> TranslationResult {
     validate_not_empty(text)?;
 
-    let source_code = lang_utils::to_google_code(source);
-    let target_code = lang_utils::to_google_code(target);
+    let source_code = lang_utils::to_google_code(source)?;
+    let target_code = lang_utils::to_google_code(target)?;
 
-    let encoded_text = url_encode(text);
     let url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl={}&tl={}&dt=t&q={}",
-        source_code, target_code, encoded_text
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl={source_code}&tl={target_code}&dt=t"
     );
-
     let response = client
-        .get(&url)
+        .post(url)
+        .form(&[("q", text)])
         .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -31,25 +29,6 @@ pub async fn translate_async_with_client(
 
     let body = send_and_read_body(response).await?;
     parse_google_response(&body)
-}
-
-fn url_encode(s: &str) -> String {
-    use std::fmt::Write;
-    let mut result = String::with_capacity(s.len() * 2);
-    for byte in s.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                result.push(byte as char);
-            }
-            b' ' => {
-                result.push_str("%20");
-            }
-            _ => {
-                let _ = write!(result, "%{:02X}", byte);
-            }
-        }
-    }
-    result
 }
 
 fn parse_google_response(json: &str) -> TranslationResult {

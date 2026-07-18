@@ -1,8 +1,8 @@
+use super::Language;
 use super::http_common::{send_and_read_body, validate_not_empty};
 use super::{TranslationError, TranslationResult, lang_utils};
-use isolang::Language;
 
-const ENDPOINT: &str = "https://openapi.naver.com/v1/papago/n2mt";
+const ENDPOINT: &str = "https://papago.apigw.ntruss.com/nmt/v1/translation";
 
 pub async fn translate_async_with_client(
     client: &reqwest::Client,
@@ -14,12 +14,16 @@ pub async fn translate_async_with_client(
 ) -> TranslationResult {
     validate_not_empty(text)?;
 
+    if !super::TranslationEngine::Papago.supports_pair(source, target) {
+        return Err(TranslationError::UnsupportedLanguagePair);
+    }
+
     if client_id.is_empty() || client_secret.is_empty() {
         return Err(TranslationError::MissingApiKey);
     }
 
-    let source_code = lang_utils::to_papago_code(source);
-    let target_code = lang_utils::to_papago_code(target);
+    let source_code = lang_utils::to_papago_code(source)?;
+    let target_code = lang_utils::to_papago_code(target)?;
 
     let params = [
         ("source", source_code),
@@ -29,8 +33,8 @@ pub async fn translate_async_with_client(
 
     let response = client
         .post(ENDPOINT)
-        .header("X-Naver-Client-Id", client_id)
-        .header("X-Naver-Client-Secret", client_secret)
+        .header("X-NCP-APIGW-API-KEY-ID", client_id)
+        .header("X-NCP-APIGW-API-KEY", client_secret)
         .form(&params)
         .send()
         .await
@@ -60,6 +64,7 @@ fn parse_papago_response(json: &str) -> TranslationResult {
         return Err(TranslationError::Api {
             code,
             message: msg.to_string(),
+            retry_after: None,
         });
     }
 

@@ -6,11 +6,17 @@ use super::LlmConfig;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TranslationConfig {
-    #[serde(default = "default_engine")]
+    #[serde(default = "default_engine", deserialize_with = "deserialize_engine")]
     pub engine: String,
-    #[serde(default = "default_source_lang")]
+    #[serde(
+        default = "default_source_lang",
+        deserialize_with = "deserialize_language"
+    )]
     pub source_lang: String,
-    #[serde(default = "default_target_lang")]
+    #[serde(
+        default = "default_target_lang",
+        deserialize_with = "deserialize_language"
+    )]
     pub target_lang: String,
     #[serde(default)]
     pub eztrans_dll_path: String,
@@ -47,53 +53,53 @@ fn default_deepl_strategy() -> String {
 }
 
 impl TranslationConfig {
-    pub fn get_engine(&self) -> crate::translation::TranslationEngine {
-        crate::translation::TranslationEngine::from_str(&self.engine)
+    pub fn get_engine(
+        &self,
+    ) -> Result<crate::translation::TranslationEngine, crate::translation::EnumParseError> {
+        self.engine.parse()
     }
 
-    pub fn get_source_language(&self) -> isolang::Language {
+    pub fn get_source_language(&self) -> Result<crate::translation::Language, InvalidLanguageCode> {
         crate::translation::lang_utils::from_code(&self.source_lang)
-            .unwrap_or(isolang::Language::Jpn)
+            .ok_or_else(|| InvalidLanguageCode(self.source_lang.clone()))
     }
 
-    pub fn get_target_language(&self) -> isolang::Language {
+    pub fn get_target_language(&self) -> Result<crate::translation::Language, InvalidLanguageCode> {
         crate::translation::lang_utils::from_code(&self.target_lang)
-            .unwrap_or(isolang::Language::Kor)
+            .ok_or_else(|| InvalidLanguageCode(self.target_lang.clone()))
     }
 
     pub fn set_engine(&mut self, engine: crate::translation::TranslationEngine) {
         self.engine = engine.to_str().to_string();
     }
 
-    pub fn set_source_language(&mut self, lang: isolang::Language) {
+    pub fn set_source_language(&mut self, lang: crate::translation::Language) {
         self.source_lang = crate::translation::lang_utils::to_code(lang).to_string();
     }
 
-    pub fn set_target_language(&mut self, lang: isolang::Language) {
+    pub fn set_target_language(&mut self, lang: crate::translation::Language) {
         self.target_lang = crate::translation::lang_utils::to_code(lang).to_string();
     }
 
-    pub fn engine_as_u8(&self) -> u8 {
-        match self.engine.to_lowercase().as_str() {
-            "eztrans" => 0,
-            "google" => 1,
-            "deepl" => 2,
-            "papago" => 3,
-            "llm" => 4,
-            _ => 0,
-        }
+    pub fn engine_as_u8(&self) -> Result<u8, crate::translation::EnumParseError> {
+        self.get_engine().map(|engine| engine as u8)
     }
 
-    pub fn source_lang_index(&self, engine: crate::translation::TranslationEngine) -> usize {
-        let lang = self.get_source_language();
+    pub fn source_lang_index(
+        &self,
+        engine: crate::translation::TranslationEngine,
+    ) -> Result<usize, String> {
+        let lang = self
+            .get_source_language()
+            .map_err(|error| error.to_string())?;
         let supported = engine.supported_source_languages();
-        supported.iter().position(|&l| l == lang).unwrap_or(0)
-    }
-
-    pub fn target_lang_index(&self, engine: crate::translation::TranslationEngine) -> usize {
-        let lang = self.get_target_language();
-        let supported = engine.supported_target_languages();
-        supported.iter().position(|&l| l == lang).unwrap_or(0)
+        supported.iter().position(|&l| l == lang).ok_or_else(|| {
+            format!(
+                "{} 엔진이 소스 언어 {}를 지원하지 않습니다",
+                engine.to_str(),
+                self.source_lang
+            )
+        })
     }
 
     pub fn deepl_strategy(&self) -> crate::translation::worker::DeepLStrategy {
@@ -120,6 +126,33 @@ impl TranslationConfig {
         keys
     }
 }
+
+fn deserialize_engine<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let value = String::deserialize(deserializer)?;
+    value
+        .parse::<crate::translation::TranslationEngine>()
+        .map_err(D::Error::custom)?;
+    Ok(value)
+}
+
+fn deserialize_language<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let value = String::deserialize(deserializer)?;
+    crate::translation::lang_utils::from_code(&value)
+        .ok_or_else(|| D::Error::custom(format!("알 수 없는 번역 언어 코드: {value}")))?;
+    Ok(value)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("알 수 없는 번역 언어 코드: {0}")]
+pub struct InvalidLanguageCode(pub String);
 
 fn default_eztrans_subpath(sub: &str) -> String {
     let rel = PathBuf::from("eztrans_dll").join(sub);

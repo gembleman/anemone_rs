@@ -1,6 +1,15 @@
-use super::{App, state};
+use super::{App, CLIPBOARD_TRANSLATION_TIMER, state};
 use crate::dialogs::{LogEntry, add_to_backlog};
-use crate::translation::{request_translation, take_response};
+use crate::translation::{TranslationEngine, request_translation, take_response};
+use windows::Win32::UI::WindowsAndMessaging::SetTimer;
+
+fn debounce_delay_ms(engine: TranslationEngine, configured_ms: u32) -> u32 {
+    if engine == TranslationEngine::Llm {
+        configured_ms
+    } else {
+        0
+    }
+}
 
 impl App {
     pub(super) fn handle_clipboard_change(&mut self) {
@@ -20,6 +29,31 @@ impl App {
 
             tracing::debug!("Clipboard: {}", text);
 
+            let delay_ms = {
+                let config = self.config.borrow();
+                let engine = match config.translation.get_engine() {
+                    Ok(engine) => engine,
+                    Err(error) => {
+                        tracing::error!("자동 번역 설정 오류: {error}");
+                        return;
+                    }
+                };
+                debounce_delay_ms(engine, config.translation.llm.debounce_ms)
+            };
+            if delay_ms == 0 {
+                self.pending_clipboard_translation = None;
+                self.request_translation_async(&text);
+            } else {
+                self.pending_clipboard_translation = Some(text);
+                unsafe {
+                    SetTimer(Some(self.hwnd), CLIPBOARD_TRANSLATION_TIMER, delay_ms, None);
+                }
+            }
+        }
+    }
+
+    pub(super) fn flush_debounced_translation(&mut self) {
+        if let Some(text) = self.pending_clipboard_translation.take() {
             self.request_translation_async(&text);
         }
     }
@@ -107,3 +141,7 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/app/translation.rs"]
+mod tests;
