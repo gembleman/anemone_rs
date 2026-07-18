@@ -48,14 +48,15 @@ pub(super) fn run(args: Args) -> Result<(), String> {
         target_lang,
     )
     .map_err(|error| error.to_string())?;
-    let translated = run_translation(&spec, &text)?;
+    let translated = run_translation(spec, &text)?;
 
     println!("{translated}");
     Ok(())
 }
 
-fn run_translation(spec: &TranslationJobSpec, text: &str) -> Result<String, String> {
+fn run_translation(spec: TranslationJobSpec, text: &str) -> Result<String, String> {
     spec.prepare().map_err(|error| error.to_string())?;
+    let (engine, source_lang, target_lang, credentials) = spec.into_parts();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -64,10 +65,10 @@ fn run_translation(spec: &TranslationJobSpec, text: &str) -> Result<String, Stri
     let req = TranslationRequest {
         id: 0,
         text: Arc::from(text),
-        engine: spec.engine(),
-        source_lang: spec.source_lang(),
-        target_lang: spec.target_lang(),
-        credentials: spec.credentials(),
+        engine,
+        source_lang,
+        target_lang,
+        credentials,
     };
     rt.block_on(TranslationDispatch::translate_async(&req, &client))
         .map_err(|e| format!("번역 실패: {e}"))
