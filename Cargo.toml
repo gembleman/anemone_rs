@@ -47,7 +47,6 @@ toml = "1.1"
 windows-numerics = "0.3"
 windows-core = "0.62"
 eztrans-rs = { git = "https://github.com/gembleman/eztrans-rs.git", rev = "bf67b8935bed7ff7701319c782eb8645f7ae415d" }
-isolang = { version = "2.4" }
 time = { version = "0.3", default-features = false, features = ["local-offset"] }
 
 thiserror = "2.0"
