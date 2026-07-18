@@ -10,7 +10,6 @@ use windows::{
 };
 
 use crate::constants::{COLOR_BLUE_EDIT, COLOR_GREEN_EDIT, COLOR_RED_EDIT, TBM_GETPOS_VAL};
-use crate::util::to_wide;
 
 const IDC_ALPHA_TRACKBAR: u16 = 10001;
 const IDC_ALPHA_EDIT: u16 = 10002;
@@ -271,10 +270,8 @@ impl ColorDialog {
                         LPARAM(initial_alpha as isize),
                     );
 
-                    let alpha_str = to_wide(&format!("{}", initial_alpha));
-                    if let Err(e) =
-                        SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr()))
-                    {
+                    let alpha = HSTRING::from(initial_alpha.to_string());
+                    if let Err(e) = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &alpha) {
                         tracing::warn!("SetDlgItemTextW failed: {e}");
                     }
 
@@ -336,9 +333,8 @@ impl ColorDialog {
                         _ => return 0,
                     };
 
-                    let alpha_str = to_wide(&format!("{}", alpha));
-                    let _ =
-                        SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, PCWSTR(alpha_str.as_ptr()));
+                    let alpha_text = HSTRING::from(alpha.to_string());
+                    let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &alpha_text);
 
                     HOOK_CONTEXT.with(|ctx| {
                         if let Ok(mut guard) = ctx.try_borrow_mut()
@@ -383,12 +379,8 @@ impl ColorDialog {
                                 }
                             });
                             if notification == EN_KILLFOCUS && value != alpha {
-                                let value = to_wide(&alpha.to_string());
-                                let _ = SetDlgItemTextW(
-                                    hdlg,
-                                    IDC_ALPHA_EDIT as i32,
-                                    PCWSTR(value.as_ptr()),
-                                );
+                                let value = HSTRING::from(alpha.to_string());
+                                let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &value);
                             }
                         }
                     }
