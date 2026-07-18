@@ -113,10 +113,14 @@ unsafe extern "system" fn file_trans_dialog_proc(
             return 0;
         };
 
-        match msg {
+        let mut can_flush = false;
+        let result = match msg {
             WM_DPICHANGED => {
                 if let Ok(mut dialog) = dialog.try_borrow_mut() {
                     dialog.handle_dpi_changed(wparam, lparam);
+                    can_flush = true;
+                } else {
+                    super::helpers::defer_dialog_dpi_change(hwnd, wparam, lparam);
                 }
                 1
             }
@@ -127,6 +131,9 @@ unsafe extern "system" fn file_trans_dialog_proc(
                     let _ = DestroyWindow(hwnd);
                 } else if let Ok(mut dialog) = dialog.try_borrow_mut() {
                     dialog.handle_command(id, notify_code);
+                    can_flush = true;
+                } else {
+                    super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
                 }
                 1
             }
@@ -144,7 +151,11 @@ unsafe extern "system" fn file_trans_dialog_proc(
                 1
             }
             _ => 0,
+        };
+        if can_flush {
+            super::helpers::flush_deferred_dialog_messages(hwnd);
         }
+        result
     }
 }
 
@@ -460,6 +471,9 @@ impl FileTransDialog {
     }
 
     fn start_translation(&mut self) {
+        if FileTransProgressDialog::activate_existing() {
+            return;
+        }
         self.update_engine_label();
 
         if self.input_files.is_empty() {
@@ -524,6 +538,11 @@ impl FileTransDialog {
         let task = FileTransRunner::start(job_data);
         if let Err(e) = FileTransProgressDialog::show(self.hwnd, task) {
             tracing::error!("Failed to create progress dialog: {:?}", e);
+            crate::dialogs::helpers::show_error_message(
+                self.hwnd,
+                "파일 번역 오류",
+                &format!("진행률 창을 만들 수 없어 작업을 시작하지 못했습니다.\n\n{e}"),
+            );
         }
     }
 }

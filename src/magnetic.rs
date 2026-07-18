@@ -3,7 +3,10 @@ use std::ptr;
 use std::rc::Rc;
 
 use windows::{
-    Win32::{Foundation::*, UI::Accessibility::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*, System::Threading::GetCurrentProcessId, UI::Accessibility::*,
+        UI::WindowsAndMessaging::*,
+    },
     core::*,
 };
 
@@ -15,7 +18,6 @@ struct MagneticState {
     is_minimized: bool,
     offset_x: i32,
     offset_y: i32,
-    minimize_with_target: bool,
     config: Rc<RefCell<Config>>,
 }
 
@@ -43,15 +45,13 @@ impl MagneticManager {
             return Ok(());
         }
 
-        let target = unsafe { GetForegroundWindow() };
-        if target.is_invalid() || target == self.main_hwnd {
+        let Some(target) = find_external_target_window() else {
             return Err(Error::from_hresult(HRESULT::from_win32(
                 ERROR_INVALID_WINDOW_HANDLE.0,
             )));
-        }
+        };
 
         let (offset_x, offset_y) = self.calculate_offset(target)?;
-        let minimize_with_target = self.config.borrow().magnetic_minimize;
 
         MAGNETIC_INSTANCE.with(|cell| {
             *cell.borrow_mut() = Some(MagneticState {
@@ -60,7 +60,6 @@ impl MagneticManager {
                 is_minimized: false,
                 offset_x,
                 offset_y,
-                minimize_with_target,
                 config: self.config.clone(),
             });
         });
@@ -162,7 +161,7 @@ impl MagneticManager {
                 }
 
                 EVENT_SYSTEM_MINIMIZESTART
-                    if hwnd == state.target_hwnd && state.minimize_with_target =>
+                    if hwnd == state.target_hwnd && state.config.borrow().magnetic_minimize =>
                 {
                     state.is_minimized = true;
                     unsafe {
@@ -199,6 +198,25 @@ impl MagneticManager {
                 _ => {}
             }
         });
+    }
+}
+
+fn find_external_target_window() -> Option<HWND> {
+    unsafe {
+        let own_pid = GetCurrentProcessId();
+        let mut candidate = GetForegroundWindow();
+        while !candidate.is_invalid() {
+            let mut candidate_pid = 0;
+            GetWindowThreadProcessId(candidate, Some(&mut candidate_pid));
+            if candidate_pid != 0
+                && candidate_pid != own_pid
+                && IsWindowVisible(candidate).as_bool()
+            {
+                return Some(candidate);
+            }
+            candidate = GetWindow(candidate, GW_HWNDNEXT).ok()?;
+        }
+        None
     }
 }
 

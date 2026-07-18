@@ -5,20 +5,20 @@ use std::rc::Rc;
 
 use windows::{
     Win32::{
-        Foundation::{GetLastError, HMODULE, HWND},
+        Foundation::{COLORREF, GetLastError, HMODULE, HWND},
         Graphics::Gdi::{HBRUSH, UpdateWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW,
-            HICON, IDC_ARROW, IsWindow, LoadCursorW, LoadIconW, MSG, PostQuitMessage,
-            RegisterClassExW, TranslateMessage, WNDCLASSEXW, WNDPROC, WS_EX_NOREDIRECTIONBITMAP,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            HICON, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, LoadIconW, MSG, PostQuitMessage,
+            RegisterClassExW, SetLayeredWindowAttributes, TranslateMessage, WNDCLASSEXW, WNDPROC,
+            WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
     core::{Error, HRESULT, PCWSTR, Result},
 };
 
-use super::{APP, App, CLASS_NAME, DialogWindows, PARENT_CLASS_NAME, WINDOW_TITLE, state};
+use super::{APP, App, CLASS_NAME, PARENT_CLASS_NAME, WINDOW_TITLE, state};
 use crate::clipboard::ClipboardWatcher;
 use crate::config::Config;
 use crate::constants::{
@@ -110,7 +110,7 @@ impl App {
             };
 
             let hwnd = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 CLASS_NAME,
                 WINDOW_TITLE,
                 WS_POPUP,
@@ -123,6 +123,7 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
             created_windows.main = Some(hwnd);
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
@@ -151,7 +152,6 @@ impl App {
                 hotkey: None,
                 clipboard: ClipboardWatcher::new(hwnd),
                 taskbar_created_msg,
-                dialogs: DialogWindows::default(),
                 backlog_store: Rc::new(RefCell::new(BacklogStore::new())),
                 magnetic: None,
                 d2d_renderer: Some(d2d_renderer),
@@ -159,6 +159,7 @@ impl App {
                 composition_init_failures: 0,
                 composition_retry_scheduled: false,
                 hit_region: Vec::new(),
+                full_hit_region: true,
             }));
 
             APP.with(|cell| {
@@ -182,7 +183,10 @@ impl App {
 
             if should_start_clipboard {
                 let mut app_ref = app.borrow_mut();
-                app_ref.clipboard.start();
+                if let Err(error) = app_ref.clipboard.start() {
+                    app_ref.config.borrow_mut().clipboard_watch = false;
+                    tracing::error!("Failed to start clipboard listener: {error}");
+                }
             }
             Self::drain_deferred_messages(&app);
 

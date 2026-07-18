@@ -34,6 +34,7 @@ const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
 const WINDOW_TITLE: PCWSTR = w!("아네모네");
 pub(super) const COMPOSITION_RETRY_TIMER: usize = 0xD2D0;
 pub(super) const CLIPBOARD_DEBOUNCE_TIMER: usize = 0xD2D1;
+pub(super) const CLIPBOARD_READ_RETRY_TIMER: usize = 0xD2D2;
 
 pub struct App {
     hwnd: HWND,
@@ -44,7 +45,6 @@ pub struct App {
     hotkey: Option<HotkeyManager>,
     clipboard: ClipboardWatcher,
     taskbar_created_msg: u32,
-    dialogs: DialogWindows,
     backlog_store: Rc<RefCell<BacklogStore>>,
     magnetic: Option<MagneticManager>,
     d2d_renderer: Option<D2DRenderer>,
@@ -52,15 +52,7 @@ pub struct App {
     composition_init_failures: u32,
     composition_retry_scheduled: bool,
     hit_region: Vec<RECT>,
-}
-
-#[derive(Default)]
-struct DialogWindows {
-    settings: Option<HWND>,
-    translate: Option<HWND>,
-    backlog: Option<HWND>,
-    file_trans: Option<HWND>,
-    hook_settings: Option<HWND>,
+    full_hit_region: bool,
 }
 
 thread_local! {

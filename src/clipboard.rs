@@ -4,7 +4,14 @@ use windows::Win32::{
     System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
     System::Ole::CF_UNICODETEXT,
 };
-use windows::core::Result;
+use windows::core::{Error, Result};
+
+pub enum ClipboardUpdate {
+    Unchanged,
+    Text(String),
+    Retry(Error),
+    Failed(Error),
+}
 
 pub(crate) struct ClipboardGuard;
 
@@ -54,6 +61,8 @@ pub struct ClipboardWatcher {
     hwnd: HWND,
     watching: bool,
     last_sequence: u32,
+    pending_sequence: u32,
+    read_failures: u8,
 }
 
 impl ClipboardWatcher {
@@ -62,59 +71,86 @@ impl ClipboardWatcher {
             hwnd,
             watching: false,
             last_sequence: 0,
+            pending_sequence: 0,
+            read_failures: 0,
         }
     }
 
-    pub fn start(&mut self) {
+    pub fn start(&mut self) -> Result<()> {
         if !self.watching {
             unsafe {
-                if let Err(e) = AddClipboardFormatListener(self.hwnd) {
-                    tracing::warn!("AddClipboardFormatListener failed: {e}");
-                    return;
-                }
+                AddClipboardFormatListener(self.hwnd)?;
             }
             self.watching = true;
             self.last_sequence = unsafe { GetClipboardSequenceNumber() };
+            self.pending_sequence = 0;
+            self.read_failures = 0;
         }
+        Ok(())
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self) -> Result<()> {
         if self.watching {
             unsafe {
-                let _ = RemoveClipboardFormatListener(self.hwnd);
+                RemoveClipboardFormatListener(self.hwnd)?;
             }
             self.watching = false;
         }
+        Ok(())
     }
 
     pub fn is_watching(&self) -> bool {
         self.watching
     }
 
-    pub fn on_clipboard_update(&mut self) -> Option<String> {
+    pub fn on_clipboard_update(&mut self) -> ClipboardUpdate {
         let sequence = unsafe { GetClipboardSequenceNumber() };
         if sequence != 0 && sequence == self.last_sequence {
-            return None;
+            return ClipboardUpdate::Unchanged;
         }
-        self.last_sequence = sequence;
-        self.get_text()
+        if sequence != self.pending_sequence {
+            self.pending_sequence = sequence;
+            self.read_failures = 0;
+        }
+        match self.get_text() {
+            Ok(text) => {
+                self.last_sequence = sequence;
+                self.pending_sequence = 0;
+                self.read_failures = 0;
+                text.map_or(ClipboardUpdate::Unchanged, ClipboardUpdate::Text)
+            }
+            Err(error) => {
+                self.read_failures = self.read_failures.saturating_add(1);
+                if self.read_failures < 3 {
+                    ClipboardUpdate::Retry(error)
+                } else {
+                    self.last_sequence = sequence;
+                    self.pending_sequence = 0;
+                    self.read_failures = 0;
+                    ClipboardUpdate::Failed(error)
+                }
+            }
+        }
     }
 
-    pub fn get_text(&self) -> Option<String> {
+    pub fn get_text(&self) -> Result<Option<String>> {
         unsafe {
-            let _clipboard = ClipboardGuard::open(self.hwnd).ok()?;
+            let _clipboard = ClipboardGuard::open(self.hwnd)?;
 
             let format = CF_UNICODETEXT.0 as u32;
             (|| {
                 if IsClipboardFormatAvailable(format).is_err() {
-                    return None;
+                    return Ok(None);
                 }
 
-                let handle = GetClipboardData(format).ok()?;
+                let handle = GetClipboardData(format)?;
                 let hglobal = windows::Win32::Foundation::HGLOBAL(handle.0);
                 let byte_size = GlobalSize(hglobal);
                 if byte_size == 0 {
-                    return None;
+                    return Err(Error::new(
+                        E_FAIL,
+                        "클립보드 text buffer 크기를 읽을 수 없습니다",
+                    ));
                 }
                 if !byte_size.is_multiple_of(2) {
                     tracing::warn!(
@@ -126,7 +162,10 @@ impl ClipboardWatcher {
 
                 let ptr = GlobalLock(hglobal) as *const u16;
                 if ptr.is_null() {
-                    return None;
+                    return Err(Error::new(
+                        E_FAIL,
+                        "클립보드 text buffer를 잠글 수 없습니다",
+                    ));
                 }
 
                 let mut len = 0;
@@ -138,7 +177,7 @@ impl ClipboardWatcher {
                 let text = String::from_utf16_lossy(slice);
 
                 let _ = GlobalUnlock(hglobal);
-                Some(text)
+                Ok(Some(text))
             })()
         }
     }
@@ -146,6 +185,8 @@ impl ClipboardWatcher {
 
 impl Drop for ClipboardWatcher {
     fn drop(&mut self) {
-        self.stop();
+        if let Err(error) = self.stop() {
+            tracing::warn!("RemoveClipboardFormatListener failed during drop: {error}");
+        }
     }
 }

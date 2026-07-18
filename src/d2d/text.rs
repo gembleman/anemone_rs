@@ -62,6 +62,22 @@ fn compute_outline_bitmap_bounds(
 }
 
 impl D2DRenderer {
+    pub fn measure_text_height(
+        &self,
+        text: &str,
+        style: &TextRenderStyle,
+        max_width: f32,
+    ) -> Result<f32> {
+        const MEASURE_MAX_HEIGHT: f32 = 1_000_000.0;
+        let layout =
+            self.create_text_layout_uncached(text, style, max_width, MEASURE_MAX_HEIGHT)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.GetMetrics(&mut metrics)?;
+        }
+        Ok(metrics.height.max(style.font_size.max(1) as f32))
+    }
+
     pub fn draw_text(
         &mut self,
         target: &ID2D1RenderTarget,

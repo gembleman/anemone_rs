@@ -4,7 +4,7 @@ impl App {
     pub(super) fn run_paint_bench(&mut self, iters: usize) {
         let was_watching = self.clipboard.is_watching();
         if was_watching {
-            self.clipboard.stop();
+            let _ = self.clipboard.stop();
         }
 
         const WARMUP: usize = 16;
@@ -21,7 +21,7 @@ impl App {
             if let Err(e) = self.paint() {
                 tracing::warn!("bench paint failed: {e}");
                 if was_watching {
-                    self.clipboard.start();
+                    let _ = self.clipboard.start();
                 }
                 return;
             }
@@ -30,7 +30,7 @@ impl App {
         acc.report("paint");
 
         if was_watching {
-            self.clipboard.start();
+            let _ = self.clipboard.start();
         }
     }
 
@@ -39,7 +39,7 @@ impl App {
 
         let was_watching = self.clipboard.is_watching();
         if was_watching {
-            self.clipboard.stop();
+            let _ = self.clipboard.stop();
         }
 
         let no_outline = bench::bench_disable_outline();
@@ -71,7 +71,7 @@ impl App {
                     self.state.translated_text = t;
                 }
                 if was_watching {
-                    self.clipboard.start();
+                    let _ = self.clipboard.start();
                 }
                 return;
             }
@@ -94,7 +94,7 @@ impl App {
                     self.state.translated_text = t;
                 }
                 if was_watching {
-                    self.clipboard.start();
+                    let _ = self.clipboard.start();
                 }
                 return;
             }
@@ -111,7 +111,7 @@ impl App {
             self.state.translated_text = t;
         }
         if was_watching {
-            self.clipboard.start();
+            let _ = self.clipboard.start();
         }
     }
 }

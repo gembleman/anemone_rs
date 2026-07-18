@@ -2,14 +2,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ColorType, HookConfig, TextAlign, TextStyle, TextType, TranslationConfig};
+use super::{ColorType, TextAlign, TextStyle, TextType, TranslationConfig};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub window_visible: bool,
     pub window_topmost: bool,
-    pub temp_window_hide: bool,
     pub click_through: bool,
 
     pub clipboard_watch: bool,
@@ -41,28 +40,10 @@ pub struct Config {
     pub shadow_offset_x: i32,
     pub shadow_offset_y: i32,
 
-    pub repeat_text_mode: u8,
-
     pub separate_name: bool,
-    pub revise_name: bool,
-    pub middle_bracket_recognize: bool,
-
-    #[serde(default)]
-    pub hook: HookConfig,
 
     #[serde(default)]
     pub translation: TranslationConfig,
-
-    pub extern_hotkey: bool,
-
-    pub hide_unwatch_clipboard: bool,
-    pub hide_unlock_hotkey: bool,
-
-    pub update_notify: bool,
-
-    pub prev_search_num: bool,
-
-    pub force_anedic: bool,
 }
 
 impl Default for Config {
@@ -70,7 +51,6 @@ impl Default for Config {
         Self {
             window_visible: true,
             window_topmost: true,
-            temp_window_hide: false,
             click_through: false,
 
             clipboard_watch: true,
@@ -102,22 +82,9 @@ impl Default for Config {
             shadow_offset_x: 2,
             shadow_offset_y: 2,
 
-            repeat_text_mode: 0,
-
             separate_name: true,
-            revise_name: false,
-            middle_bracket_recognize: false,
-
-            hook: HookConfig::default(),
 
             translation: TranslationConfig::default(),
-
-            extern_hotkey: false,
-            hide_unwatch_clipboard: false,
-            hide_unlock_hotkey: false,
-            update_notify: true,
-            prev_search_num: false,
-            force_anedic: false,
         }
     }
 }
@@ -130,7 +97,6 @@ impl Config {
         self.name_margin = self.name_margin.clamp(0, 300);
         self.shadow_offset_x = self.shadow_offset_x.clamp(0, 20);
         self.shadow_offset_y = self.shadow_offset_y.clamp(0, 20);
-        self.repeat_text_mode = self.repeat_text_mode.min(4);
         self.translation.eztrans_process_count =
             self.translation.eztrans_process_count.clamp(1, 16);
         self.translation.normalize_custom_apis();
@@ -162,10 +128,6 @@ impl Config {
 
     pub fn toggle_click_through(&mut self) {
         self.click_through = !self.click_through;
-    }
-
-    pub fn toggle_clipboard_watch(&mut self) {
-        self.clipboard_watch = !self.clipboard_watch;
     }
 
     pub fn toggle_background_visible(&mut self) {

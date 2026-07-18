@@ -166,9 +166,20 @@ impl DispatchState {
         }
     }
 
+    #[cfg(test)]
     fn take_response(&mut self, req_id: u64) -> Option<TranslationResponse> {
         let idx = self.pending.iter().position(|e| e.req_id == req_id)?;
         self.pending.remove(idx).map(|e| e.response)
+    }
+
+    fn take_response_for_target(&mut self, target: TargetId) -> Option<(u64, TranslationResponse)> {
+        let idx = self
+            .pending
+            .iter()
+            .position(|entry| entry.target == target)?;
+        self.pending
+            .remove(idx)
+            .map(|entry| (entry.req_id, entry.response))
     }
 
     fn drop_response(&mut self, req_id: u64) {
@@ -319,9 +330,18 @@ impl TranslationDispatch {
         Ok(id)
     }
 
+    #[cfg(test)]
     pub(crate) fn take_response(&self, req_id: u64) -> Option<TranslationResponse> {
         let mut st = self.shared.state.lock().expect("dispatch state poisoned");
         st.take_response(req_id)
+    }
+
+    pub(crate) fn take_response_for_target(
+        &self,
+        target: TargetId,
+    ) -> Option<(u64, TranslationResponse)> {
+        let mut st = self.shared.state.lock().expect("dispatch state poisoned");
+        st.take_response_for_target(target)
     }
 
     pub(crate) fn unregister(&self, target: TargetId) {

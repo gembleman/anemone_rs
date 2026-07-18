@@ -13,17 +13,10 @@ use crate::translation::{Language, TranslationEngine};
 struct WindowMessageNotifier;
 
 impl CompletionNotifier for WindowMessageNotifier {
-    fn notify(&self, target: TargetId, request_id: u64) -> Result<(), String> {
+    fn notify(&self, target: TargetId, _request_id: u64) -> Result<(), String> {
         let hwnd = HWND(target.get() as *mut std::ffi::c_void);
-        unsafe {
-            PostMessageW(
-                Some(hwnd),
-                WM_TRANSLATION_COMPLETE,
-                WPARAM(request_id as usize),
-                LPARAM(0),
-            )
-        }
-        .map_err(|error| error.to_string())
+        unsafe { PostMessageW(Some(hwnd), WM_TRANSLATION_COMPLETE, WPARAM(0), LPARAM(0)) }
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -58,8 +51,8 @@ pub(crate) fn request_translation(
     )
 }
 
-pub(crate) fn take_response(request_id: u64) -> Option<TranslationResponse> {
-    dispatch().take_response(request_id)
+pub(crate) fn take_response(hwnd: HWND) -> Option<(u64, TranslationResponse)> {
+    dispatch().take_response_for_target(target(hwnd))
 }
 
 pub(crate) fn unregister_translation_hwnd(hwnd: HWND) {
