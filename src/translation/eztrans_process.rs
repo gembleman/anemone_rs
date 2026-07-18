@@ -57,7 +57,8 @@ pub(crate) struct EzTransProcessPool {
 
 impl EzTransProcessPool {
     fn new(config: EzTransProcessConfig) -> Result<Self, String> {
-        let process_count = config.process_count.clamp(1, 16);
+        let process_count =
+            crate::config::limits::eztrans_process_count_usize(config.process_count);
         let (ready_sender, ready_receiver) = mpsc::channel();
         let initialization_gate = Arc::new(Mutex::new(()));
         let mut workers = Vec::with_capacity(process_count);
@@ -115,7 +116,8 @@ impl EzTransProcessPool {
     fn matches(&self, config: &EzTransProcessConfig) -> bool {
         self.config.dll_path == config.dll_path
             && self.config.dat_path == config.dat_path
-            && self.config.process_count == config.process_count.clamp(1, 16)
+            && self.config.process_count
+                == crate::config::limits::eztrans_process_count_usize(config.process_count)
     }
 }
 

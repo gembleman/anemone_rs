@@ -1,18 +1,18 @@
-pub mod custom;
-pub mod deepl;
+pub(crate) mod custom;
+pub(crate) mod deepl;
 mod error;
 mod eztrans;
 mod eztrans_actor;
 mod eztrans_process;
-pub mod google;
+pub(crate) mod google;
 pub(crate) mod http_common;
 mod job;
 mod language;
-pub mod llm;
-pub mod manual;
-pub mod papago;
-pub mod settings;
-pub mod worker;
+pub(crate) mod llm;
+pub(crate) mod manual;
+pub(crate) mod papago;
+pub(crate) mod settings;
+pub(crate) mod worker;
 
 pub use error::{TranslationError, TranslationResult};
 pub use eztrans::EzTransTranslator;
