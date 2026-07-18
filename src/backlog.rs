@@ -48,7 +48,7 @@ impl LogEntry {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct BacklogStore {
     entries: VecDeque<LogEntry>,
     text_bytes: usize,

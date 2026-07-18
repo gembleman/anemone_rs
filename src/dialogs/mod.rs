@@ -1,5 +1,6 @@
 pub mod helpers;
-mod models;
+pub(crate) mod host;
+pub(crate) mod models;
 
 pub mod backlog;
 pub mod color;
@@ -12,7 +13,7 @@ pub mod settings;
 pub mod translate;
 
 pub use crate::backlog::{BacklogStore, LogEntry};
-pub use backlog::{BacklogDialog, add_to_backlog};
+pub use backlog::BacklogDialog;
 pub use file_trans::FileTransDialog;
 pub use settings::SettingsDialog;
 pub use translate::TranslateDialog;

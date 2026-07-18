@@ -1,0 +1,108 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+};
+
+use super::{App, state::AppAction, state::DialogKind, state::Effect};
+use crate::constants::WM_APP_ACTION;
+use crate::dialogs::models::SettingsDraft;
+use crate::window;
+
+#[derive(Clone)]
+pub(crate) struct AppActionSender {
+    hwnd: HWND,
+    queue: Rc<RefCell<VecDeque<AppAction>>>,
+}
+
+impl AppActionSender {
+    pub(super) fn new(hwnd: HWND, queue: Rc<RefCell<VecDeque<AppAction>>>) -> Self {
+        Self { hwnd, queue }
+    }
+
+    fn send(&self, action: AppAction) {
+        self.queue.borrow_mut().push_back(action);
+        if let Err(error) =
+            unsafe { PostMessageW(Some(self.hwnd), WM_APP_ACTION, WPARAM(0), LPARAM(0)) }
+        {
+            tracing::error!("AppAction 알림을 게시하지 못했습니다: {error}");
+        }
+    }
+
+    pub(crate) fn preview_settings(&self, draft: SettingsDraft) {
+        self.send(AppAction::PreviewSettings(draft));
+    }
+
+    pub(crate) fn commit_settings(&self, draft: SettingsDraft) {
+        self.send(AppAction::CommitSettings(draft));
+    }
+
+    pub(crate) fn clear_backlog(&self) {
+        self.send(AppAction::ClearBacklog);
+    }
+}
+
+impl App {
+    pub(super) fn action_sender(&self) -> AppActionSender {
+        AppActionSender::new(self.hwnd, self.action_queue.clone())
+    }
+
+    pub(super) fn process_actions(&mut self) {
+        loop {
+            let action = { self.action_queue.borrow_mut().pop_front() };
+            let Some(action) = action else {
+                break;
+            };
+            let effects = self.model.update(action);
+            self.run_effects(effects);
+        }
+    }
+
+    pub(super) fn run_effects(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Repaint => {
+                    if let Err(error) = self.paint() {
+                        tracing::warn!("AppAction repaint failed: {error}");
+                    }
+                }
+                Effect::SyncWindowState => self.sync_window_state(),
+                Effect::SaveConfig => {
+                    if let Err(error) = self.model.config.save() {
+                        tracing::error!("AppAction 설정 저장 실패: {error}");
+                    }
+                }
+                Effect::SetWindowVisible(visible) => {
+                    window::set_window_visible(self.hwnd, visible);
+                    if let Some(magnetic) = self.magnetic.as_mut() {
+                        magnetic.update_policy(
+                            self.model.config.magnetic_minimize,
+                            self.model.config.window_visible,
+                        );
+                    }
+                }
+                Effect::SetClickThrough(enabled) => {
+                    window::set_click_through(self.hwnd, enabled);
+                }
+                Effect::SetClipboardWatch(enabled) => self.apply_clipboard_watch(enabled),
+                Effect::SetMagnetic(enabled) => self.apply_magnetic_request(enabled),
+                Effect::OpenDialog(kind) => match kind {
+                    DialogKind::Settings => self.open_settings_dialog(),
+                    DialogKind::Translate => self.open_translate_dialog(),
+                    DialogKind::Backlog => self.open_backlog_dialog(),
+                    DialogKind::FileTranslation => self.open_file_trans_dialog(),
+                },
+                Effect::Close => {
+                    if let Err(error) =
+                        unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+                    {
+                        tracing::error!("WM_CLOSE 게시 실패: {error}");
+                    }
+                }
+            }
+        }
+    }
+}

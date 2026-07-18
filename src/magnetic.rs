@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::ptr;
-use std::rc::Rc;
 
 use windows::{
     Win32::{
@@ -10,15 +9,14 @@ use windows::{
     core::*,
 };
 
-use crate::config::Config;
-
 struct MagneticState {
     main_hwnd: HWND,
     target_hwnd: HWND,
     is_minimized: bool,
     offset_x: i32,
     offset_y: i32,
-    config: Rc<RefCell<Config>>,
+    minimize_with_target: bool,
+    window_visible: bool,
 }
 
 thread_local! {
@@ -28,16 +26,29 @@ thread_local! {
 pub struct MagneticManager {
     main_hwnd: HWND,
     event_hook: HWINEVENTHOOK,
-    config: Rc<RefCell<Config>>,
+    minimize_with_target: bool,
+    window_visible: bool,
 }
 
 impl MagneticManager {
-    pub fn new(main_hwnd: HWND, config: Rc<RefCell<Config>>) -> Self {
+    pub fn new(main_hwnd: HWND, minimize_with_target: bool, window_visible: bool) -> Self {
         Self {
             main_hwnd,
             event_hook: HWINEVENTHOOK::default(),
-            config,
+            minimize_with_target,
+            window_visible,
         }
+    }
+
+    pub fn update_policy(&mut self, minimize_with_target: bool, window_visible: bool) {
+        self.minimize_with_target = minimize_with_target;
+        self.window_visible = window_visible;
+        MAGNETIC_INSTANCE.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                state.minimize_with_target = minimize_with_target;
+                state.window_visible = window_visible;
+            }
+        });
     }
 
     pub fn start(&mut self) -> Result<()> {
@@ -60,7 +71,8 @@ impl MagneticManager {
                 is_minimized: false,
                 offset_x,
                 offset_y,
-                config: self.config.clone(),
+                minimize_with_target: self.minimize_with_target,
+                window_visible: self.window_visible,
             });
         });
 
@@ -96,7 +108,7 @@ impl MagneticManager {
 
         MAGNETIC_INSTANCE.with(|cell| *cell.borrow_mut() = None);
 
-        if self.config.borrow().window_visible {
+        if self.window_visible {
             unsafe {
                 let _ = ShowWindow(self.main_hwnd, SW_SHOW);
             }
@@ -161,7 +173,7 @@ impl MagneticManager {
                 }
 
                 EVENT_SYSTEM_MINIMIZESTART
-                    if hwnd == state.target_hwnd && state.config.borrow().magnetic_minimize =>
+                    if hwnd == state.target_hwnd && state.minimize_with_target =>
                 {
                     state.is_minimized = true;
                     unsafe {
@@ -171,7 +183,7 @@ impl MagneticManager {
 
                 EVENT_SYSTEM_MINIMIZEEND if hwnd == state.target_hwnd && state.is_minimized => {
                     state.is_minimized = false;
-                    if state.config.borrow().window_visible {
+                    if state.window_visible {
                         unsafe {
                             let _ = ShowWindow(state.main_hwnd, SW_SHOWNOACTIVATE);
                         }

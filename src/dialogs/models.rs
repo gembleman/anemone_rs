@@ -1,4 +1,33 @@
+use std::ops::{Deref, DerefMut};
+
 use crate::config::{Config, LlmGlossaryEntry};
+
+#[derive(Clone, Debug)]
+pub(crate) struct SettingsDraft(Config);
+
+impl SettingsDraft {
+    pub(crate) fn new(config: Config) -> Self {
+        Self(config)
+    }
+
+    pub(crate) fn into_config(self) -> Config {
+        self.0
+    }
+}
+
+impl Deref for SettingsDraft {
+    type Target = Config;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for SettingsDraft {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftChange {
