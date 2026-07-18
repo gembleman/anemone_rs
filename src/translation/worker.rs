@@ -1,13 +1,14 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use isolang::Language;
 use thiserror::Error;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::task::{AbortHandle, JoinSet};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -82,6 +83,11 @@ pub struct TranslationResponse {
 struct DispatchJob {
     hwnd_raw: usize,
     req: TranslationRequest,
+}
+
+enum WorkerCommand {
+    Request(DispatchJob),
+    Unregister(usize),
 }
 
 struct DispatchState {
@@ -173,7 +179,7 @@ impl DispatchShared {
 }
 
 pub struct TranslationDispatch {
-    sender: Mutex<Option<Sender<DispatchJob>>>,
+    sender: Mutex<Option<UnboundedSender<WorkerCommand>>>,
     shared: Arc<DispatchShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -192,6 +198,10 @@ pub fn unregister_hwnd(hwnd: HWND) {
     dispatch().unregister_hwnd(hwnd);
 }
 
+pub fn cancel(hwnd: HWND) {
+    dispatch().cancel(hwnd);
+}
+
 pub fn shutdown() {
     if let Some(d) = DISPATCH.get() {
         d.shutdown();
@@ -200,7 +210,7 @@ pub fn shutdown() {
 
 impl TranslationDispatch {
     fn spawn() -> Self {
-        let (tx, rx) = mpsc::channel::<DispatchJob>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<WorkerCommand>();
         let shared = Arc::new(DispatchShared::new());
         let worker_shared = shared.clone();
 
@@ -258,16 +268,16 @@ impl TranslationDispatch {
         let send_result = {
             let s = self.sender.lock().expect("dispatch sender poisoned");
             match s.as_ref() {
-                Some(tx) => tx.send(DispatchJob { hwnd_raw, req }),
+                Some(tx) => tx.send(WorkerCommand::Request(DispatchJob { hwnd_raw, req })),
                 None => {
                     let _ = latest.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
                     return Err(TranslationRequestError::WorkerUnavailable);
                 }
             }
         };
-        if let Err(error) = send_result {
+        if send_result.is_err() {
             let _ = latest.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
-            tracing::error!("Failed to send translation request: {error}");
+            tracing::error!("translation worker command channel is closed");
             return Err(TranslationRequestError::WorkerUnavailable);
         }
 
@@ -281,14 +291,29 @@ impl TranslationDispatch {
 
     pub fn unregister_hwnd(&self, hwnd: HWND) {
         let hwnd_raw = hwnd.0 as usize;
+        self.cancel_raw(hwnd_raw);
+        self.shared.drop_latest_atomic(hwnd_raw);
+    }
+
+    pub fn cancel(&self, hwnd: HWND) {
+        self.cancel_raw(hwnd.0 as usize);
+    }
+
+    fn cancel_raw(&self, hwnd_raw: usize) {
         {
             let mut st = self.shared.state.lock().expect("dispatch state poisoned");
             st.drop_hwnd(hwnd_raw);
         }
-        self.shared.drop_latest_atomic(hwnd_raw);
+        if let Some(latest) = self.shared.latest_atomic_lookup(hwnd_raw) {
+            latest.store(0, Ordering::Release);
+        }
+        let sender = self.sender.lock().expect("dispatch sender poisoned");
+        if let Some(sender) = sender.as_ref() {
+            let _ = sender.send(WorkerCommand::Unregister(hwnd_raw));
+        }
     }
 
-    fn worker_thread(rx: Receiver<DispatchJob>, shared: Arc<DispatchShared>) {
+    fn worker_thread(rx: UnboundedReceiver<WorkerCommand>, shared: Arc<DispatchShared>) {
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -300,57 +325,94 @@ impl TranslationDispatch {
             }
         };
 
-        rt.block_on(async {
-            let client = super::http_common::shared_client();
+        rt.block_on(Self::worker_loop(rx, shared));
+        rt.shutdown_timeout(Duration::from_secs(2));
+    }
 
-            while let Ok(job) = rx.recv() {
-                let DispatchJob { hwnd_raw, req } = job;
+    async fn worker_loop(mut rx: UnboundedReceiver<WorkerCommand>, shared: Arc<DispatchShared>) {
+        let client = super::http_common::shared_client();
+        let mut tasks: JoinSet<(usize, u64)> = JoinSet::new();
+        let mut active: HashMap<usize, (u64, AbortHandle)> = HashMap::new();
 
-                let latest = shared
-                    .latest_atomic_lookup(hwnd_raw)
-                    .map(|a| a.load(Ordering::Acquire))
-                    .unwrap_or(0);
-                if req.id < latest {
-                    tracing::debug!("요청 #{} 폐기 (더 최신 요청 존재)", req.id);
-                    continue;
-                }
-
-                let result = Self::translate_async(&req, &client).await;
-
-                let latest = shared
-                    .latest_atomic_lookup(hwnd_raw)
-                    .map(|a| a.load(Ordering::Acquire))
-                    .unwrap_or(0);
-                if req.id < latest {
-                    tracing::debug!("응답 #{} 폐기 (stale)", req.id);
-                    continue;
-                }
-
-                if shared.latest_atomic_lookup(hwnd_raw).is_none() {
-                    tracing::debug!("응답 #{} 폐기 (대상 hwnd 등록 해제)", req.id);
-                    continue;
-                }
-
-                {
-                    let mut st = shared.state.lock().expect("dispatch state poisoned");
-                    st.push_response(PendingEntry {
-                        req_id: req.id,
-                        hwnd_raw,
-                        response: TranslationResponse { result },
-                    });
-                }
-
-                unsafe {
-                    let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-                    let _ = PostMessageW(
-                        Some(hwnd),
-                        WM_TRANSLATION_COMPLETE,
-                        WPARAM(req.id as usize),
-                        LPARAM(0),
-                    );
+        loop {
+            tokio::select! {
+                biased;
+                command = rx.recv() => match command {
+                    Some(WorkerCommand::Request(job)) => {
+                        let DispatchJob { hwnd_raw, req } = job;
+                        let latest = shared
+                            .latest_atomic_lookup(hwnd_raw)
+                            .map(|slot| slot.load(Ordering::Acquire))
+                            .unwrap_or(0);
+                        if req.id < latest {
+                            continue;
+                        }
+                        if let Some((_, previous)) = active.remove(&hwnd_raw) {
+                            previous.abort();
+                        }
+                        let req_id = req.id;
+                        let task_shared = shared.clone();
+                        let task_client = client.clone();
+                        let abort = tasks.spawn(async move {
+                            Self::process_job(hwnd_raw, req, task_shared, task_client).await;
+                            (hwnd_raw, req_id)
+                        });
+                        active.insert(hwnd_raw, (req_id, abort));
+                    }
+                    Some(WorkerCommand::Unregister(hwnd_raw)) => {
+                        if let Some((_, task)) = active.remove(&hwnd_raw) {
+                            task.abort();
+                        }
+                    }
+                    None => {
+                        tasks.abort_all();
+                        while tasks.join_next().await.is_some() {}
+                        break;
+                    }
+                },
+                completion = tasks.join_next(), if !tasks.is_empty() => {
+                    if let Some(Ok((hwnd_raw, req_id))) = completion
+                        && active.get(&hwnd_raw).map(|entry| entry.0) == Some(req_id)
+                    {
+                        active.remove(&hwnd_raw);
+                    }
                 }
             }
-        });
+        }
+    }
+
+    async fn process_job(
+        hwnd_raw: usize,
+        req: TranslationRequest,
+        shared: Arc<DispatchShared>,
+        client: reqwest::Client,
+    ) {
+        let result = Self::translate_async(&req, &client).await;
+        let latest = shared
+            .latest_atomic_lookup(hwnd_raw)
+            .map(|slot| slot.load(Ordering::Acquire));
+        if latest != Some(req.id) {
+            return;
+        }
+
+        {
+            let mut state = shared.state.lock().expect("dispatch state poisoned");
+            state.push_response(PendingEntry {
+                req_id: req.id,
+                hwnd_raw,
+                response: TranslationResponse { result },
+            });
+        }
+
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_TRANSLATION_COMPLETE,
+                WPARAM(req.id as usize),
+                LPARAM(0),
+            );
+        }
     }
 
     const MAX_RETRIES: u32 = 3;
@@ -389,7 +451,12 @@ impl TranslationDispatch {
                 Ok(s) => return Ok(s),
                 Err(e) => {
                     if Self::deepl_should_fallback(&e) && offset + 1 < keys.len() {
-                        tracing::warn!("DeepL 키 #{} 실패(폴백): {}", idx, e);
+                        tracing::warn!(
+                            key_index = idx,
+                            category = e.log_category(),
+                            status_code = ?e.log_status_code(),
+                            "DeepL key failed; trying fallback"
+                        );
                         last_err = Some(e);
                         continue;
                     }
@@ -403,7 +470,9 @@ impl TranslationDispatch {
 
     fn deepl_should_fallback(err: &TranslationError) -> bool {
         match err {
-            TranslationError::Api { code, .. } => matches!(code, 429 | 456 | 403),
+            TranslationError::Api { code, .. } | TranslationError::RateLimited { code, .. } => {
+                matches!(code, 429 | 456 | 403)
+            }
             _ => false,
         }
     }
@@ -416,21 +485,34 @@ impl TranslationDispatch {
 
         for attempt in 0..=Self::MAX_RETRIES {
             if attempt > 0 {
-                let delay = Self::INITIAL_BACKOFF_MS * 2u64.pow(attempt - 1);
-                tracing::warn!(
-                    "번역 재시도 ({}/{}), {}ms 후...",
-                    attempt,
-                    Self::MAX_RETRIES,
-                    delay
+                let exponential =
+                    Duration::from_millis(Self::INITIAL_BACKOFF_MS * 2u64.pow(attempt - 1));
+                let server_delay = last_err
+                    .as_ref()
+                    .and_then(TranslationError::retry_after)
+                    .unwrap_or(exponential);
+                let jitter = Duration::from_millis(
+                    (req.id.wrapping_mul(37).wrapping_add(attempt as u64 * 101)) % 251,
                 );
-                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                let delay = server_delay.saturating_add(jitter);
+                tracing::warn!(
+                    attempt,
+                    max_retries = Self::MAX_RETRIES,
+                    delay_ms = delay.as_millis(),
+                    "translation retry scheduled"
+                );
+                tokio::time::sleep(delay).await;
             }
 
             match Self::translate_once(req, client).await {
                 Ok(result) => return Ok(result),
                 Err(e) => {
                     if e.is_retryable() && attempt < Self::MAX_RETRIES {
-                        tracing::warn!("재시도 가능한 에러: {}", e);
+                        tracing::warn!(
+                            category = e.log_category(),
+                            status_code = ?e.log_status_code(),
+                            "retryable translation failure"
+                        );
                         last_err = Some(e);
                         continue;
                     }
