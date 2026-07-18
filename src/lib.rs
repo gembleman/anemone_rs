@@ -14,6 +14,7 @@ mod logging;
 mod magnetic;
 mod menu;
 mod runtime;
+mod secret_store;
 mod services;
 mod settings_model;
 pub mod translation;
@@ -51,6 +52,11 @@ fn init_com_sta() {
 
 pub fn run() {
     harden_dll_search_path();
+
+    if let Err(error) = runtime::initialize() {
+        eprintln!("Anemone 데이터 경로 초기화 실패: {error}");
+        std::process::exit(1);
+    }
 
     match cli::run() {
         cli::CliOutcome::Done(code) => {
