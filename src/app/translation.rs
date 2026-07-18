@@ -137,34 +137,26 @@ impl App {
     }
 
     fn request_translation_async(&mut self, text: &str) {
-        use crate::translation::TranslationJobSpec;
+        use crate::translation::PreparedJob;
 
         let config = self.config.borrow();
-        let spec = match TranslationJobSpec::from_config(&config.translation) {
+        let job = match PreparedJob::from_config(&config.translation) {
             Ok(spec) => spec,
             Err(error) => {
                 tracing::warn!("자동 번역 요청을 구성할 수 없습니다: {error}");
                 return;
             }
         };
-        if let Err(error) = spec.prepare() {
+        if let Err(error) = job.prepare() {
             tracing::warn!("자동 번역 엔진을 준비할 수 없습니다: {error}");
             return;
         }
 
         drop(config);
 
-        let (engine, source_lang, target_lang, credentials) = spec.into_parts();
         let original: Arc<str> = Arc::from(text);
 
-        let request = request_translation(
-            self.hwnd,
-            Arc::clone(&original),
-            engine,
-            source_lang,
-            target_lang,
-            credentials,
-        );
+        let request = request_translation(self.hwnd, Arc::clone(&original), job);
 
         match request {
             Ok(req_id) => {

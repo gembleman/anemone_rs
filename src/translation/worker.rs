@@ -10,9 +10,10 @@ use crate::constants::MAX_RESPONSE_STORAGE;
 use thiserror::Error;
 use tokio::sync::{Semaphore, watch};
 
-use super::custom::CustomApiCallParams;
-use super::llm::{LlmCallParams, LlmProvider};
-use super::{Language, TranslationEngine, TranslationError, TranslationResult};
+use super::llm::LlmProvider;
+use super::{
+    DeepLStrategy, Language, PreparedEngineKind, PreparedJob, TranslationError, TranslationResult,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum TranslationRequestError {
@@ -20,57 +21,11 @@ pub enum TranslationRequestError {
     WorkerUnavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DeepLStrategy {
-    #[default]
-    Failover,
-    RoundRobin,
-}
-
-#[derive(Clone, Default)]
-pub enum EngineCredentials {
-    #[default]
-    None,
-    DeepL {
-        keys: Vec<String>,
-        strategy: DeepLStrategy,
-    },
-    Papago {
-        client_id: String,
-        client_secret: String,
-    },
-    Llm(LlmCallParams),
-    Custom(CustomApiCallParams),
-}
-
-impl std::fmt::Debug for EngineCredentials {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::None => formatter.write_str("None"),
-            Self::DeepL { keys, strategy } => formatter
-                .debug_struct("DeepL")
-                .field("key_count", &keys.len())
-                .field("strategy", strategy)
-                .finish(),
-            Self::Papago { .. } => formatter.write_str("Papago(<redacted>)"),
-            Self::Llm(parameters) => formatter
-                .debug_struct("Llm")
-                .field("provider", &parameters.provider)
-                .field("model", &parameters.effective_model())
-                .finish(),
-            Self::Custom(_) => formatter.write_str("Custom(<redacted>)"),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct TranslationRequest {
     pub id: u64,
     pub text: Arc<str>,
-    pub engine: TranslationEngine,
-    pub source_lang: Language,
-    pub target_lang: Language,
-    pub credentials: EngineCredentials,
+    pub job: PreparedJob,
 }
 
 #[derive(Debug, Clone)]
@@ -399,7 +354,7 @@ impl TranslationDispatch {
         } = job;
 
         let translate = async {
-            let _permit = if req.engine == TranslationEngine::EzTrans {
+            let _permit = if req.job.engine().is_blocking() {
                 None
             } else {
                 match http_limit.acquire_owned().await {
@@ -477,9 +432,7 @@ impl TranslationDispatch {
         keys: &[String],
         strategy: DeepLStrategy,
     ) -> TranslationResult {
-        if keys.is_empty() || keys.iter().all(String::is_empty) {
-            return Err(TranslationError::MissingApiKey);
-        }
+        debug_assert!(!keys.is_empty());
 
         let start = match strategy {
             DeepLStrategy::Failover => 0,
@@ -490,13 +443,9 @@ impl TranslationDispatch {
             }
         };
 
-        let mut last_err: Option<TranslationError> = None;
         for offset in 0..keys.len() {
             let idx = (start + offset) % keys.len();
             let key = &keys[idx];
-            if key.is_empty() {
-                continue;
-            }
             match super::deepl::translate_async_with_client(client, text, source, target, key).await
             {
                 Ok(s) => return Ok(s),
@@ -508,7 +457,6 @@ impl TranslationDispatch {
                             status_code = ?e.log_status_code(),
                             "DeepL key failed; trying fallback"
                         );
-                        last_err = Some(e);
                         continue;
                     }
                     return Err(e);
@@ -516,7 +464,7 @@ impl TranslationDispatch {
             }
         }
 
-        Err(last_err.unwrap_or(TranslationError::MissingApiKey))
+        unreachable!("prepared DeepL keys are non-empty")
     }
 
     fn deepl_should_fallback(err: &TranslationError) -> bool {
@@ -535,10 +483,10 @@ impl TranslationDispatch {
         let mut last_err = None;
 
         let length = req.text.chars().count();
-        let max = req.engine.max_input_chars();
+        let max = req.job.engine().max_input_chars();
         if length > max {
             return Err(TranslationError::InputTooLong {
-                engine: req.engine.to_str(),
+                engine: req.job.engine().display_name(),
                 length,
                 max,
             });
@@ -592,11 +540,12 @@ impl TranslationDispatch {
         req: &TranslationRequest,
         client: &reqwest::Client,
     ) -> TranslationResult {
-        match req.engine {
-            TranslationEngine::EzTrans => {
+        let languages = req.job.languages();
+        match req.job.engine().kind() {
+            PreparedEngineKind::EzTrans(_) => {
                 let text = Arc::clone(&req.text);
-                let source = req.source_lang;
-                let target = req.target_lang;
+                let source = languages.source();
+                let target = languages.target();
 
                 match tokio::task::spawn_blocking(move || {
                     super::translate_with_eztrans(&text, source, target)
@@ -610,61 +559,48 @@ impl TranslationDispatch {
                     ))),
                 }
             }
-            TranslationEngine::Google => {
+            PreparedEngineKind::Google => {
                 super::google::translate_async_with_client(
                     client,
                     &req.text,
-                    req.source_lang,
-                    req.target_lang,
+                    languages.source(),
+                    languages.target(),
                 )
                 .await
             }
-            TranslationEngine::DeepL => {
-                let (keys, strategy) = match &req.credentials {
-                    EngineCredentials::DeepL { keys, strategy } => (keys.as_slice(), *strategy),
-                    _ => (&[][..], DeepLStrategy::Failover),
-                };
+            PreparedEngineKind::DeepL { keys, strategy } => {
                 Self::translate_deepl_multi_key(
                     client,
                     &req.text,
-                    req.source_lang,
-                    req.target_lang,
-                    keys,
-                    strategy,
+                    languages.source(),
+                    languages.target(),
+                    keys.as_slice(),
+                    *strategy,
                 )
                 .await
             }
-            TranslationEngine::Papago => {
-                let empty = String::new();
-                let (client_id, client_secret) = match &req.credentials {
-                    EngineCredentials::Papago {
-                        client_id,
-                        client_secret,
-                    } => (client_id, client_secret),
-                    _ => (&empty, &empty),
-                };
+            PreparedEngineKind::Papago {
+                client_id,
+                client_secret,
+            } => {
                 super::papago::translate_async_with_client(
                     client,
                     &req.text,
-                    req.source_lang,
-                    req.target_lang,
+                    languages.source(),
+                    languages.target(),
                     client_id,
                     client_secret,
                 )
                 .await
             }
-            TranslationEngine::Llm => {
-                let params = match &req.credentials {
-                    EngineCredentials::Llm(p) => p,
-                    _ => return Err(TranslationError::EngineNotInitialized("LLM")),
-                };
+            PreparedEngineKind::Llm(params) => {
                 let result = match params.provider {
                     LlmProvider::OpenAi | LlmProvider::Grok | LlmProvider::OpenRouter => {
                         super::llm::openai_compat::translate_async_with_client(
                             client,
                             &req.text,
-                            req.source_lang,
-                            req.target_lang,
+                            languages.source(),
+                            languages.target(),
                             params,
                         )
                         .await
@@ -673,8 +609,8 @@ impl TranslationDispatch {
                         super::llm::anthropic::translate_async_with_client(
                             client,
                             &req.text,
-                            req.source_lang,
-                            req.target_lang,
+                            languages.source(),
+                            languages.target(),
                             params,
                         )
                         .await
@@ -683,8 +619,8 @@ impl TranslationDispatch {
                         super::llm::gemini::translate_async_with_client(
                             client,
                             &req.text,
-                            req.source_lang,
-                            req.target_lang,
+                            languages.source(),
+                            languages.target(),
                             params,
                         )
                         .await
@@ -695,16 +631,12 @@ impl TranslationDispatch {
                 }
                 result
             }
-            TranslationEngine::Custom => {
-                let params = match &req.credentials {
-                    EngineCredentials::Custom(params) => params,
-                    _ => return Err(TranslationError::EngineNotInitialized("Custom API")),
-                };
+            PreparedEngineKind::Custom(params) => {
                 super::custom::translate_async_with_client(
                     client,
                     &req.text,
-                    req.source_lang,
-                    req.target_lang,
+                    languages.source(),
+                    languages.target(),
                     params,
                 )
                 .await
