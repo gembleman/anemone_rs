@@ -5,7 +5,7 @@ mod outline_text_renderer;
 mod renderer;
 mod text;
 
-pub use composition::CompositionRenderer;
+pub use composition::{CompositionRenderer, WaitOutcome};
 pub use renderer::D2DRenderer;
 
 #[derive(Clone, Copy)]

@@ -122,6 +122,26 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn normalize(&mut self) {
+        self.border_width = self.border_width.clamp(0, 10);
+        self.text_margin_x = self.text_margin_x.clamp(0, 300);
+        self.text_margin_y = self.text_margin_y.clamp(0, 300);
+        self.name_margin = self.name_margin.clamp(0, 300);
+        self.shadow_offset_x = self.shadow_offset_x.clamp(0, 20);
+        self.shadow_offset_y = self.shadow_offset_y.clamp(0, 20);
+
+        for style in [
+            &mut self.name_style,
+            &mut self.original_style,
+            &mut self.translation_style,
+        ] {
+            style.size = style.size.clamp(6, 100);
+            style.outline1_size = style.outline1_size.clamp(0, 20);
+            style.outline2_size = style.outline2_size.clamp(0, 20);
+            style.font_style &= 0b11;
+        }
+    }
+
     pub fn toggle_window_visible(&mut self) {
         self.window_visible = !self.window_visible;
     }
@@ -170,7 +190,12 @@ impl Config {
 
     pub fn load_from_file(path: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
         let content = std::fs::read_to_string(path)?;
-        let config: Config = toml::from_str(&content)?;
+        Ok(Self::from_toml_str(&content)?)
+    }
+
+    fn from_toml_str(content: &str) -> Result<Self, toml::de::Error> {
+        let mut config: Config = toml::from_str(content)?;
+        config.normalize();
         Ok(config)
     }
 
@@ -237,3 +262,7 @@ impl Config {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/app.rs"]
+mod tests;

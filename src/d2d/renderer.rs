@@ -12,7 +12,7 @@ use windows_numerics::Matrix3x2;
 
 use super::{
     cache::*,
-    color::{argb_to_color_f, font_style_to_dwrite},
+    color::{argb_to_color_f, font_style_to_dwrite, text_align_to_dwrite},
     outline_text_renderer::OutlineTextRenderer,
 };
 
@@ -150,6 +150,17 @@ impl D2DRenderer {
         max_width: f32,
         max_height: f32,
     ) -> Result<IDWriteTextLayout> {
+        debug_assert!(style.font_size > 0, "font_size must be positive");
+        debug_assert!(
+            style.outline1_size >= 0,
+            "outline1_size must be non-negative"
+        );
+        debug_assert!(
+            style.outline2_size >= 0,
+            "outline2_size must be non-negative"
+        );
+        debug_assert!(max_width.is_finite() && max_width > 0.0);
+        debug_assert!(max_height.is_finite() && max_height > 0.0);
         unsafe {
             let font_face_wide = to_wide(&style.font_face);
             let (font_weight, font_style_dw) = font_style_to_dwrite(style.font_style);
@@ -163,6 +174,7 @@ impl D2DRenderer {
                 style.font_size as f32,
                 w!(""),
             )?;
+            text_format.SetTextAlignment(text_align_to_dwrite(style.text_align))?;
 
             let text_wide: Vec<u16> = text.encode_utf16().collect();
             self.dwrite_factory
