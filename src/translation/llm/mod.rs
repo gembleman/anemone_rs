@@ -4,7 +4,7 @@ pub mod openai_compat;
 pub mod usage;
 
 use super::{EnumParseError, Language, lang_utils};
-use secrecy::SecretString;
+use std::fmt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LlmProvider {
@@ -98,16 +98,32 @@ pub struct GlossaryEntry {
     pub target: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LlmCallParams {
     pub provider: LlmProvider,
     pub model: String,
-    pub api_key: SecretString,
+    pub api_key: String,
     pub base_url: String,
     pub system_prompt: String,
     pub temperature: f32,
     pub max_tokens: u32,
     pub glossary: Vec<GlossaryEntry>,
+}
+
+impl fmt::Debug for LlmCallParams {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LlmCallParams")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("api_key", &"[REDACTED]")
+            .field("base_url", &self.base_url)
+            .field("system_prompt", &self.system_prompt)
+            .field("temperature", &self.temperature)
+            .field("max_tokens", &self.max_tokens)
+            .field("glossary", &self.glossary)
+            .finish()
+    }
 }
 
 impl LlmCallParams {
