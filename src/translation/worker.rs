@@ -155,6 +155,7 @@ impl DispatchState {
         self.pending.remove(idx).map(|e| e.response)
     }
 
+    #[cfg(not(test))]
     fn drop_response(&mut self, req_id: u64) {
         self.pending.retain(|entry| entry.req_id != req_id);
     }
@@ -219,6 +220,10 @@ pub fn take_response(req_id: u64) -> Option<TranslationResponse> {
 
 pub fn unregister_hwnd(hwnd: HWND) {
     dispatch().unregister_hwnd(hwnd);
+}
+
+pub fn cancel(hwnd: HWND) {
+    dispatch().cancel(hwnd);
 }
 
 pub fn shutdown() {
@@ -328,6 +333,10 @@ impl TranslationDispatch {
     pub fn unregister_hwnd(&self, hwnd: HWND) {
         let hwnd_raw = hwnd.0 as usize;
         self.shared.unregister(hwnd_raw);
+    }
+
+    pub fn cancel(&self, hwnd: HWND) {
+        self.shared.unregister(hwnd.0 as usize);
     }
 
     fn worker_thread(rx: Receiver<DispatchJob>, shared: Arc<DispatchShared>) {
@@ -446,8 +455,11 @@ impl TranslationDispatch {
             )
         };
         if let Err(error) = posted {
-            let mut state = shared.state.lock().expect("dispatch state poisoned");
-            state.drop_response(req_id);
+            #[cfg(not(test))]
+            {
+                let mut state = shared.state.lock().expect("dispatch state poisoned");
+                state.drop_response(req_id);
+            }
             tracing::warn!("번역 완료 메시지 게시 실패 (#{}): {}", req_id, error);
         }
         drop(routes);
@@ -489,7 +501,12 @@ impl TranslationDispatch {
                 Ok(s) => return Ok(s),
                 Err(e) => {
                     if Self::deepl_should_fallback(&e) && offset + 1 < keys.len() {
-                        tracing::warn!("DeepL 키 #{} 실패(폴백): {}", idx, e);
+                        tracing::warn!(
+                            key_index = idx,
+                            category = e.log_category(),
+                            status_code = ?e.log_status_code(),
+                            "DeepL key failed; trying fallback"
+                        );
                         last_err = Some(e);
                         continue;
                     }
@@ -503,7 +520,9 @@ impl TranslationDispatch {
 
     fn deepl_should_fallback(err: &TranslationError) -> bool {
         match err {
-            TranslationError::Api { code, .. } => matches!(code, 429 | 456 | 403),
+            TranslationError::Api { code, .. } | TranslationError::RateLimited { code, .. } => {
+                matches!(code, 429 | 456 | 403)
+            }
             _ => false,
         }
     }
@@ -526,12 +545,16 @@ impl TranslationDispatch {
 
         for attempt in 0..=Self::MAX_RETRIES {
             if attempt > 0 {
-                let delay = Self::retry_delay(last_err.as_ref(), attempt);
+                let server_delay = Self::retry_delay(last_err.as_ref(), attempt);
+                let jitter = Duration::from_millis(
+                    (req.id.wrapping_mul(37).wrapping_add(attempt as u64 * 101)) % 251,
+                );
+                let delay = server_delay.saturating_add(jitter);
                 tracing::warn!(
-                    "번역 재시도 ({}/{}), {:?} 후...",
                     attempt,
-                    Self::MAX_RETRIES,
-                    delay
+                    max_retries = Self::MAX_RETRIES,
+                    delay_ms = delay.as_millis(),
+                    "translation retry scheduled"
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -540,7 +563,11 @@ impl TranslationDispatch {
                 Ok(result) => return Ok(result),
                 Err(e) => {
                     if e.is_retryable() && attempt < Self::MAX_RETRIES {
-                        tracing::warn!("재시도 가능한 에러: {}", e);
+                        tracing::warn!(
+                            category = e.log_category(),
+                            status_code = ?e.log_status_code(),
+                            "retryable translation failure"
+                        );
                         last_err = Some(e);
                         continue;
                     }

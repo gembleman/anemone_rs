@@ -24,14 +24,7 @@ struct UsageFile {
 
 fn usage_path() -> &'static PathBuf {
     static USAGE_PATH: OnceLock<PathBuf> = OnceLock::new();
-    USAGE_PATH.get_or_init(|| {
-        if let Ok(exe_path) = std::env::current_exe()
-            && let Some(exe_dir) = exe_path.parent()
-        {
-            return exe_dir.join("llm_usage.json");
-        }
-        PathBuf::from("llm_usage.json")
-    })
+    USAGE_PATH.get_or_init(|| crate::runtime::data_file("llm_usage.json"))
 }
 
 fn lock() -> &'static Mutex<UsageFile> {
@@ -65,14 +58,17 @@ fn prune(file: &mut UsageFile) {
 
 fn save_locked(file: &UsageFile) {
     let path = usage_path();
-    match serde_json::to_string_pretty(file) {
-        Ok(s) => {
-            if let Err(e) = std::fs::write(path, s) {
-                tracing::warn!("llm_usage 저장 실패: {e}");
-            }
-        }
-        Err(e) => tracing::warn!("llm_usage 직렬화 실패: {e}"),
+    if let Err(error) = save_to_path(file, path) {
+        tracing::warn!("llm_usage 저장 실패: {error}");
     }
+}
+
+fn save_to_path(file: &UsageFile, path: &std::path::Path) -> Result<(), String> {
+    let serialized =
+        serde_json::to_string_pretty(file).map_err(|error| format!("직렬화 실패: {error}"))?;
+    let _: UsageFile =
+        serde_json::from_str(&serialized).map_err(|error| format!("저장 전 검증 실패: {error}"))?;
+    crate::fs_util::atomic_write(path, serialized.as_bytes()).map_err(|error| error.to_string())
 }
 
 pub fn record(input_bytes: usize, output_bytes: usize) {
@@ -106,5 +102,40 @@ pub fn record(input_bytes: usize, output_bytes: usize) {
                 today_calls,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_file_is_replaced_atomically_with_valid_json() {
+        let root = std::env::temp_dir().join(format!(
+            "anemone-usage-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = root.join("llm_usage.json");
+        let mut file = UsageFile::default();
+        file.days.insert(
+            "2026-07-18".to_string(),
+            DayStats {
+                calls: 3,
+                input_bytes: 20,
+                output_bytes: 40,
+            },
+        );
+
+        save_to_path(&file, &path).unwrap();
+
+        let loaded: UsageFile =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(loaded.days["2026-07-18"].calls, 3);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

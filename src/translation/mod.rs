@@ -13,8 +13,8 @@ pub use eztrans::EzTransTranslator;
 pub use job::TranslationJobSpec;
 pub use llm::LlmProvider;
 pub use worker::{
-    EngineCredentials, shutdown, take_response, translate as request_translation,
-    unregister_hwnd as unregister_translation_hwnd,
+    EngineCredentials, cancel as cancel_translation, shutdown, take_response,
+    translate as request_translation, unregister_hwnd as unregister_translation_hwnd,
 };
 
 use std::path::Path;
@@ -98,6 +98,13 @@ pub enum TranslationError {
         reason: String,
     },
 
+    #[error("API 사용량 제한 ({code}): {message}")]
+    RateLimited {
+        code: u16,
+        message: String,
+        retry_after: Option<std::time::Duration>,
+    },
+
     #[error("응답 파싱 실패: {0}")]
     Parse(String),
 
@@ -117,13 +124,37 @@ impl TranslationError {
         match self {
             Self::Network(_) => true,
             Self::Api { code, .. } => matches!(code, 429 | 500 | 502 | 503 | 504 | 529),
+            Self::RateLimited { .. } => true,
             _ => false,
+        }
+    }
+
+    pub fn log_category(&self) -> &'static str {
+        match self {
+            Self::EmptyText => "empty_text",
+            Self::EngineNotInitialized(_) => "engine_not_initialized",
+            Self::UnsupportedLanguagePair => "unsupported_language_pair",
+            Self::UnsupportedLanguage { .. } => "unsupported_language",
+            Self::MissingApiKey => "missing_api_key",
+            Self::Network(_) => "network",
+            Self::Api { .. } | Self::RateLimited { .. } => "api",
+            Self::OutputTruncated { .. } => "output_truncated",
+            Self::Parse(_) => "parse",
+            Self::Engine(_) => "engine",
+            Self::InputTooLong { .. } => "input_too_long",
+        }
+    }
+
+    pub fn log_status_code(&self) -> Option<u16> {
+        match self {
+            Self::Api { code, .. } | Self::RateLimited { code, .. } if *code != 0 => Some(*code),
+            _ => None,
         }
     }
 
     pub fn retry_after(&self) -> Option<std::time::Duration> {
         match self {
-            Self::Api { retry_after, .. } => *retry_after,
+            Self::Api { retry_after, .. } | Self::RateLimited { retry_after, .. } => *retry_after,
             _ => None,
         }
     }
