@@ -22,6 +22,8 @@ pub struct TranslationConfig {
     pub eztrans_dll_path: String,
     #[serde(default)]
     pub eztrans_dat_path: String,
+    #[serde(default = "default_eztrans_process_count")]
+    pub eztrans_process_count: u32,
     #[serde(default)]
     pub deepl_api_key: String,
     #[serde(default)]
@@ -52,6 +54,10 @@ fn default_target_lang() -> String {
 
 fn default_deepl_strategy() -> String {
     "failover".to_string()
+}
+
+fn default_eztrans_process_count() -> u32 {
+    2
 }
 
 impl TranslationConfig {
@@ -174,6 +180,7 @@ impl Default for TranslationConfig {
             target_lang: "ko".to_string(),
             eztrans_dll_path: default_eztrans_subpath("J2KEngine.dll"),
             eztrans_dat_path: default_eztrans_subpath("Dat"),
+            eztrans_process_count: default_eztrans_process_count(),
             deepl_api_key: String::new(),
             deepl_keys: Vec::new(),
             deepl_strategy: default_deepl_strategy(),

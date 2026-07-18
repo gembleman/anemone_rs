@@ -9,9 +9,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 
-use crate::translation::{EngineCredentials, Language, TranslationEngine};
+use crate::translation::{EngineCredentials, EzTransProcessConfig, Language, TranslationEngine};
 
-pub(crate) use worker::run;
+pub(crate) use worker::{run, split_eztrans_batch};
 
 #[derive(Clone)]
 pub(crate) struct CancelHandle(Arc<AtomicBool>);
@@ -92,6 +92,7 @@ pub(crate) struct FileTransJobData {
     pub source_lang: Language,
     pub target_lang: Language,
     pub credentials: EngineCredentials,
+    pub eztrans_process: Option<EzTransProcessConfig>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

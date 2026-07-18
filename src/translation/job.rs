@@ -1,6 +1,6 @@
 use crate::config::TranslationConfig;
 use crate::translation::worker::EngineCredentials;
-use crate::translation::{Language, TranslationEngine, prepare_eztrans};
+use crate::translation::{EzTransProcessConfig, Language, TranslationEngine, prepare_eztrans};
 
 #[derive(Clone)]
 pub struct TranslationJobSpec {
@@ -10,6 +10,7 @@ pub struct TranslationJobSpec {
     credentials: EngineCredentials,
     eztrans_dll_path: String,
     eztrans_dat_path: String,
+    eztrans_process_count: usize,
 }
 
 impl TranslationJobSpec {
@@ -100,6 +101,7 @@ impl TranslationJobSpec {
             credentials,
             eztrans_dll_path: config.eztrans_dll_path.clone(),
             eztrans_dat_path: config.eztrans_dat_path.clone(),
+            eztrans_process_count: config.eztrans_process_count.clamp(1, 16) as usize,
         })
     }
 
@@ -117,6 +119,29 @@ impl TranslationJobSpec {
             self.source_lang,
             self.target_lang,
             self.credentials,
+        )
+    }
+
+    pub fn into_file_parts(
+        self,
+    ) -> (
+        TranslationEngine,
+        Language,
+        Language,
+        EngineCredentials,
+        Option<EzTransProcessConfig>,
+    ) {
+        let eztrans = (self.engine == TranslationEngine::EzTrans).then_some(EzTransProcessConfig {
+            dll_path: self.eztrans_dll_path,
+            dat_path: self.eztrans_dat_path,
+            process_count: self.eztrans_process_count,
+        });
+        (
+            self.engine,
+            self.source_lang,
+            self.target_lang,
+            self.credentials,
+            eztrans,
         )
     }
 
