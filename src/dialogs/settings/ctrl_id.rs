@@ -104,6 +104,7 @@ pub const CUSTOM_HEADERS_EDIT: u16 = 1316;
 
 pub const TAB_CONTROL: u16 = 1290;
 
+pub const APPLY: u16 = 1301;
 pub const CLOSE: u16 = 1300;
 
 pub const APPEARANCE_STATIC_IDS: &[u16] = &[
