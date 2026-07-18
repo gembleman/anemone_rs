@@ -406,8 +406,38 @@ impl SettingsDialog {
             match id {
                 TRANS_ENGINE => {
                     use crate::translation::TranslationEngine;
-                    let Some(engine) = TranslationEngine::from_u8(sel as u8) else {
-                        return;
+                    let custom_start = TranslationEngine::Custom as usize;
+                    let engine = if sel >= custom_start {
+                        let custom_name = {
+                            let config = self.config.borrow();
+                            if config.translation.custom_apis.is_empty() {
+                                (sel == custom_start)
+                                    .then(|| config.translation.custom.name.clone())
+                            } else {
+                                config
+                                    .translation
+                                    .custom_apis
+                                    .get(sel - custom_start)
+                                    .map(|api| api.name.clone())
+                            }
+                        };
+                        let Some(custom_name) = custom_name else {
+                            return;
+                        };
+                        if self
+                            .apply_translation_change(TranslationSettingChange::SelectCustomApi(
+                                custom_name,
+                            ))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        TranslationEngine::Custom
+                    } else {
+                        let Some(engine) = TranslationEngine::from_u8(sel as u8) else {
+                            return;
+                        };
+                        engine
                     };
                     if self
                         .apply_translation_change(TranslationSettingChange::Engine(engine))
@@ -416,6 +446,9 @@ impl SettingsDialog {
                         return;
                     }
                     self.apply_engine_state(engine);
+                    if engine == TranslationEngine::Custom {
+                        self.refresh_custom_api_controls();
+                    }
                 }
                 TRANS_SOURCE_LANG => {
                     let Ok(engine) = self.config.borrow().translation.get_engine() else {
@@ -461,6 +494,29 @@ impl SettingsDialog {
                 _ => {}
             }
         }
+    }
+
+    fn refresh_custom_api_controls(&self) {
+        let custom = {
+            let config = self.config.borrow();
+            match config.translation.active_custom_api() {
+                Ok(custom) => custom.clone(),
+                Err(error) => {
+                    tracing::warn!("Custom API 설정을 표시할 수 없습니다: {error}");
+                    return;
+                }
+            }
+        };
+        self.set_control_text(ctrl_id::CUSTOM_URL_EDIT, &custom.url);
+        self.set_control_text(ctrl_id::CUSTOM_API_KEY_EDIT, &custom.api_key);
+        self.set_control_text(ctrl_id::CUSTOM_AUTH_HEADER_EDIT, &custom.auth_header);
+        self.set_control_text(ctrl_id::CUSTOM_AUTH_SCHEME_EDIT, &custom.auth_scheme);
+        self.set_control_text(ctrl_id::CUSTOM_HEADERS_EDIT, &custom.headers);
+        self.set_control_text(
+            ctrl_id::CUSTOM_REQUEST_TEMPLATE_EDIT,
+            &custom.request_template,
+        );
+        self.set_control_text(ctrl_id::CUSTOM_RESPONSE_PATH_EDIT, &custom.response_path);
     }
 
     fn sync_translation_manager(&self) {

@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomApiConfig {
+    #[serde(default = "default_name")]
+    pub name: String,
     #[serde(default)]
     pub url: String,
     #[serde(default)]
@@ -16,6 +18,10 @@ pub struct CustomApiConfig {
     pub request_template: String,
     #[serde(default = "default_response_path")]
     pub response_path: String,
+}
+
+fn default_name() -> String {
+    "Custom".to_string()
 }
 
 fn default_auth_header() -> String {
@@ -41,6 +47,7 @@ fn default_response_path() -> String {
 impl Default for CustomApiConfig {
     fn default() -> Self {
         Self {
+            name: default_name(),
             url: String::new(),
             api_key: String::new(),
             auth_header: default_auth_header(),
@@ -49,5 +56,11 @@ impl Default for CustomApiConfig {
             request_template: default_request_template(),
             response_path: default_response_path(),
         }
+    }
+}
+
+impl CustomApiConfig {
+    pub(super) fn is_default(&self) -> bool {
+        self == &Self::default()
     }
 }
