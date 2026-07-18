@@ -25,17 +25,24 @@ impl HotkeyManager {
     }
 
     pub fn register_defaults(&mut self) -> Result<()> {
-        self.register(id::TOGGLE_WINDOW, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32)?;
+        let registered_before = self.registered.len();
+        let result = (|| {
+            self.register(id::TOGGLE_WINDOW, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32)?;
 
-        self.register(id::TEXT_SIZE_UP, MOD_CONTROL | MOD_SHIFT, VK_UP.0 as u32)?;
+            self.register(id::TEXT_SIZE_UP, MOD_CONTROL | MOD_SHIFT, VK_UP.0 as u32)?;
 
-        self.register(
-            id::TEXT_SIZE_DOWN,
-            MOD_CONTROL | MOD_SHIFT,
-            VK_DOWN.0 as u32,
-        )?;
+            self.register(
+                id::TEXT_SIZE_DOWN,
+                MOD_CONTROL | MOD_SHIFT,
+                VK_DOWN.0 as u32,
+            )?;
 
-        Ok(())
+            Ok(())
+        })();
+        if result.is_err() {
+            self.unregister_from(registered_before);
+        }
+        result
     }
 
     pub fn register(&mut self, id: i32, modifiers: HOT_KEY_MODIFIERS, vk: u32) -> Result<()> {
@@ -47,12 +54,16 @@ impl HotkeyManager {
     }
 
     pub fn unregister_all(&mut self) {
-        for &id in &self.registered {
+        self.unregister_from(0);
+    }
+
+    fn unregister_from(&mut self, start: usize) {
+        for &id in self.registered[start..].iter().rev() {
             unsafe {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
         }
-        self.registered.clear();
+        self.registered.truncate(start);
     }
 
     pub fn to_menu_command(hotkey_id: i32) -> Option<u16> {

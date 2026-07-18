@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use windows::{
     Win32::Foundation::{HWND, RECT},
@@ -40,7 +39,6 @@ pub struct App {
     hwnd: HWND,
     state: state::AppState,
     config: Rc<RefCell<Config>>,
-    render_font_face: Arc<str>,
     tray: TrayIcon,
     menu: ContextMenu,
     hotkey: Option<HotkeyManager>,

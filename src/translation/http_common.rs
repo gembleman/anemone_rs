@@ -9,6 +9,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
+const SUCCESS_BODY_LIMIT: usize = 8 * 1024 * 1024;
+const ERROR_BODY_LIMIT: usize = 64 * 1024;
+
 pub fn shared_client() -> reqwest::Client {
     SHARED_CLIENT
         .get_or_init(|| {
@@ -24,13 +27,41 @@ pub fn shared_client() -> reqwest::Client {
         .clone()
 }
 
-pub async fn send_and_read_body(response: reqwest::Response) -> Result<String, TranslationError> {
+pub async fn send_and_read_body(
+    mut response: reqwest::Response,
+) -> Result<String, TranslationError> {
     let status = response.status();
     let retry_after = parse_retry_after(response.headers());
-    let body = response
-        .text()
+    let limit = if status.is_success() {
+        SUCCESS_BODY_LIMIT
+    } else {
+        ERROR_BODY_LIMIT
+    };
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(TranslationError::ResponseTooLarge { limit });
+    }
+
+    let mut bytes = Vec::with_capacity(
+        response
+            .content_length()
+            .unwrap_or_default()
+            .min(limit as u64) as usize,
+    );
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| TranslationError::Network(e.to_string()))?;
+        .map_err(|e| TranslationError::Network(e.to_string()))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(TranslationError::ResponseTooLarge { limit });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body = String::from_utf8(bytes)
+        .map_err(|error| TranslationError::Parse(format!("응답이 UTF-8이 아닙니다: {error}")))?;
 
     if !status.is_success() {
         if status.as_u16() == 429 {

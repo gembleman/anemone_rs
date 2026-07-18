@@ -56,7 +56,7 @@ impl App {
 
         let force_cache_miss = bench::bench_force_cache_miss();
         let saved_text = if force_cache_miss {
-            Some(self.state.current_text.clone())
+            Some(self.state.translated_text.clone())
         } else {
             None
         };
@@ -68,7 +68,7 @@ impl App {
                     self.config.borrow_mut().translation_style = s;
                 }
                 if let Some(t) = saved_text {
-                    self.state.current_text = t;
+                    self.state.translated_text = t;
                 }
                 if was_watching {
                     self.clipboard.start();
@@ -80,7 +80,7 @@ impl App {
         let mut phased = bench::PhasedBenchAccumulator::with_capacity(iters);
         for i in 0..iters {
             if let Some(orig) = saved_text.as_ref() {
-                self.state.current_text = format!("{}#{}", orig, i);
+                self.state.translated_text = format!("{}#{}", orig, i);
             }
             bench::phase_begin();
             let started = std::time::Instant::now();
@@ -91,7 +91,7 @@ impl App {
                     self.config.borrow_mut().translation_style = s;
                 }
                 if let Some(t) = saved_text {
-                    self.state.current_text = t;
+                    self.state.translated_text = t;
                 }
                 if was_watching {
                     self.clipboard.start();
@@ -108,7 +108,7 @@ impl App {
             self.config.borrow_mut().translation_style = s;
         }
         if let Some(t) = saved_text {
-            self.state.current_text = t;
+            self.state.translated_text = t;
         }
         if was_watching {
             self.clipboard.start();

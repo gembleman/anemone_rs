@@ -29,7 +29,8 @@ struct Message<'a> {
 struct MessagesRequest<'a> {
     model: &'a str,
     max_tokens: u32,
-    temperature: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
     system: [SystemBlock<'a>; 1],
     messages: [Message<'a>; 1],
 }
@@ -42,7 +43,7 @@ fn request_payload<'a>(
     MessagesRequest {
         model: params.effective_model(),
         max_tokens: params.max_tokens,
-        temperature: params.temperature,
+        temperature: anthropic_sampling_temperature(params),
         system: [SystemBlock {
             kind: "text",
             text: system,
@@ -52,6 +53,15 @@ fn request_payload<'a>(
             role: "user",
             content: text,
         }],
+    }
+}
+
+fn anthropic_sampling_temperature(params: &LlmCallParams) -> Option<f32> {
+    let model = params.effective_model().to_ascii_lowercase();
+    if model.starts_with("claude-opus-4-7") {
+        None
+    } else {
+        Some(params.temperature)
     }
 }
 

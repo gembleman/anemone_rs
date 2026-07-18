@@ -53,7 +53,7 @@ impl Drop for OwnedGlobalMemory {
 pub struct ClipboardWatcher {
     hwnd: HWND,
     watching: bool,
-    ignore_next: bool,
+    last_sequence: u32,
 }
 
 impl ClipboardWatcher {
@@ -61,7 +61,7 @@ impl ClipboardWatcher {
         Self {
             hwnd,
             watching: false,
-            ignore_next: false,
+            last_sequence: 0,
         }
     }
 
@@ -74,7 +74,7 @@ impl ClipboardWatcher {
                 }
             }
             self.watching = true;
-            self.ignore_next = true;
+            self.last_sequence = unsafe { GetClipboardSequenceNumber() };
         }
     }
 
@@ -92,10 +92,11 @@ impl ClipboardWatcher {
     }
 
     pub fn on_clipboard_update(&mut self) -> Option<String> {
-        if self.ignore_next {
-            self.ignore_next = false;
+        let sequence = unsafe { GetClipboardSequenceNumber() };
+        if sequence != 0 && sequence == self.last_sequence {
             return None;
         }
+        self.last_sequence = sequence;
         self.get_text()
     }
 
