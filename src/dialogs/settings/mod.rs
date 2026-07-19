@@ -30,7 +30,7 @@ const TAB_APPEARANCE: usize = 0;
 const TAB_DISPLAY: usize = 1;
 const TAB_TRANSLATION: usize = 2;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EngineGroup {
     EzTrans = 0,
     DeepL = 1,
@@ -468,20 +468,42 @@ impl SettingsDialog {
             }
         }
         self.current_tab = new_tab;
+        if new_tab == TAB_TRANSLATION {
+            let engine = self.draft.borrow().translation.get_engine().ok();
+            if let Some(engine) = engine {
+                self.update_engine_controls(engine);
+            }
+        }
         self.adjust_dialog_size_for_tab(new_tab);
     }
 
-    fn target_height_for_tab(tab: usize) -> i32 {
+    fn translation_height_for_engine(engine: TranslationEngine) -> i32 {
+        match engine {
+            TranslationEngine::Google | TranslationEngine::EzTrans => 245,
+            TranslationEngine::Papago => 325,
+            TranslationEngine::DeepL => 410,
+            TranslationEngine::Custom => 580,
+            TranslationEngine::Llm => 600,
+        }
+    }
+
+    fn target_height_for_tab(&self, tab: usize) -> i32 {
         match tab {
             TAB_APPEARANCE => 505,
             TAB_DISPLAY => 305,
-            TAB_TRANSLATION => 1180,
+            TAB_TRANSLATION => self
+                .draft
+                .borrow()
+                .translation
+                .get_engine()
+                .map(Self::translation_height_for_engine)
+                .unwrap_or(245),
             _ => 505,
         }
     }
 
     fn adjust_dialog_size_for_tab(&mut self, tab: usize) {
-        let target_height = Self::target_height_for_tab(tab);
+        let target_height = self.target_height_for_tab(tab);
         unsafe {
             self.scroll_to(0);
             let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
@@ -553,7 +575,7 @@ impl SettingsDialog {
             let height = (client.bottom - client.top).max(1);
             let dpi = crate::dpi::dpi_for_window(self.hwnd);
             let s = |v: i32| crate::dpi::scale(v, dpi);
-            let content_height = s(Self::target_height_for_tab(self.current_tab));
+            let content_height = s(self.target_height_for_tab(self.current_tab));
             let scroll_max = (content_height - height).max(0);
             let new_scroll_pos = self.scroll_pos.clamp(0, scroll_max);
 
@@ -720,20 +742,26 @@ impl SettingsDialog {
         self.scroll_to(target);
     }
 
-    fn update_engine_enable(&self, engine: TranslationEngine) {
-        let active = match engine {
-            TranslationEngine::EzTrans => EngineGroup::EzTrans as usize,
-            TranslationEngine::DeepL => EngineGroup::DeepL as usize,
-            TranslationEngine::Papago => EngineGroup::Papago as usize,
-            TranslationEngine::Llm => EngineGroup::Llm as usize,
-            TranslationEngine::Custom => EngineGroup::Custom as usize,
-            TranslationEngine::Google => usize::MAX,
-        };
+    fn engine_group(engine: TranslationEngine) -> Option<EngineGroup> {
+        match engine {
+            TranslationEngine::EzTrans => Some(EngineGroup::EzTrans),
+            TranslationEngine::DeepL => Some(EngineGroup::DeepL),
+            TranslationEngine::Papago => Some(EngineGroup::Papago),
+            TranslationEngine::Llm => Some(EngineGroup::Llm),
+            TranslationEngine::Custom => Some(EngineGroup::Custom),
+            TranslationEngine::Google => None,
+        }
+    }
+
+    fn update_engine_controls(&self, engine: TranslationEngine) {
+        let active = Self::engine_group(engine).map(|group| group as usize);
+        let translation_tab_visible = self.current_tab == TAB_TRANSLATION;
         unsafe {
             for (idx, group) in self.engine_controls.iter().enumerate() {
-                let enable = idx == active;
+                let visible = translation_tab_visible && active == Some(idx);
                 for &h in group {
-                    let _ = EnableWindow(h, enable);
+                    let _ = EnableWindow(h, visible);
+                    let _ = ShowWindow(h, if visible { SW_SHOW } else { SW_HIDE });
                 }
             }
         }
@@ -794,9 +822,12 @@ impl SettingsDialog {
         }
     }
 
-    pub(super) fn apply_engine_state(&self, engine: TranslationEngine) {
-        self.update_engine_enable(engine);
+    pub(super) fn apply_engine_state(&mut self, engine: TranslationEngine) {
+        self.update_engine_controls(engine);
         self.refresh_language_combos(engine);
+        if self.current_tab == TAB_TRANSLATION {
+            self.adjust_dialog_size_for_tab(TAB_TRANSLATION);
+        }
     }
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
