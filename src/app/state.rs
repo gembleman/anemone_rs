@@ -58,6 +58,13 @@ pub(super) fn correlate_translation<T, E>(
     })
 }
 
+pub(super) const fn should_watch_clipboard(
+    configured: bool,
+    translate_dialog_active: bool,
+) -> bool {
+    configured && !translate_dialog_active
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MagneticAction {
     Noop,
@@ -131,6 +138,8 @@ pub(super) enum AppAction {
     PreviewSettings(SettingsDraft),
     CommitSettings(SettingsDraft),
     ClearBacklog,
+    TranslateDialogClosed(u64),
+    FileTransDialogClosed(u64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +152,8 @@ pub(super) enum Effect {
     SetClipboardWatch(bool),
     SetMagnetic(bool),
     OpenDialog(DialogKind),
+    TranslateDialogClosed(u64),
+    FileTransDialogClosed(u64),
     Close,
 }
 
@@ -169,6 +180,12 @@ impl AppModel {
             AppAction::ClearBacklog => {
                 self.backlog.clear();
                 Vec::new()
+            }
+            AppAction::TranslateDialogClosed(session) => {
+                vec![Effect::TranslateDialogClosed(session)]
+            }
+            AppAction::FileTransDialogClosed(session) => {
+                vec![Effect::FileTransDialogClosed(session)]
             }
         }
     }
