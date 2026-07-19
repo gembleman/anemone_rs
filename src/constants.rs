@@ -21,6 +21,8 @@ pub const WM_DEFERRED_PAINT: u32 = WM_APP + 4;
 
 pub const WM_APP_ACTION: u32 = WM_APP + 5;
 
+pub const WM_APP_MAGNETIC_TARGET_SELECTED: u32 = WM_APP + 6;
+
 pub const MAX_RESPONSE_STORAGE: usize = 100;
 
 pub const TBM_GETPOS_VAL: u32 = 1024;

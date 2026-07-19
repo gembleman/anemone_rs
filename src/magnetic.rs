@@ -9,9 +9,12 @@ use windows::{
     core::*,
 };
 
+use crate::constants::WM_APP_MAGNETIC_TARGET_SELECTED;
+
 struct MagneticState {
     main_hwnd: HWND,
     target_hwnd: HWND,
+    selection_pending: bool,
     is_minimized: bool,
     offset_x: i32,
     offset_y: i32,
@@ -56,21 +59,14 @@ impl MagneticManager {
             return Ok(());
         }
 
-        let Some(target) = find_external_target_window() else {
-            return Err(Error::from_hresult(HRESULT::from_win32(
-                ERROR_INVALID_WINDOW_HANDLE.0,
-            )));
-        };
-
-        let (offset_x, offset_y) = self.calculate_offset(target)?;
-
         MAGNETIC_INSTANCE.with(|cell| {
             *cell.borrow_mut() = Some(MagneticState {
                 main_hwnd: self.main_hwnd,
-                target_hwnd: target,
+                target_hwnd: HWND::default(),
+                selection_pending: false,
                 is_minimized: false,
-                offset_x,
-                offset_y,
+                offset_x: 0,
+                offset_y: 0,
                 minimize_with_target: self.minimize_with_target,
                 window_visible: self.window_visible,
             });
@@ -78,7 +74,7 @@ impl MagneticManager {
 
         unsafe {
             self.event_hook = SetWinEventHook(
-                EVENT_SYSTEM_MINIMIZESTART,
+                EVENT_SYSTEM_FOREGROUND,
                 EVENT_OBJECT_LOCATIONCHANGE,
                 None,
                 Some(Self::win_event_proc),
@@ -96,6 +92,27 @@ impl MagneticManager {
         }
 
         Ok(())
+    }
+
+    pub fn attach(&mut self, target: HWND) -> Result<()> {
+        if !is_external_target_window(target) {
+            return Err(Error::from_hresult(HRESULT::from_win32(
+                ERROR_INVALID_WINDOW_HANDLE.0,
+            )));
+        }
+        let (offset_x, offset_y) = self.calculate_offset(target)?;
+        MAGNETIC_INSTANCE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            let state = state.as_mut().ok_or_else(|| {
+                Error::from_hresult(HRESULT::from_win32(ERROR_INVALID_WINDOW_HANDLE.0))
+            })?;
+            state.target_hwnd = target;
+            state.selection_pending = false;
+            state.is_minimized = false;
+            state.offset_x = offset_x;
+            state.offset_y = offset_y;
+            Ok(())
+        })
     }
 
     pub fn stop(&mut self) {
@@ -153,6 +170,26 @@ impl MagneticManager {
             };
 
             match event {
+                EVENT_SYSTEM_FOREGROUND
+                    if state.target_hwnd.is_invalid()
+                        && !state.selection_pending
+                        && is_external_target_window(hwnd) =>
+                {
+                    state.selection_pending = true;
+                    if unsafe {
+                        PostMessageW(
+                            Some(state.main_hwnd),
+                            WM_APP_MAGNETIC_TARGET_SELECTED,
+                            WPARAM(hwnd.0 as usize),
+                            LPARAM(0),
+                        )
+                    }
+                    .is_err()
+                    {
+                        state.selection_pending = false;
+                    }
+                }
+
                 EVENT_OBJECT_LOCATIONCHANGE if hwnd == state.target_hwnd && !state.is_minimized => {
                     let mut target_rect = RECT::default();
                     if unsafe { GetWindowRect(state.target_hwnd, &mut target_rect).is_ok() } {
@@ -213,27 +250,52 @@ impl MagneticManager {
     }
 }
 
-fn find_external_target_window() -> Option<HWND> {
+fn is_external_target_window(candidate: HWND) -> bool {
     unsafe {
-        let own_pid = GetCurrentProcessId();
-        let mut candidate = GetForegroundWindow();
-        while !candidate.is_invalid() {
-            let mut candidate_pid = 0;
-            GetWindowThreadProcessId(candidate, Some(&mut candidate_pid));
-            if candidate_pid != 0
-                && candidate_pid != own_pid
-                && IsWindowVisible(candidate).as_bool()
-            {
-                return Some(candidate);
-            }
-            candidate = GetWindow(candidate, GW_HWNDNEXT).ok()?;
+        if candidate.is_invalid() {
+            return false;
         }
-        None
+        let own_pid = GetCurrentProcessId();
+        let shell_hwnd = GetShellWindow();
+        let mut candidate_pid = 0;
+        GetWindowThreadProcessId(candidate, Some(&mut candidate_pid));
+        candidate_pid != 0
+            && candidate_pid != own_pid
+            && IsWindowVisible(candidate).as_bool()
+            && candidate != shell_hwnd
+            && is_targetable_extended_style(GetWindowLongW(candidate, GWL_EXSTYLE) as u32)
+            && has_window_area(candidate)
+    }
+}
+
+fn is_targetable_extended_style(style: u32) -> bool {
+    style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
+}
+
+fn has_window_area(hwnd: HWND) -> bool {
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut rect).is_ok() && rect.right > rect.left && rect.bottom > rect.top
     }
 }
 
 impl Drop for MagneticManager {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_style_rejects_shell_and_nonactivating_windows() {
+        assert!(is_targetable_extended_style(0));
+        assert!(!is_targetable_extended_style(WS_EX_TOOLWINDOW.0));
+        assert!(!is_targetable_extended_style(WS_EX_NOACTIVATE.0));
+        assert!(!is_targetable_extended_style(
+            WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0
+        ));
     }
 }
