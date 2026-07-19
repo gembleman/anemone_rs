@@ -60,6 +60,7 @@ pub(super) fn mask_secret(secret: &str) -> String {
 pub struct SettingsDialog {
     hwnd: HWND,
     draft: Rc<RefCell<SettingsDraft>>,
+    last_applied: RefCell<SettingsDraft>,
     actions: Option<AppActionSender>,
     tab_controls: [Vec<HWND>; 3],
     current_tab: usize,
@@ -98,9 +99,11 @@ unsafe extern "system" fn settings_dialog_proc(
                 return 0;
             };
 
+            let last_applied = RefCell::new(draft.borrow().clone());
             let dialog = Rc::new(RefCell::new(SettingsDialog {
                 hwnd,
                 draft,
+                last_applied,
                 actions,
                 tab_controls: [Vec::new(), Vec::new(), Vec::new()],
                 current_tab: TAB_APPEARANCE,
@@ -184,7 +187,13 @@ unsafe extern "system" fn settings_dialog_proc(
                 1
             }
             WM_CLOSE => {
-                let _ = DestroyWindow(hwnd);
+                if let Ok(dialog) = dialog.try_borrow() {
+                    dialog.discard_unapplied_changes();
+                    drop(dialog);
+                    let _ = DestroyWindow(hwnd);
+                } else {
+                    super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
+                }
                 1
             }
             WM_DESTROY => {
