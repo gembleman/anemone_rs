@@ -421,8 +421,12 @@ impl SettingsDialog {
     }
 
     pub(super) fn invalidate_color_button(&self, id: u16) {
+        Self::invalidate_color_button_for(self.hwnd, id);
+    }
+
+    fn invalidate_color_button_for(hwnd: HWND, id: u16) {
         unsafe {
-            if let Ok(h) = GetDlgItem(Some(self.hwnd), id as i32) {
+            if let Ok(h) = GetDlgItem(Some(hwnd), id as i32) {
                 let _ = InvalidateRect(Some(h), None, true);
             }
         }
