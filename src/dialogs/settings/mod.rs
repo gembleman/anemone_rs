@@ -215,7 +215,7 @@ unsafe extern "system" fn settings_dialog_proc(
 }
 
 impl SettingsDialog {
-    const WIDTH: i32 = 485;
+    const WIDTH: i32 = 492;
     const MIN_HEIGHT: i32 = 180;
 
     pub fn show(parent: HWND, config: Config, actions: Option<AppActionSender>) -> Result<HWND> {
