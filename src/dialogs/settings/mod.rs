@@ -95,6 +95,12 @@ unsafe extern "system" fn settings_dialog_proc(
     lparam: LPARAM,
 ) -> isize {
     unsafe {
+        if msg == WM_CTLCOLORSTATIC {
+            let hdc = HDC(wparam.0 as *mut _);
+            let _ = SetBkMode(hdc, TRANSPARENT);
+            return GetSysColorBrush(COLOR_WINDOW).0 as isize;
+        }
+
         if msg == WM_INITDIALOG {
             let pending = SETTINGS_PENDING.with(|slot| slot.borrow_mut().take());
             let Some(PendingSettings { draft, actions }) = pending else {
@@ -900,12 +906,6 @@ impl SettingsDialog {
                 }
                 Some(LRESULT(1))
             }
-            WM_CTLCOLORSTATIC => unsafe {
-                let hdc = HDC(wparam.0 as *mut _);
-                let _ = SetBkMode(hdc, TRANSPARENT);
-                let brush = GetSysColorBrush(COLOR_WINDOW);
-                Some(LRESULT(brush.0 as isize))
-            },
             WM_DRAWITEM => {
                 unsafe {
                     let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
