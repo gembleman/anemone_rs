@@ -27,6 +27,8 @@ pub struct LlmConfig {
     pub temperature: f32,
     #[serde(default = "default_llm_max_tokens")]
     pub max_tokens: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<crate::translation::llm::ReasoningEffort>,
     #[serde(default)]
     pub glossary: Vec<LlmGlossaryEntry>,
     #[serde(default = "default_llm_debounce_ms")]
@@ -75,6 +77,7 @@ impl Default for LlmConfig {
             system_prompt: default_llm_system_prompt(),
             temperature: default_llm_temperature(),
             max_tokens: default_llm_max_tokens(),
+            reasoning_effort: None,
             glossary: Vec::new(),
             debounce_ms: default_llm_debounce_ms(),
         }
@@ -103,6 +106,7 @@ impl LlmConfig {
             system_prompt: self.system_prompt.clone(),
             temperature: self.temperature,
             max_tokens: self.max_tokens,
+            reasoning_effort: self.reasoning_effort,
             glossary: self
                 .glossary
                 .iter()
