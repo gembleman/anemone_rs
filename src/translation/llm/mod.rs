@@ -85,6 +85,14 @@ impl LlmProvider {
         }
     }
 
+    pub fn model_or_default(self, configured_model: &str) -> &str {
+        if configured_model.is_empty() {
+            self.default_model()
+        } else {
+            configured_model
+        }
+    }
+
     pub fn model_presets(self) -> &'static [&'static str] {
         match self {
             Self::OpenAi => OPENAI_CHAT_COMPLETION_MODELS,
@@ -251,11 +259,7 @@ impl fmt::Debug for LlmCallParams {
 
 impl LlmCallParams {
     pub fn effective_model(&self) -> &str {
-        if self.model.is_empty() {
-            self.provider.default_model()
-        } else {
-            self.model.as_str()
-        }
+        self.provider.model_or_default(&self.model)
     }
 
     pub fn effective_base_url(&self) -> &str {
