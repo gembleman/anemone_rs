@@ -165,8 +165,8 @@ impl PreparedJob {
                         return Err(TranslationConfigError::MissingEzTransPath);
                     }
                     PreparedEngineKind::EzTrans(EzTransProcessConfig {
-                        dll_path: config.eztrans_dll_path.clone(),
-                        dat_path: config.eztrans_dat_path.clone(),
+                        dll_path: resolve_configured_eztrans_path(&config.eztrans_dll_path),
+                        dat_path: resolve_configured_eztrans_path(&config.eztrans_dat_path),
                         process_count: crate::config::limits::eztrans_process_count(
                             config.eztrans_process_count,
                         ) as usize,
@@ -263,6 +263,17 @@ impl PreparedJob {
     pub fn languages(&self) -> LanguagePair {
         self.languages
     }
+}
+
+fn resolve_configured_eztrans_path(configured: &str) -> String {
+    let path = std::path::Path::new(configured);
+    if path.is_absolute() {
+        return configured.to_string();
+    }
+    crate::runtime::data_dir()
+        .join(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl std::fmt::Debug for PreparedJob {

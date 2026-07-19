@@ -89,6 +89,11 @@ impl App {
                 WM_DESTROY => {
                     DEFERRED_MESSAGES.with(|queue| queue.borrow_mut().clear());
                     self.services.translation_ui.unregister(hwnd);
+                    if let Err(error) = self.clipboard.stop_for_window_destroy() {
+                        tracing::warn!(
+                            "Failed to stop clipboard listener during window destruction: {error}"
+                        );
+                    }
                     PostQuitMessage(0);
                     Some(LRESULT(0))
                 }

@@ -99,6 +99,12 @@ impl ClipboardWatcher {
         Ok(())
     }
 
+    pub fn stop_for_window_destroy(&mut self) -> Result<()> {
+        let result = self.stop();
+        self.watching = false;
+        result
+    }
+
     pub fn is_watching(&self) -> bool {
         self.watching
     }
