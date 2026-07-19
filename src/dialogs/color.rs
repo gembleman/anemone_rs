@@ -36,6 +36,7 @@ pub struct ColorDialogConfig {
     pub initial_color: u32,
     pub on_color_change: Option<ColorChangeCallback>,
     pub no_activate: bool,
+    pub show_alpha: bool,
 }
 
 impl Default for ColorDialogConfig {
@@ -44,6 +45,7 @@ impl Default for ColorDialogConfig {
             initial_color: 0xFF000000,
             on_color_change: None,
             no_activate: true,
+            show_alpha: true,
         }
     }
 }
@@ -52,6 +54,7 @@ struct HookContext {
     alpha: i32,
     callback: Option<ColorChangeCallback>,
     no_activate: bool,
+    show_alpha: bool,
 }
 
 thread_local! {
@@ -73,6 +76,19 @@ impl ColorDialog {
                 initial_color: initial_argb,
                 on_color_change: None,
                 no_activate: false,
+                show_alpha: true,
+            },
+        )
+    }
+
+    pub fn show_rgb(hwnd: HWND, initial_argb: u32) -> Option<ColorResult> {
+        Self::show(
+            hwnd,
+            ColorDialogConfig {
+                initial_color: initial_argb,
+                on_color_change: None,
+                no_activate: false,
+                show_alpha: false,
             },
         )
     }
@@ -91,6 +107,7 @@ impl ColorDialog {
                         alpha,
                         callback: config.on_color_change,
                         no_activate: config.no_activate,
+                        show_alpha: config.show_alpha,
                     });
                 }
             });
@@ -147,13 +164,12 @@ impl ColorDialog {
         unsafe {
             let mut buf = [0u16; 32];
 
-            GetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &mut buf);
-            let alpha_str = String::from_utf16_lossy(&buf);
-            let alpha: u32 = alpha_str
-                .trim_end_matches('\0')
-                .parse::<u32>()
-                .unwrap_or(255)
-                .min(255);
+            let alpha = HOOK_CONTEXT.with(|ctx| {
+                ctx.try_borrow()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|context| context.alpha as u32))
+                    .unwrap_or(255)
+            });
 
             GetDlgItemTextW(hdlg, COLOR_RED_EDIT as i32, &mut buf);
             let r_str = String::from_utf16_lossy(&buf);
@@ -180,6 +196,26 @@ impl ColorDialog {
         unsafe {
             match msg {
                 WM_INITDIALOG => {
+                    let (no_activate, show_alpha) = HOOK_CONTEXT.with(|ctx| {
+                        ctx.try_borrow()
+                            .ok()
+                            .and_then(|guard| {
+                                guard
+                                    .as_ref()
+                                    .map(|context| (context.no_activate, context.show_alpha))
+                            })
+                            .unwrap_or((true, true))
+                    });
+
+                    if no_activate {
+                        let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
+                        SetWindowLongW(hdlg, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE.0 as i32);
+                    }
+
+                    if !show_alpha {
+                        return 1;
+                    }
+
                     let mut rect: RECT = zeroed();
                     let _ = GetWindowRect(hdlg, &mut rect);
                     let extra_width = Self::scale_for_dpi(60, hdlg);
@@ -298,18 +334,6 @@ impl ColorDialog {
                             Some(WPARAM(hfont.0 as usize)),
                             Some(LPARAM(0)),
                         );
-                    }
-
-                    let no_activate = HOOK_CONTEXT.with(|ctx| {
-                        ctx.try_borrow()
-                            .ok()
-                            .and_then(|g| g.as_ref().map(|c| c.no_activate))
-                            .unwrap_or(true)
-                    });
-
-                    if no_activate {
-                        let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
-                        SetWindowLongW(hdlg, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE.0 as i32);
                     }
 
                     return 1;
