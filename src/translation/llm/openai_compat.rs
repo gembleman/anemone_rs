@@ -129,17 +129,11 @@ pub async fn translate_async_with_client(
         LlmProvider::Grok | LlmProvider::OpenRouter => {
             let payload = chat_request_payload(params, &system, text);
             let url = format!("{}/chat/completions", params.effective_base_url());
-            let mut req = client
+            let req = client
                 .post(&url)
                 .timeout(LLM_REQUEST_TIMEOUT)
                 .bearer_auth(&params.api_key)
                 .json(&payload);
-
-            if params.provider == LlmProvider::OpenRouter {
-                req = req
-                    .header("HTTP-Referer", "https://github.com/gembleman/anemone_rs")
-                    .header("X-Title", "Anemone");
-            }
 
             let response = req
                 .send()
