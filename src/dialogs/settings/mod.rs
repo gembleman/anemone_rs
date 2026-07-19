@@ -57,6 +57,11 @@ pub(super) fn mask_secret(secret: &str) -> String {
     format!("••••{suffix}")
 }
 
+pub(super) fn format_deepl_key(secret: &str) -> String {
+    let tier = crate::translation::DeepLApiTier::from_api_key(secret);
+    format!("[{}] {}", tier.display_name(), mask_secret(secret))
+}
+
 pub struct SettingsDialog {
     hwnd: HWND,
     draft: Rc<RefCell<SettingsDraft>>,
@@ -488,14 +493,14 @@ impl SettingsDialog {
             | TranslationEngine::EzTrans
             | TranslationEngine::Papago
             | TranslationEngine::Custom => 245,
-            TranslationEngine::DeepL => 300,
+            TranslationEngine::DeepL => 325,
             TranslationEngine::Llm => 460,
         }
     }
 
     fn translation_group_height_for_engine(engine: TranslationEngine) -> i32 {
         match engine {
-            TranslationEngine::DeepL => 101,
+            TranslationEngine::DeepL => 126,
             TranslationEngine::Llm => 187,
             TranslationEngine::Google
             | TranslationEngine::EzTrans
