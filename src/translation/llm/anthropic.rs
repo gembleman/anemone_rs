@@ -58,7 +58,10 @@ fn request_payload<'a>(
 
 fn anthropic_sampling_temperature(params: &LlmCallParams) -> Option<f32> {
     let model = params.effective_model().to_ascii_lowercase();
-    if model.starts_with("claude-opus-4-7") {
+    if ["claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5"]
+        .iter()
+        .any(|prefix| model == *prefix || model.starts_with(&format!("{prefix}-")))
+    {
         None
     } else {
         Some(params.temperature)
