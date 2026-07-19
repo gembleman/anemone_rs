@@ -493,14 +493,14 @@ impl SettingsDialog {
             | TranslationEngine::EzTrans
             | TranslationEngine::Papago
             | TranslationEngine::Custom => 245,
-            TranslationEngine::DeepL => 325,
+            TranslationEngine::DeepL => 365,
             TranslationEngine::Llm => 460,
         }
     }
 
     fn translation_group_height_for_engine(engine: TranslationEngine) -> i32 {
         match engine {
-            TranslationEngine::DeepL => 126,
+            TranslationEngine::DeepL => 136,
             TranslationEngine::Llm => 187,
             TranslationEngine::Google
             | TranslationEngine::EzTrans
