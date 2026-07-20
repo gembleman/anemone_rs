@@ -18,6 +18,8 @@ pub struct Config {
 
     pub clipboard_watch: bool,
     pub clipboard_max_length: u32,
+    #[serde(default = "default_clipboard_cache_enabled")]
+    pub clipboard_cache_enabled: bool,
 
     pub background_visible: bool,
     pub background_color: u32,
@@ -61,6 +63,7 @@ impl Default for Config {
 
             clipboard_watch: true,
             clipboard_max_length: 300,
+            clipboard_cache_enabled: true,
 
             background_visible: true,
             background_color: 0xC8282828,
@@ -93,6 +96,10 @@ impl Default for Config {
             translation: TranslationConfig::default(),
         }
     }
+}
+
+fn default_clipboard_cache_enabled() -> bool {
+    true
 }
 
 impl Config {

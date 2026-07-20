@@ -186,6 +186,10 @@ impl SettingsDialog {
             WNDCLICK_THROUGH => {
                 toggle_field!(self, BoolSetting::ClickThrough);
             }
+            CLIPBOARD_CACHE_ENABLED => {
+                toggle_field!(self, BoolSetting::ClipboardCacheEnabled);
+            }
+            CLIPBOARD_CACHE_CLEAR => self.clear_translation_cache(),
 
             TEXTSIZE_MINUS => handle_size_button!(
                 self,
@@ -331,6 +335,23 @@ impl SettingsDialog {
         };
         let _ =
             self.apply_translation_change(TranslationSettingChange::RemoveDeepLKey(sel as usize));
+    }
+
+    fn clear_translation_cache(&self) {
+        let confirmed = unsafe {
+            MessageBoxW(
+                Some(self.hwnd),
+                w!("저장된 번역 캐시를 모두 지우시겠습니까?"),
+                w!("캐시 비우기"),
+                MB_ICONQUESTION | MB_YESNO,
+            )
+        };
+        if confirmed != IDYES {
+            return;
+        }
+        if let Some(actions) = &self.actions {
+            actions.clear_translation_cache();
+        }
     }
 
     fn open_glossary_editor(&mut self) {

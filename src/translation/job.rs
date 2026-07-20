@@ -94,6 +94,13 @@ impl PreparedEngine {
             _ => None,
         }
     }
+
+    pub fn cache_engine_id(&self) -> String {
+        match self.0.as_ref() {
+            PreparedEngineKind::Llm(params) => format!("llm:{}", params.model),
+            _ => self.engine().to_str().to_string(),
+        }
+    }
 }
 
 impl std::fmt::Debug for PreparedEngine {
@@ -262,6 +269,15 @@ impl PreparedJob {
 
     pub fn languages(&self) -> LanguagePair {
         self.languages
+    }
+
+    pub fn cache_key(&self, original: &str) -> crate::cache::CacheKey {
+        crate::cache::CacheKey {
+            engine_id: self.engine.cache_engine_id(),
+            source_lang: crate::translation::lang_utils::to_code(self.languages.source()),
+            target_lang: crate::translation::lang_utils::to_code(self.languages.target()),
+            original: original.to_string(),
+        }
     }
 }
 
