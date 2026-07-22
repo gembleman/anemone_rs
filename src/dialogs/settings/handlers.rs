@@ -134,18 +134,6 @@ fn record_last_applied(
     applied
 }
 
-macro_rules! handle_size_button {
-    ($self:expr, $get_field:expr, $set_color_type:expr, $delta:expr, $ui_update:expr) => {{
-        let requested = $get_field(&$self.draft.borrow()) + $delta;
-        $self.apply_settings_change(SettingsChange::Numeric {
-            setting: NumericSetting::TextSize($set_color_type),
-            value: requested,
-        });
-        let new_size = $get_field(&$self.draft.borrow());
-        $ui_update($self, new_size);
-    }};
-}
-
 macro_rules! toggle_field {
     ($self:expr, $setting:expr) => {{
         $self.apply_settings_change(SettingsChange::Toggle($setting));
@@ -281,51 +269,6 @@ impl SettingsDialog {
             }
             CLIPBOARD_CACHE_CLEAR => self.clear_translation_cache(),
             HOTKEYS_RESET => self.reset_hotkeys_to_default(),
-
-            TEXTSIZE_MINUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.size,
-                ColorType::Primary,
-                -1,
-                |s: &Self, v| s.update_textsize_ui(v)
-            ),
-            TEXTSIZE_PLUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.size,
-                ColorType::Primary,
-                1,
-                |s: &Self, v| s.update_textsize_ui(v)
-            ),
-
-            OUTLINE1_MINUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.outline1_size,
-                ColorType::Outline1,
-                -1,
-                |s: &Self, v| s.update_numeric_ui(OUTLINE1_TRACKBAR, OUTLINE1_EDIT, v)
-            ),
-            OUTLINE1_PLUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.outline1_size,
-                ColorType::Outline1,
-                1,
-                |s: &Self, v| s.update_numeric_ui(OUTLINE1_TRACKBAR, OUTLINE1_EDIT, v)
-            ),
-
-            OUTLINE2_MINUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.outline2_size,
-                ColorType::Outline2,
-                -1,
-                |s: &Self, v| s.update_numeric_ui(OUTLINE2_TRACKBAR, OUTLINE2_EDIT, v)
-            ),
-            OUTLINE2_PLUS => handle_size_button!(
-                self,
-                |cfg: &crate::config::Config| cfg.translation_style.outline2_size,
-                ColorType::Outline2,
-                1,
-                |s: &Self, v| s.update_numeric_ui(OUTLINE2_TRACKBAR, OUTLINE2_EDIT, v)
-            ),
 
             EZTRANS_DLL_BROWSE => match self.browse_dll_file("J2KEngine.dll 선택") {
                 Ok(Some(path)) => {
@@ -811,10 +754,6 @@ impl SettingsDialog {
     fn update_numeric_ui(&self, trackbar_id: u16, edit_id: u16, value: i32) {
         self.update_trackbar_pos(trackbar_id, value);
         self.set_control_text(edit_id, &value.to_string());
-    }
-
-    fn update_textsize_ui(&self, size: i32) {
-        self.update_numeric_ui(ctrl_id::TEXTSIZE_TRACKBAR, ctrl_id::TEXTSIZE_EDIT, size);
     }
 
     fn notify_preview(&self) {
