@@ -1,5 +1,7 @@
 use windows::{
-    Win32::{Foundation::*, UI::Controls::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*, Graphics::Gdi::InvalidateRect, UI::Controls::*, UI::WindowsAndMessaging::*,
+    },
     core::*,
 };
 
@@ -297,9 +299,32 @@ impl SettingsDialog {
             DEEPL_KEY_ADD_BTN => self.deepl_keys_add(),
             DEEPL_KEY_REMOVE_BTN => self.deepl_keys_remove(),
 
+            LLM_API_KEY_VISIBLE => self.toggle_llm_api_key_visibility(),
+
             LLM_GLOSSARY_EDIT_BTN => self.open_glossary_editor(),
 
             _ => {}
+        }
+    }
+
+    fn toggle_llm_api_key_visibility(&self) {
+        let Ok(checkbox) = self.control(ctrl_id::LLM_API_KEY_VISIBLE) else {
+            return;
+        };
+        let Ok(api_key_edit) = self.control(ctrl_id::LLM_API_KEY_EDIT) else {
+            return;
+        };
+        unsafe {
+            let visible =
+                SendMessageW(checkbox, BM_GETCHECK, None, None).0 == BST_CHECKED.0 as isize;
+            let password_char = if visible { 0 } else { '●' as usize };
+            let _ = SendMessageW(
+                api_key_edit,
+                EM_SETPASSWORDCHAR,
+                Some(WPARAM(password_char)),
+                Some(LPARAM(0)),
+            );
+            let _ = InvalidateRect(Some(api_key_edit), None, true);
         }
     }
 
