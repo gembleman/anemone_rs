@@ -46,7 +46,7 @@ impl HotkeySpec {
     }
 
     pub fn is_valid(&self) -> bool {
-        (self.ctrl || self.shift || self.alt || self.win) && key_name_from_vk(self.vk).is_some()
+        key_name_from_vk(self.vk).is_some()
     }
 }
 
