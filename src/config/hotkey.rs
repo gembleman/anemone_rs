@@ -215,18 +215,6 @@ fn key_name_from_vk(vk: u32) -> Option<&'static str> {
         .map(|(name, _)| *name)
 }
 
-pub fn key_names() -> impl Iterator<Item = &'static str> {
-    KEY_TABLE.iter().map(|(name, _)| *name)
-}
-
-pub fn vk_from_key_index(index: usize) -> Option<u32> {
-    KEY_TABLE.get(index).map(|(_, vk)| *vk)
-}
-
-pub fn key_index_from_vk(vk: u32) -> Option<usize> {
-    KEY_TABLE.iter().position(|(_, candidate)| *candidate == vk)
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct HotkeyConfig {

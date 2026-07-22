@@ -64,10 +64,6 @@ macro_rules! toggle_field {
 
 impl SettingsDialog {
     pub(super) fn handle_command(&mut self, cmd: u16, notify_code: u32) {
-        if self.handle_hotkey_command(cmd, notify_code) {
-            return;
-        }
-
         if cmd == ctrl_id::LLM_MODEL_EDIT && notify_code == CBN_KILLFOCUS {
             self.handle_edit_killfocus(cmd);
             return;

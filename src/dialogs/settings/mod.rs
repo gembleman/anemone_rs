@@ -556,7 +556,7 @@ impl SettingsDialog {
                 .get_engine()
                 .map(Self::translation_height_for_engine)
                 .unwrap_or(245),
-            TAB_HOTKEYS => 190,
+            TAB_HOTKEYS => 360,
             _ => 505,
         }
     }
@@ -892,6 +892,10 @@ impl SettingsDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            hotkeys::WM_HOTKEY_CAPTURED => {
+                self.handle_hotkey_capture(wparam.0, lparam.0 as u32);
+                Some(LRESULT(0))
+            }
             WM_GETMINMAXINFO => {
                 unsafe {
                     let mm = &mut *(lparam.0 as *mut MINMAXINFO);
