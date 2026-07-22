@@ -89,7 +89,7 @@ const TRANSLATION_IDS: &[u16] = &[
     ctrl_id::CUSTOM_API_SELECT,
 ];
 
-const HOTKEYS_IDS: &[u16] = &[ctrl_id::HOTKEYS_LIST];
+const HOTKEYS_IDS: &[u16] = &[ctrl_id::HOTKEYS_LIST, ctrl_id::HOTKEYS_RESET];
 
 impl SettingsDialog {
     pub(super) fn initialize_controls(&mut self) -> Result<()> {

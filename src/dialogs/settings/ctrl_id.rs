@@ -99,6 +99,7 @@ pub const LLM_GLOSSARY_COUNT_LABEL: u16 = 1298;
 pub const CUSTOM_API_SELECT: u16 = 1310;
 
 pub const HOTKEYS_LIST: u16 = 1400;
+pub const HOTKEYS_RESET: u16 = 1401;
 
 pub const TAB_CONTROL: u16 = 1290;
 

@@ -190,6 +190,7 @@ impl SettingsDialog {
                 toggle_field!(self, BoolSetting::ClipboardCacheEnabled);
             }
             CLIPBOARD_CACHE_CLEAR => self.clear_translation_cache(),
+            HOTKEYS_RESET => self.reset_hotkeys_to_default(),
 
             TEXTSIZE_MINUS => handle_size_button!(
                 self,
