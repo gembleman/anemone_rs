@@ -1,3 +1,4 @@
+mod cache_key;
 pub(crate) mod custom;
 pub(crate) mod deepl;
 mod error;
@@ -15,6 +16,7 @@ mod service;
 pub(crate) mod settings;
 pub(crate) mod worker;
 
+pub(crate) use cache_key::CacheKey;
 pub(crate) use deepl::DeepLApiTier;
 pub use error::{TranslationError, TranslationResult};
 pub(crate) use eztrans::EzTransTranslator;

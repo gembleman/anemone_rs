@@ -9,7 +9,7 @@ use windows::{
     core::*,
 };
 
-use crate::constants::WM_APP_MAGNETIC_TARGET_SELECTED;
+use crate::app::messages::WM_APP_MAGNETIC_TARGET_SELECTED;
 
 struct MagneticState {
     main_hwnd: HWND,

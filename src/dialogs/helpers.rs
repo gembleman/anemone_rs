@@ -8,7 +8,7 @@ use windows::{
     core::*,
 };
 
-use crate::util::to_wide;
+use crate::win32::to_wide;
 
 pub fn show_error_message(owner: HWND, title: &str, message: &str) {
     let title = to_wide(title);

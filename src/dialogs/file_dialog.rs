@@ -10,7 +10,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Result};
 
-use crate::util::to_wide;
+use crate::win32::to_wide;
 
 pub struct FileFilter<'a> {
     pub name: &'a str,

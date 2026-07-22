@@ -22,7 +22,7 @@ use super::helpers::{
 };
 use crate::app::action::AppActionSender;
 use crate::define_dialog_instance;
-use crate::util::to_wide;
+use crate::win32::to_wide;
 
 mod ctrl_id {
     pub const DIALOG: u16 = 106;
@@ -38,7 +38,7 @@ mod ctrl_id {
     pub const GROUP_ACTION: u16 = 3031;
 }
 
-use crate::backlog::{
+use crate::app::backlog::{
     BacklogFilter, BacklogStore, LogEntry, MAX_BACKLOG_ENTRIES, MAX_BACKLOG_TEXT_BYTES, TextKind,
 };
 
@@ -332,7 +332,7 @@ impl BacklogDialog {
 
     fn append_styled_texts_to_richedit(
         &self,
-        segments: impl IntoIterator<Item = crate::backlog::StyledText>,
+        segments: impl IntoIterator<Item = crate::app::backlog::StyledText>,
     ) {
         unsafe {
             let _ = SendMessageW(

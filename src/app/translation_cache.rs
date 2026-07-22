@@ -2,20 +2,14 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::translation::CacheKey;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
     #[error("캐시 데이터베이스를 열 수 없습니다: {0}")]
     Open(rusqlite::Error),
     #[error("캐시 쿼리 실패: {0}")]
     Query(rusqlite::Error),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CacheKey {
-    pub engine_id: String,
-    pub source_lang: &'static str,
-    pub target_lang: &'static str,
-    pub original: String,
 }
 
 pub struct TranslationCacheStore {
@@ -59,7 +53,12 @@ impl TranslationCacheStore {
             .query_row(
                 "SELECT translation FROM translation_cache
                  WHERE engine_id = ?1 AND source_lang = ?2 AND target_lang = ?3 AND original = ?4",
-                params![key.engine_id, key.source_lang, key.target_lang, key.original],
+                params![
+                    key.engine_id,
+                    key.source_lang,
+                    key.target_lang,
+                    key.original
+                ],
                 |row| row.get::<_, String>(0),
             )
             .optional();
@@ -107,5 +106,5 @@ impl TranslationCacheStore {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cache.rs"]
+#[path = "../../tests/unit/cache.rs"]
 mod tests;

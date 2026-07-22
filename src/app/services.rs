@@ -1,14 +1,52 @@
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::constants::WM_TRANSLATION_COMPLETE;
-use crate::translation::PreparedJob;
+use crate::file_trans::FileTranslationSupervisor;
 use crate::translation::worker::{
     CompletionNotifier, TargetId, TranslationDispatch, TranslationRequest, TranslationRequestError,
     TranslationResponse,
 };
+use crate::translation::{PreparedJob, TranslationService};
+
+use super::messages::WM_TRANSLATION_COMPLETE;
+use super::translation_cache::TranslationCacheStore;
+
+pub(crate) struct AppServices {
+    pub translation_ui: Rc<GuiTranslationHost>,
+    pub file_translation: Rc<FileTranslationSupervisor>,
+    pub translation_cache: Rc<TranslationCacheStore>,
+}
+
+impl AppServices {
+    pub fn new() -> Self {
+        let translation = TranslationService::new();
+        let http_client = translation.http_client();
+        let translation_ui = Rc::new(GuiTranslationHost::new(http_client.clone()));
+        let file_translation = Rc::new(FileTranslationSupervisor::with_http_client(http_client));
+        let translation_cache =
+            Rc::new(TranslationCacheStore::open(&crate::runtime::cache_db_file()));
+        Self {
+            translation_ui,
+            file_translation,
+            translation_cache,
+        }
+    }
+
+    pub fn shutdown(&self) {
+        self.translation_ui.shutdown();
+        let report = self.file_translation.shutdown(Duration::from_secs(2));
+        if report.detached > 0 {
+            tracing::warn!(
+                detached_tasks = report.detached,
+                "file translation tasks exceeded shutdown grace"
+            );
+        }
+    }
+}
 
 struct WindowMessageNotifier;
 
@@ -25,15 +63,12 @@ fn target(hwnd: HWND) -> TargetId {
 }
 
 pub(crate) struct GuiTranslationHost {
-    _service: crate::translation::TranslationService,
     dispatch: TranslationDispatch,
 }
 
 impl GuiTranslationHost {
-    pub(crate) fn new(service: crate::translation::TranslationService) -> Self {
-        let http_client = service.http_client();
+    fn new(http_client: reqwest::Client) -> Self {
         Self {
-            _service: service,
             dispatch: TranslationDispatch::spawn(Arc::new(WindowMessageNotifier), http_client),
         }
     }
