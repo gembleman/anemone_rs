@@ -6,7 +6,6 @@ pub const BACKGROUND_SWITCH: u16 = 1003;
 pub const BACKGROUND_EDIT: u16 = 1004;
 
 pub const TEXTSIZE_TRACKBAR: u16 = 1010;
-pub const TEXTSIZE_TEXT: u16 = 1013;
 pub const TEXTSIZE_EDIT: u16 = 1014;
 
 pub const OUTLINE1_TRACKBAR: u16 = 1020;
