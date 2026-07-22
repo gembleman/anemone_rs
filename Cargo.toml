@@ -2,6 +2,8 @@
 name = "anemone_rs"
 version = "0.1.0"
 edition = "2024"
+authors = ["gembleman"]
+repository = "https://github.com/gembleman/anemone_rs.git"
 
 [features]
 default = []
@@ -46,7 +48,7 @@ serde_json = "1.0"
 toml = "1.1"
 windows-numerics = "0.3"
 windows-core = "0.62"
-eztrans-rs = { path = "../eztrans-rs" }
+eztrans-rs = "0.2"
 time = { version = "0.3", default-features = false, features = [
     "local-offset",
 ] }

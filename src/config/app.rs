@@ -218,7 +218,7 @@ impl Config {
         let _: Config = Self::from_toml_str(&content)?;
 
         if preserve_previous && path.is_file() && Self::load_from_file(path).is_ok() {
-            let backup_path = path.with_extension("toml.last-good");
+            let backup_path = path.with_extension("toml.backup");
             let previous = std::fs::read(path)?;
             crate::fs_util::atomic_write(&backup_path, &previous)?;
         }
