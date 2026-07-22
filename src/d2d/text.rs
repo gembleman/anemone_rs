@@ -103,7 +103,7 @@ impl D2DRenderer {
                     Vector2::new(x, y),
                     &text_layout,
                     &text_brush,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 );
             }
             return Ok(());
@@ -129,8 +129,25 @@ impl D2DRenderer {
             return result;
         }
 
-        let (hit, text_layout) =
-            self.ensure_outline_bitmap(target, &key_ref, text, style, max_width, max_height)?;
+        let (hit, text_layout) = match self
+            .ensure_outline_bitmap(target, &key_ref, text, style, max_width, max_height)
+        {
+            Ok(bitmap) => bitmap,
+            Err(error) => {
+                tracing::warn!(
+                    "outline bitmap build failed ({error}); falling back to direct rendering"
+                );
+                self.outline_bitmap = None;
+                self.miss_tracker.record(true);
+                let result = self.draw_text_direct(target, text, bbox, style);
+                if result.is_ok()
+                    && let Some(layout) = self.text_cache.as_ref()
+                {
+                    self.miss_tracker.last_key = Some(key_ref.to_owned_reusing_layout(&layout.key));
+                }
+                return result;
+            }
+        };
         self.miss_tracker.record(!hit);
         let need_update_last = self
             .miss_tracker
@@ -168,7 +185,7 @@ impl D2DRenderer {
                 Vector2::new(x, y),
                 &text_layout,
                 &text_brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
         }
 
@@ -226,7 +243,7 @@ impl D2DRenderer {
                 Vector2::new(x, y),
                 &text_layout,
                 &text_brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
         }
 
@@ -341,72 +358,76 @@ impl D2DRenderer {
             let inner_rt: &ID2D1RenderTarget = &bm_rt;
 
             inner_rt.BeginDraw();
-            inner_rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            inner_rt.Clear(Some(&argb_to_color_f(0)));
+            let draw_result = (|| -> Result<()> {
+                inner_rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                inner_rt.Clear(Some(&argb_to_color_f(0)));
 
-            let origin_x = pad_left;
-            let origin_y = pad_top;
+                let origin_x = pad_left;
+                let origin_y = pad_top;
 
-            if effects.has_shadow {
-                let sx = origin_x + shadow_dx;
-                let sy = origin_y + shadow_dy;
-                let shadow_brush =
-                    inner_rt.CreateSolidColorBrush(&argb_to_color_f(effects.shadow_color), None)?;
+                if effects.has_shadow {
+                    let sx = origin_x + shadow_dx;
+                    let sy = origin_y + shadow_dy;
+                    let shadow_brush = inner_rt
+                        .CreateSolidColorBrush(&argb_to_color_f(effects.shadow_color), None)?;
 
-                if outline_total > 0.0 {
+                    if outline_total > 0.0 {
+                        self.draw_outline_only(
+                            inner_rt,
+                            text,
+                            style,
+                            max_width,
+                            max_height,
+                            sx,
+                            sy,
+                            outline_total as i32,
+                            &shadow_brush,
+                        )?;
+                    }
+                    inner_rt.DrawTextLayout(
+                        Vector2::new(sx, sy),
+                        layout,
+                        &shadow_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+
+                if effects.outline2_size > 0 && outline_total > 0.0 {
+                    let brush = inner_rt
+                        .CreateSolidColorBrush(&argb_to_color_f(effects.outline2_color), None)?;
                     self.draw_outline_only(
                         inner_rt,
                         text,
                         style,
                         max_width,
                         max_height,
-                        sx,
-                        sy,
+                        origin_x,
+                        origin_y,
                         outline_total as i32,
-                        &shadow_brush,
+                        &brush,
                     )?;
                 }
-                inner_rt.DrawTextLayout(
-                    Vector2::new(sx, sy),
-                    layout,
-                    &shadow_brush,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-            }
 
-            if effects.outline2_size > 0 && outline_total > 0.0 {
-                let brush = inner_rt
-                    .CreateSolidColorBrush(&argb_to_color_f(effects.outline2_color), None)?;
-                self.draw_outline_only(
-                    inner_rt,
-                    text,
-                    style,
-                    max_width,
-                    max_height,
-                    origin_x,
-                    origin_y,
-                    outline_total as i32,
-                    &brush,
-                )?;
-            }
-
-            if effects.outline1_size > 0 {
-                let brush = inner_rt
-                    .CreateSolidColorBrush(&argb_to_color_f(effects.outline1_color), None)?;
-                self.draw_outline_only(
-                    inner_rt,
-                    text,
-                    style,
-                    max_width,
-                    max_height,
-                    origin_x,
-                    origin_y,
-                    effects.outline1_size,
-                    &brush,
-                )?;
-            }
-
-            inner_rt.EndDraw(None, None)?;
+                if effects.outline1_size > 0 {
+                    let brush = inner_rt
+                        .CreateSolidColorBrush(&argb_to_color_f(effects.outline1_color), None)?;
+                    self.draw_outline_only(
+                        inner_rt,
+                        text,
+                        style,
+                        max_width,
+                        max_height,
+                        origin_x,
+                        origin_y,
+                        effects.outline1_size,
+                        &brush,
+                    )?;
+                }
+                Ok(())
+            })();
+            let end_result = inner_rt.EndDraw(None, None);
+            draw_result?;
+            end_result?;
 
             let bitmap: ID2D1Bitmap = bm_rt.GetBitmap()?;
 

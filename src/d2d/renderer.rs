@@ -207,13 +207,13 @@ impl D2DRenderer {
     pub fn draw_border(
         &mut self,
         target: &ID2D1RenderTarget,
-        width: i32,
-        height: i32,
+        width: f32,
+        height: f32,
         thickness: i32,
         color: u32,
     ) -> Result<()> {
-        let w = width as f32;
-        let h = height as f32;
+        let w = width;
+        let h = height;
         let t = thickness as f32;
 
         unsafe {

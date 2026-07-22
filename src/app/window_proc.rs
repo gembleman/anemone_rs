@@ -119,7 +119,11 @@ impl App {
 
                 WM_DPICHANGED => {
                     Self::apply_dpi_rect(hwnd, lparam);
-                    self.sync_client_size(hwnd);
+                    if !self.sync_client_size(hwnd)
+                        && let Err(e) = self.paint()
+                    {
+                        tracing::warn!("paint failed on DPI change: {e}");
+                    }
                     Some(LRESULT(0))
                 }
 
@@ -252,15 +256,20 @@ impl App {
         }
     }
 
-    fn sync_client_size(&mut self, hwnd: HWND) {
+    fn sync_client_size(&mut self, hwnd: HWND) -> bool {
         let mut rect = RECT::default();
         match unsafe { GetClientRect(hwnd, &mut rect) } {
             Ok(()) => {
+                let previous = self.model.runtime.client_size;
                 if let Err(error) = self.resize(rect.right - rect.left, rect.bottom - rect.top) {
                     tracing::warn!("client-size synchronization failed: {error}");
                 }
+                self.model.runtime.client_size != previous
             }
-            Err(error) => tracing::warn!("GetClientRect failed after window resize: {error}"),
+            Err(error) => {
+                tracing::warn!("GetClientRect failed after window resize: {error}");
+                false
+            }
         }
     }
 
@@ -373,9 +382,9 @@ impl App {
                             return LRESULT(HTTRANSPARENT as isize);
                         }
                     }
-                    if let Some(hit) =
-                        window::hit_test_resize_border(hwnd, x, y, RESIZE_BORDER_WIDTH)
-                    {
+                    let dpi = crate::dpi::dpi_for_window(hwnd);
+                    let resize_border = crate::dpi::scale(RESIZE_BORDER_WIDTH, dpi).max(1);
+                    if let Some(hit) = window::hit_test_resize_border(hwnd, x, y, resize_border) {
                         return LRESULT(hit as isize);
                     }
                     return LRESULT(HTCAPTION as isize);
@@ -383,7 +392,9 @@ impl App {
 
                 WM_GETMINMAXINFO => {
                     let mm = &mut *(lparam.0 as *mut MINMAXINFO);
-                    window::set_min_track_size(mm, MIN_WINDOW_SIZE, MIN_WINDOW_SIZE);
+                    let dpi = crate::dpi::dpi_for_window(hwnd);
+                    let min_size = crate::dpi::scale(MIN_WINDOW_SIZE, dpi).max(1);
+                    window::set_min_track_size(mm, min_size, min_size);
                     return LRESULT(0);
                 }
                 _ => {}

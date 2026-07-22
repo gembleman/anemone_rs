@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use windows::{
     Win32::{
-        Foundation::{COLORREF, GetLastError, HMODULE, HWND},
+        Foundation::{COLORREF, GetLastError, HMODULE, HWND, RECT},
         Graphics::Gdi::{HBRUSH, UpdateWindow},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW,
-            HICON, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, LoadIconW, MSG, PostQuitMessage,
-            RegisterClassExW, SetLayeredWindowAttributes, TranslateMessage, WNDCLASSEXW, WNDPROC,
+            CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DestroyWindow, DispatchMessageW,
+            GetClientRect, GetMessageW, HICON, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW,
+            LoadIconW, MSG, PostQuitMessage, RegisterClassExW, SWP_NOACTIVATE, SWP_NOZORDER,
+            SetLayeredWindowAttributes, SetWindowPos, TranslateMessage, WNDCLASSEXW, WNDPROC,
             WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -124,8 +125,28 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
             created_windows.main = Some(hwnd);
+
+            let initial_dpi = crate::dpi::dpi_for_window(hwnd);
+            let initial_x = crate::dpi::scale(INITIAL_WINDOW_X, initial_dpi);
+            let initial_y = crate::dpi::scale(INITIAL_WINDOW_Y, initial_dpi);
+            let initial_width = crate::dpi::scale(INITIAL_WINDOW_WIDTH, initial_dpi).max(1);
+            let initial_height = crate::dpi::scale(INITIAL_WINDOW_HEIGHT, initial_dpi).max(1);
+            SetWindowPos(
+                hwnd,
+                None,
+                initial_x,
+                initial_y,
+                initial_width,
+                initial_height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+            let mut client_rect = RECT::default();
+            GetClientRect(hwnd, &mut client_rect)?;
+            let initial_client_width = (client_rect.right - client_rect.left).max(1);
+            let initial_client_height = (client_rect.bottom - client_rect.top).max(1);
+
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
 
             let taskbar_created_msg = tray::register_taskbar_created_message();
             Self::set_taskbar_created_message(taskbar_created_msg);
@@ -144,8 +165,8 @@ impl App {
                     backlog: BacklogStore::new(),
                     runtime: state::AppState {
                         client_size: state::ClientSize::new(
-                            INITIAL_WINDOW_WIDTH,
-                            INITIAL_WINDOW_HEIGHT,
+                            initial_client_width,
+                            initial_client_height,
                         ),
                         original_text: String::new(),
                         translated_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),

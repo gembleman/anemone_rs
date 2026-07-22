@@ -166,6 +166,21 @@ impl CompositionRenderer {
         &self.d2d_context
     }
 
+    pub fn set_dpi(&self, dpi: f32) -> bool {
+        let mut current_x = 0.0;
+        let mut current_y = 0.0;
+        unsafe {
+            self.d2d_context.GetDpi(&mut current_x, &mut current_y);
+        }
+        if (current_x - dpi).abs() < f32::EPSILON && (current_y - dpi).abs() < f32::EPSILON {
+            return false;
+        }
+        unsafe {
+            self.d2d_context.SetDpi(dpi, dpi);
+        }
+        true
+    }
+
     #[allow(dead_code)]
     pub fn end_draw_and_present(&self, sync_interval: u32) -> Result<()> {
         self.end_draw()?;
