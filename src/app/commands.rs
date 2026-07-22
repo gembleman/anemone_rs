@@ -318,6 +318,23 @@ impl App {
         }
     }
 
+    pub(super) fn reregister_hotkeys(&mut self) {
+        let Some(hotkey) = self.hotkey.as_mut() else {
+            return;
+        };
+        hotkey.unregister_all();
+        if let Err(error) = hotkey.register_from_config(&self.model.config.hotkeys) {
+            tracing::warn!("단축키를 다시 등록하지 못했습니다: {error}");
+            crate::dialogs::helpers::show_error_message(
+                self.hwnd,
+                "단축키 등록 오류",
+                &format!(
+                    "단축키를 등록하지 못했습니다. 다른 프로그램이 이미 사용 중일 수 있습니다.\n\n{error}"
+                ),
+            );
+        }
+    }
+
     pub(super) fn set_magnetic_enabled(&mut self, enabled: bool) -> Result<()> {
         match state::magnetic_action(enabled, self.magnetic.is_some()) {
             state::MagneticAction::Noop => {

@@ -3,12 +3,14 @@ use windows::{
     core::*,
 };
 
+use crate::config::HotkeyConfig;
 use crate::menu;
 
 pub mod id {
     pub const TOGGLE_WINDOW: i32 = 1;
     pub const TEXT_SIZE_UP: i32 = 2;
     pub const TEXT_SIZE_DOWN: i32 = 3;
+    pub const CLIPBOARD_WATCH: i32 = 4;
 }
 
 pub struct HotkeyManager {
@@ -24,19 +26,19 @@ impl HotkeyManager {
         }
     }
 
-    pub fn register_defaults(&mut self) -> Result<()> {
+    pub fn register_from_config(&mut self, config: &HotkeyConfig) -> Result<()> {
         let registered_before = self.registered.len();
         let result = (|| {
-            self.register(id::TOGGLE_WINDOW, MOD_CONTROL | MOD_SHIFT, VK_A.0 as u32)?;
-
-            self.register(id::TEXT_SIZE_UP, MOD_CONTROL | MOD_SHIFT, VK_UP.0 as u32)?;
-
-            self.register(
-                id::TEXT_SIZE_DOWN,
-                MOD_CONTROL | MOD_SHIFT,
-                VK_DOWN.0 as u32,
-            )?;
-
+            use crate::config::HotkeySlot;
+            for (slot, spec) in config.entries() {
+                let hotkey_id = match slot {
+                    HotkeySlot::ToggleWindow => id::TOGGLE_WINDOW,
+                    HotkeySlot::TextSizeUp => id::TEXT_SIZE_UP,
+                    HotkeySlot::TextSizeDown => id::TEXT_SIZE_DOWN,
+                    HotkeySlot::ClipboardWatch => id::CLIPBOARD_WATCH,
+                };
+                self.register(hotkey_id, spec.modifiers(), spec.vk)?;
+            }
             Ok(())
         })();
         if result.is_err() {
@@ -71,6 +73,7 @@ impl HotkeyManager {
             id::TOGGLE_WINDOW => Some(menu::id::WINDOW_SHOW),
             id::TEXT_SIZE_UP => Some(menu::id::TEXT_SIZE_UP),
             id::TEXT_SIZE_DOWN => Some(menu::id::TEXT_SIZE_DOWN),
+            id::CLIPBOARD_WATCH => Some(menu::id::CLIPBOARD_WATCH),
             _ => None,
         }
     }

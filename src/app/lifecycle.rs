@@ -185,7 +185,7 @@ impl App {
                 app_ref.tray.create(hwnd, APP_ICON_ID)?;
 
                 let mut hotkey = HotkeyManager::new(hwnd);
-                if let Err(e) = hotkey.register_defaults() {
+                if let Err(e) = hotkey.register_from_config(&app_ref.model.config.hotkeys) {
                     tracing::warn!("Failed to register hotkeys: {e}");
                 }
                 app_ref.hotkey = Some(hotkey);

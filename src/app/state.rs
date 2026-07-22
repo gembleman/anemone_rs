@@ -191,6 +191,7 @@ pub(super) enum Effect {
     SetClickThrough(bool),
     SetClipboardWatch(bool),
     SetMagnetic(bool),
+    ReregisterHotkeys,
     ClearTranslationCache,
     OpenDialog(DialogKind),
     SettingsDialogClosed,
@@ -216,8 +217,14 @@ impl AppModel {
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
             AppAction::CommitSettings(draft) => {
+                let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
                 self.config = draft.into_config();
-                vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig]
+                let mut effects =
+                    vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
+                if hotkeys_changed {
+                    effects.push(Effect::ReregisterHotkeys);
+                }
+                effects
             }
             AppAction::ClearBacklog => {
                 self.backlog.clear();
