@@ -107,6 +107,8 @@ pub const CUSTOM_API_SELECT: u16 = 1310;
 pub const HOTKEYS_LIST: u16 = 1400;
 pub const HOTKEYS_RESET: u16 = 1401;
 
+pub const APP_VERSION: u16 = 1500;
+
 pub const TAB_CONTROL: u16 = 1290;
 
 pub const APPLY: u16 = 1301;
@@ -122,6 +124,7 @@ pub const TRANSLATION_STATIC_IDS: &[u16] = &[
     2235, 2236, 2237, 2238, 2240, 2241, 2242,
 ];
 pub const HOTKEYS_STATIC_IDS: &[u16] = &[2304];
+pub const INFO_STATIC_IDS: &[u16] = &[2400, 2401, 2402, 2403];
 
 pub const EZTRANS_STATIC_IDS: &[u16] = &[2204, 2205, EZTRANS_DICTIONARY_COUNT_LABEL];
 pub const DEEPL_STATIC_IDS: &[u16] = &[2213, 2214, 2215, 2216];

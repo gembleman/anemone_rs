@@ -32,7 +32,9 @@ const TAB_APPEARANCE: usize = 0;
 const TAB_DISPLAY: usize = 1;
 const TAB_TRANSLATION: usize = 2;
 const TAB_HOTKEYS: usize = 3;
-const TAB_COUNT: usize = 4;
+const TAB_INFO: usize = 4;
+const TAB_COUNT: usize = 5;
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EngineGroup {
@@ -120,7 +122,7 @@ unsafe extern "system" fn settings_dialog_proc(
                 draft,
                 last_applied,
                 actions,
-                tab_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+                tab_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
                 current_tab: TAB_APPEARANCE,
                 applied_dpi: crate::dpi::dpi_for_window(hwnd),
                 scroll_pos: 0,
@@ -567,6 +569,7 @@ impl SettingsDialog {
                 .map(Self::translation_height_for_engine)
                 .unwrap_or(245),
             TAB_HOTKEYS => 360,
+            TAB_INFO => 245,
             _ => 505,
         }
     }
