@@ -548,8 +548,8 @@ impl TranslationDispatch {
         client: &reqwest::Client,
     ) -> TranslationResult {
         let languages = req.job.languages();
-        match req.job.engine().kind() {
-            PreparedEngineKind::EzTrans(_) => {
+        let result = match req.job.engine().kind() {
+            PreparedEngineKind::EzTrans { .. } => {
                 let text = Arc::clone(&req.text);
                 let source = languages.source();
                 let target = languages.target();
@@ -648,7 +648,8 @@ impl TranslationDispatch {
                 )
                 .await
             }
-        }
+        };
+        result.map(|translated| req.job.postprocess(translated))
     }
 }
 

@@ -109,6 +109,8 @@ BEGIN
     LTEXT           "EzTrans Dat:", 2205, 17, 67, 46, 10
     EDITTEXT        1266, 63, 66, 160, 12, ES_AUTOHSCROLL | WS_TABSTOP
     PUSHBUTTON      "찾아보기", 1267, 226, 66, 40, 12
+    LTEXT           "후처리 사전: 0", 2206, 17, 83, 69, 10
+    PUSHBUTTON      "사전 편집...", 1268, 91, 82, 71, 12
 
     LTEXT           "키 목록:", 2213, 17, 51, 40, 10
     LTEXT           "전략:", 2214, 183, 51, 29, 10

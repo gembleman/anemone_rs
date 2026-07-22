@@ -4,6 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{CustomApiConfig, LlmConfig};
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EzTransPostprocessEntry {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub target: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TranslationConfig {
     #[serde(default = "default_engine", deserialize_with = "deserialize_engine")]
@@ -24,6 +32,8 @@ pub struct TranslationConfig {
     pub eztrans_dat_path: String,
     #[serde(default = "default_eztrans_process_count")]
     pub eztrans_process_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eztrans_postprocess_dictionary: Vec<EzTransPostprocessEntry>,
     #[serde(default)]
     pub deepl_api_key: String,
     #[serde(default)]
@@ -277,6 +287,7 @@ impl Default for TranslationConfig {
             eztrans_dll_path: default_eztrans_subpath("J2KEngine.dll"),
             eztrans_dat_path: default_eztrans_subpath("Dat"),
             eztrans_process_count: default_eztrans_process_count(),
+            eztrans_postprocess_dictionary: Vec::new(),
             deepl_api_key: String::new(),
             deepl_keys: Vec::new(),
             deepl_strategy: default_deepl_strategy(),
