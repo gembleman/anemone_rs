@@ -240,6 +240,28 @@ fn settings_draft_distinguishes_preview_from_commit_effects() {
 }
 
 #[test]
+fn committing_settings_keeps_the_update_check_timestamp() {
+    let mut model = app_model();
+    let draft = SettingsDraft::new(model.config.clone());
+
+    model.config.last_update_check = 1_700_000_000;
+
+    model.update(AppAction::CommitSettings(draft));
+    assert_eq!(model.config.last_update_check, 1_700_000_000);
+}
+
+#[test]
+fn previewing_settings_keeps_the_update_check_timestamp() {
+    let mut model = app_model();
+    let draft = SettingsDraft::new(model.config.clone());
+
+    model.config.last_update_check = 1_700_000_000;
+
+    model.update(AppAction::PreviewSettings(draft));
+    assert_eq!(model.config.last_update_check, 1_700_000_000);
+}
+
+#[test]
 fn clear_backlog_action_mutates_the_app_owned_store() {
     let mut model = app_model();
     model.backlog.push(LogEntry::new("line".into()));

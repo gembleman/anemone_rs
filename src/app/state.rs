@@ -192,12 +192,16 @@ impl AppModel {
         match action {
             AppAction::Command(command) => self.update_command(command),
             AppAction::PreviewSettings(draft) => {
+                let last_update_check = self.config.last_update_check;
                 self.config = draft.into_config();
+                self.config.last_update_check = last_update_check;
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
             AppAction::CommitSettings(draft) => {
                 let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
+                let last_update_check = self.config.last_update_check;
                 self.config = draft.into_config();
+                self.config.last_update_check = last_update_check;
                 let mut effects =
                     vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
                 if hotkeys_changed {
