@@ -159,6 +159,9 @@ pub(super) enum AppAction {
     SettingsDialogClosed,
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
+    UpdateCheckSettled(Option<i64>),
+    RequestUpdateCheck,
+    RequestUpdateApply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +180,8 @@ pub(super) enum Effect {
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
     Close,
+    RequestUpdateCheck,
+    RequestUpdateApply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,12 +197,16 @@ impl AppModel {
         match action {
             AppAction::Command(command) => self.update_command(command),
             AppAction::PreviewSettings(draft) => {
+                let last_update_check = self.config.last_update_check;
                 self.config = draft.into_config();
+                self.config.last_update_check = last_update_check;
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
             AppAction::CommitSettings(draft) => {
                 let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
+                let last_update_check = self.config.last_update_check;
                 self.config = draft.into_config();
+                self.config.last_update_check = last_update_check;
                 let mut effects =
                     vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
                 if hotkeys_changed {
@@ -217,6 +226,15 @@ impl AppModel {
             AppAction::FileTransDialogClosed(session) => {
                 vec![Effect::FileTransDialogClosed(session)]
             }
+            AppAction::UpdateCheckSettled(new_last_check) => {
+                let Some(timestamp) = new_last_check else {
+                    return Vec::new();
+                };
+                self.config.last_update_check = timestamp;
+                vec![Effect::SaveConfig]
+            }
+            AppAction::RequestUpdateCheck => vec![Effect::RequestUpdateCheck],
+            AppAction::RequestUpdateApply => vec![Effect::RequestUpdateApply],
         }
     }
 

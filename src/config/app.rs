@@ -54,6 +54,11 @@ pub struct Config {
 
     #[serde(default)]
     pub hotkeys: HotkeyConfig,
+
+    #[serde(default = "default_update_check_enabled")]
+    pub update_check_enabled: bool,
+    #[serde(default)]
+    pub last_update_check: i64,
 }
 
 impl Default for Config {
@@ -99,11 +104,18 @@ impl Default for Config {
             translation: TranslationConfig::default(),
 
             hotkeys: HotkeyConfig::default(),
+
+            update_check_enabled: true,
+            last_update_check: 0,
         }
     }
 }
 
 fn default_clipboard_cache_enabled() -> bool {
+    true
+}
+
+fn default_update_check_enabled() -> bool {
     true
 }
 

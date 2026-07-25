@@ -31,7 +31,10 @@ pub(crate) mod services;
 mod state;
 mod translation;
 mod translation_cache;
+mod update;
 mod window_proc;
+
+pub(crate) use update::{open_release_page, restart_after_update_if_requested};
 
 const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
 const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
@@ -64,6 +67,8 @@ pub struct App {
     composition_retry_scheduled: bool,
     hit_region: Vec<RECT>,
     full_hit_region: bool,
+    pending_update: Option<crate::update::AvailableUpdate>,
+    update_operation_in_progress: bool,
 }
 
 thread_local! {

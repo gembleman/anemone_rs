@@ -325,6 +325,12 @@ impl FileTransProgressDialog {
         Ok(hwnd)
     }
 
+    pub(crate) fn is_running() -> bool {
+        PROGRESS_INSTANCE
+            .with(|slot| slot.borrow().as_ref().map(|dialog| dialog.borrow().hwnd))
+            .is_some_and(|hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
+    }
+
     pub(crate) fn activate_existing() -> bool {
         let existing = PROGRESS_INSTANCE
             .with(|slot| slot.borrow().as_ref().map(|dialog| dialog.borrow().hwnd));

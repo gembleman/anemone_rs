@@ -303,6 +303,10 @@ impl SettingsDialog {
 
             LLM_GLOSSARY_EDIT_BTN => self.open_glossary_editor(),
 
+            UPDATE_CHECK_BTN => self.handle_update_button(),
+            UPDATE_RELEASE_PAGE => crate::app::open_release_page(self.hwnd),
+            UPDATE_AUTO_CHECK => toggle_field!(self, BoolSetting::UpdateCheckEnabled),
+
             _ => {}
         }
     }
@@ -412,6 +416,17 @@ impl SettingsDialog {
         }
         if let Some(actions) = &self.actions {
             actions.clear_translation_cache();
+        }
+    }
+
+    fn handle_update_button(&mut self) {
+        let Some(actions) = &self.actions else {
+            return;
+        };
+        if self.update_available.get() {
+            actions.request_update_apply();
+        } else {
+            actions.request_update_check();
         }
     }
 

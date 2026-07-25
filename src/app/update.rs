@@ -1,0 +1,315 @@
+use std::cell::Cell;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW, PostMessageW, WM_CLOSE,
+};
+use windows::core::HSTRING;
+
+use crate::dialogs::SettingsDialog;
+use crate::update::check::UpdateCheck;
+use crate::update::schedule::{
+    AUTO_CHECK_INTERVAL_SECS, should_auto_check, should_update_last_check,
+};
+use crate::update::worker::{CheckTrigger, UpdateOutcome};
+use crate::update::{UpdateError, Version};
+
+use super::{App, state};
+
+fn now_unix() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}
+
+thread_local! {
+    static RESTART_REQUESTED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn take_restart_requested() -> bool {
+    RESTART_REQUESTED.with(|flag| flag.replace(false))
+}
+
+fn manual_check_failure_text(error: &UpdateError) -> String {
+    match error {
+        UpdateError::Network(_) => {
+            "업데이트 서버에 연결할 수 없습니다. 인터넷 연결을 확인해주세요.".to_string()
+        }
+        UpdateError::RateLimited => {
+            "확인 요청이 많아 잠시 제한되었습니다. 1시간 뒤 다시 시도해주세요.".to_string()
+        }
+        UpdateError::Api { code } => format!("업데이트 서버가 오류를 반환했습니다 (HTTP {code})"),
+        UpdateError::Parse(_) => "업데이트 정보를 해석할 수 없습니다.".to_string(),
+        UpdateError::UntrustedUrl(_) => "허용되지 않은 주소로 연결을 시도했습니다.".to_string(),
+        UpdateError::TooLarge { .. } => "내려받을 데이터가 너무 큽니다.".to_string(),
+        UpdateError::ChecksumMismatch => {
+            "내려받은 파일이 손상되었습니다. 다시 시도해주세요.".to_string()
+        }
+        UpdateError::Hash(_) => "해시를 계산할 수 없습니다.".to_string(),
+        UpdateError::NotWritable(_) => {
+            "이 폴더에 쓸 수 없어 자동 업데이트를 적용할 수 없습니다. 릴리스 페이지에서 직접 내려받아주세요.".to_string()
+        }
+        UpdateError::RollbackFailed { .. } => error.to_string(),
+        UpdateError::Io(_) => "파일을 저장할 수 없습니다.".to_string(),
+    }
+}
+
+impl App {
+    pub(super) fn maybe_start_auto_update_check(&self) {
+        let config = &self.model.config;
+        if !should_auto_check(
+            config.update_check_enabled,
+            config.last_update_check,
+            now_unix(),
+            AUTO_CHECK_INTERVAL_SECS,
+        ) {
+            return;
+        }
+        tracing::debug!("자동 업데이트 확인을 시작합니다");
+        self.services
+            .request_update_check(Version::current(), CheckTrigger::Auto);
+    }
+
+    pub(super) fn start_manual_update_check(&mut self) {
+        if self.update_operation_in_progress {
+            return;
+        }
+        self.update_operation_in_progress = true;
+        SettingsDialog::set_update_available(false);
+        SettingsDialog::set_update_check_button_enabled(false);
+        SettingsDialog::update_status_text("확인 중...");
+        self.services
+            .request_update_check(Version::current(), CheckTrigger::Manual);
+    }
+
+    pub(super) fn start_update_apply(&mut self) {
+        if self.update_operation_in_progress {
+            return;
+        }
+        let Some(update) = self.pending_update.clone() else {
+            return;
+        };
+
+        if crate::dialogs::file_trans_progress::FileTransProgressDialog::is_running() {
+            SettingsDialog::update_status_text(
+                "파일 번역이 진행 중입니다. 완료한 뒤 다시 시도해주세요.",
+            );
+            return;
+        }
+
+        let confirmed = unsafe {
+            let message = HSTRING::from(format!(
+                "새 버전 {}을(를) 내려받아 적용할까요?\n적용 후 아네모네가 자동으로 재시작됩니다.",
+                update.version
+            ));
+            MessageBoxW(
+                Some(self.hwnd),
+                &message,
+                windows::core::w!("업데이트 적용"),
+                MB_ICONQUESTION | MB_YESNO,
+            )
+        };
+        if confirmed != IDYES {
+            return;
+        }
+
+        self.update_operation_in_progress = true;
+        self.pending_update = None;
+        SettingsDialog::set_update_available(false);
+        SettingsDialog::set_update_check_button_enabled(false);
+        SettingsDialog::update_status_text("다운로드 중...");
+
+        let Ok(current_exe) = std::env::current_exe() else {
+            tracing::error!("실행 파일 경로를 확인할 수 없어 업데이트를 적용할 수 없습니다");
+            self.update_operation_in_progress = false;
+            SettingsDialog::set_update_check_button_enabled(true);
+            SettingsDialog::update_status_text("실행 파일 경로를 확인할 수 없습니다.");
+            return;
+        };
+        let destination = current_exe.with_extension("exe.download");
+
+        self.services.request_update_download(update, destination);
+    }
+
+    pub(super) fn handle_update_result(&mut self) {
+        let outcomes = self.services.drain_update_results();
+        for outcome in outcomes {
+            match outcome {
+                UpdateOutcome::Check { result, trigger } => {
+                    self.handle_update_check_result(result, trigger);
+                }
+                UpdateOutcome::Download(result) => self.handle_update_download_result(result),
+            }
+        }
+    }
+
+    fn handle_update_check_result(
+        &mut self,
+        result: Result<UpdateCheck, UpdateError>,
+        trigger: CheckTrigger,
+    ) {
+        let new_last_check = should_update_last_check(&result).then(now_unix);
+        let effects = self
+            .model
+            .update(state::AppAction::UpdateCheckSettled(new_last_check));
+        self.run_effects(effects);
+
+        if trigger == CheckTrigger::Manual {
+            self.update_operation_in_progress = false;
+            SettingsDialog::set_update_check_button_enabled(true);
+        }
+
+        match result {
+            Ok(UpdateCheck::UpToDate) => {
+                tracing::debug!("업데이트 확인 결과: 최신 버전입니다");
+                self.pending_update = None;
+                if trigger == CheckTrigger::Manual {
+                    SettingsDialog::update_status_text("최신 버전입니다.");
+                }
+            }
+            Ok(UpdateCheck::Available(update)) => {
+                tracing::info!("새 버전을 사용할 수 있습니다: {}", update.version);
+                let version = update.version.clone();
+                self.pending_update = Some(update);
+                if trigger == CheckTrigger::Manual {
+                    SettingsDialog::set_update_available(true);
+                    SettingsDialog::update_status_text(&format!(
+                        "새 버전 v{version}을 사용할 수 있습니다. \"지금 업데이트\"를 누르면 내려받아 적용합니다."
+                    ));
+                }
+            }
+            Ok(UpdateCheck::Unsupported { version, reason }) => {
+                tracing::warn!(
+                    "새 버전 {version}이(가) 있지만 자동 업데이트를 지원하지 않습니다: {reason}"
+                );
+                self.pending_update = None;
+                if trigger == CheckTrigger::Manual {
+                    SettingsDialog::update_status_text(&format!(
+                        "새 버전 v{version}이 있지만 자동 업데이트를 지원하지 않습니다. 릴리스 페이지에서 직접 내려받아주세요."
+                    ));
+                }
+            }
+            Err(error) => {
+                tracing::warn!("업데이트 확인 실패: {error}");
+                self.pending_update = None;
+                if trigger == CheckTrigger::Manual {
+                    SettingsDialog::update_status_text(&manual_check_failure_text(&error));
+                }
+            }
+        }
+    }
+
+    fn handle_update_download_result(
+        &mut self,
+        result: Result<crate::update::download::StagedUpdate, UpdateError>,
+    ) {
+        self.update_operation_in_progress = false;
+        SettingsDialog::set_update_check_button_enabled(true);
+
+        match result {
+            Ok(staged) => {
+                tracing::info!(
+                    "업데이트 파일을 내려받아 검증했습니다: {}",
+                    staged.path().display()
+                );
+                self.apply_staged_update(staged);
+            }
+            Err(error) => {
+                tracing::warn!("업데이트 다운로드 실패: {error}");
+                SettingsDialog::update_status_text(&manual_check_failure_text(&error));
+            }
+        }
+    }
+
+    fn apply_staged_update(&mut self, staged: crate::update::download::StagedUpdate) {
+        let Ok(current_exe) = std::env::current_exe() else {
+            tracing::error!("실행 파일 경로를 확인할 수 없어 업데이트를 적용할 수 없습니다");
+            SettingsDialog::update_status_text("실행 파일 경로를 확인할 수 없습니다.");
+            return;
+        };
+
+        let staged_path = staged.into_applied();
+        match crate::update::apply::replace_running_executable(&current_exe, &staged_path) {
+            Ok(crate::update::apply::Applied::ReadyToRestart) => {
+                tracing::info!("업데이트를 적용했습니다. 재시작합니다.");
+                SettingsDialog::update_status_text("적용 완료. 재시작합니다...");
+                RESTART_REQUESTED.with(|flag| flag.set(true));
+                if let Err(error) =
+                    unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+                {
+                    tracing::error!("업데이트 적용 후 종료 요청(WM_CLOSE) 게시 실패: {error}");
+                    RESTART_REQUESTED.with(|flag| flag.set(false));
+                }
+            }
+            Err(UpdateError::RollbackFailed { backup, cause }) => {
+                tracing::error!(
+                    "업데이트 롤백 실패. 실행 파일이 {}에 남아 있습니다: {cause}",
+                    backup.display()
+                );
+                let message = HSTRING::from(format!(
+                    "업데이트에 실패했고 이전 버전으로 되돌리지도 못했습니다.\n\n{}\n\n파일의 확장자를 .exe로 바꿔주세요.\n(원인: {cause})",
+                    backup.display()
+                ));
+                unsafe {
+                    let _ = MessageBoxW(
+                        Some(self.hwnd),
+                        &message,
+                        windows::core::w!("업데이트 적용 실패"),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+                SettingsDialog::update_status_text("업데이트 적용에 실패했습니다.");
+            }
+            Err(error) => {
+                tracing::error!("업데이트 적용 실패: {error}");
+                SettingsDialog::update_status_text(&manual_check_failure_text(&error));
+            }
+        }
+    }
+}
+
+pub fn restart_after_update_if_requested() {
+    if !take_restart_requested() {
+        return;
+    }
+    let Ok(current_exe) = std::env::current_exe() else {
+        tracing::error!("재시작할 실행 파일 경로를 확인할 수 없습니다");
+        return;
+    };
+    match std::process::Command::new(&current_exe)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(_) => tracing::info!("업데이트된 실행 파일로 재시작했습니다."),
+        Err(error) => tracing::error!("업데이트 후 재시작에 실패했습니다: {error}"),
+    }
+}
+
+pub(crate) fn open_release_page(owner: HWND) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::w;
+
+    let url = format!(
+        "https://github.com/{}/{}/releases",
+        crate::update::GITHUB_OWNER,
+        crate::update::GITHUB_REPO
+    );
+    let url_wide = HSTRING::from(url);
+    let result = unsafe {
+        ShellExecuteW(
+            Some(owner),
+            w!("open"),
+            &url_wide,
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        tracing::warn!(
+            "릴리스 페이지를 열지 못했습니다 (코드 {})",
+            result.0 as isize
+        );
+    }
+}

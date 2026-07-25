@@ -108,6 +108,10 @@ pub const HOTKEYS_LIST: u16 = 1400;
 pub const HOTKEYS_RESET: u16 = 1401;
 
 pub const APP_VERSION: u16 = 1500;
+pub const UPDATE_CHECK_BTN: u16 = 1501;
+pub const UPDATE_STATUS: u16 = 1502;
+pub const UPDATE_AUTO_CHECK: u16 = 1503;
+pub const UPDATE_RELEASE_PAGE: u16 = 1504;
 
 pub const TAB_CONTROL: u16 = 1290;
 

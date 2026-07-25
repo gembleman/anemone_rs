@@ -80,6 +80,7 @@ pub struct SettingsDialog {
     scroll_max: i32,
     has_unapplied_changes: Cell<bool>,
     pub(super) engine_controls: [Vec<HWND>; 5],
+    update_available: Cell<bool>,
 }
 
 define_dialog_instance!(SETTINGS_INSTANCE: SettingsDialog);
@@ -129,6 +130,7 @@ unsafe extern "system" fn settings_dialog_proc(
                 scroll_max: 0,
                 has_unapplied_changes: Cell::new(false),
                 engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+                update_available: Cell::new(false),
             }));
             SETTINGS_INSTANCE.with(|slot| {
                 *slot.borrow_mut() = Some(dialog.clone());
@@ -351,6 +353,52 @@ impl SettingsDialog {
         }
     }
 
+    pub(crate) fn update_status_text(text: &str) {
+        let Some(hwnd) = Self::current_hwnd() else {
+            return;
+        };
+        unsafe {
+            if let Ok(control) = GetDlgItem(Some(hwnd), ctrl_id::UPDATE_STATUS as i32) {
+                let _ = SetWindowTextW(control, &HSTRING::from(text));
+            }
+        }
+    }
+
+    pub(crate) fn set_update_check_button_enabled(enabled: bool) {
+        let Some(hwnd) = Self::current_hwnd() else {
+            return;
+        };
+        unsafe {
+            if let Ok(control) = GetDlgItem(Some(hwnd), ctrl_id::UPDATE_CHECK_BTN as i32) {
+                let _ = EnableWindow(control, enabled);
+            }
+        }
+    }
+
+    pub(crate) fn set_update_available(available: bool) {
+        SETTINGS_INSTANCE.with(|slot| {
+            if let Some(dialog) = slot.borrow().as_ref()
+                && let Ok(dialog) = dialog.try_borrow()
+            {
+                dialog.update_available.set(available);
+            }
+        });
+
+        let Some(hwnd) = Self::current_hwnd() else {
+            return;
+        };
+        let label = if available {
+            "지금 업데이트"
+        } else {
+            "업데이트 확인"
+        };
+        unsafe {
+            if let Ok(control) = GetDlgItem(Some(hwnd), ctrl_id::UPDATE_CHECK_BTN as i32) {
+                let _ = SetWindowTextW(control, &HSTRING::from(label));
+            }
+        }
+    }
+
     fn color_for_button(&self, id: u16) -> Option<u32> {
         use crate::config::{ColorType, TextType};
         let cfg = self.draft.borrow();
@@ -569,7 +617,7 @@ impl SettingsDialog {
                 .map(Self::translation_height_for_engine)
                 .unwrap_or(245),
             TAB_HOTKEYS => 360,
-            TAB_INFO => 245,
+            TAB_INFO => 417,
             _ => 505,
         }
     }

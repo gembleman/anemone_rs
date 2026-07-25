@@ -14,6 +14,7 @@ mod menu;
 mod runtime;
 pub mod translation;
 mod tray;
+mod update;
 mod win32;
 mod window;
 
@@ -63,6 +64,8 @@ pub fn run() {
         logging::report_init_failure(error.as_ref());
     }
 
+    update::apply::cleanup_backup();
+
     init_com_sta();
 
     if let Err(e) = App::run() {
@@ -79,4 +82,6 @@ pub fn run() {
         }
         std::process::exit(1);
     }
+
+    app::restart_after_update_if_requested();
 }

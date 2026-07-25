@@ -159,7 +159,7 @@ impl App {
             tracing::info!("Direct2D renderer initialized");
 
             let config = Config::load_or_default();
-            let services = AppServices::new();
+            let services = AppServices::new(hwnd);
             let action_queue = Rc::new(RefCell::new(VecDeque::new()));
 
             let app = Rc::new(RefCell::new(App {
@@ -198,6 +198,8 @@ impl App {
                 composition_retry_scheduled: false,
                 hit_region: Vec::new(),
                 full_hit_region: true,
+                pending_update: None,
+                update_operation_in_progress: false,
             }));
 
             APP.with(|cell| {
@@ -252,6 +254,12 @@ impl App {
                 }
             }
             Self::drain_deferred_messages(&app);
+
+            {
+                let app_ref = app.borrow();
+                app_ref.maybe_start_auto_update_check();
+            }
+
             let _ = UpdateWindow(hwnd);
 
             if std::env::var_os("ANEMONE_SMOKE_EXIT").as_deref() == Some(std::ffi::OsStr::new("1"))
