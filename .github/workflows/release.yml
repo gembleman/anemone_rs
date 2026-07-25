@@ -12,7 +12,7 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 태그와 Cargo.toml 버전이 일치하는지 확인
         shell: pwsh
@@ -70,7 +70,7 @@ jobs:
           [System.IO.File]::WriteAllText($checksum, "$line`n")
           Write-Host $line
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/${{ steps.names.outputs.asset }}
