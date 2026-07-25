@@ -64,6 +64,8 @@ pub fn run() {
         logging::report_init_failure(error.as_ref());
     }
 
+    update::apply::cleanup_backup();
+
     init_com_sta();
 
     if let Err(e) = App::run() {
