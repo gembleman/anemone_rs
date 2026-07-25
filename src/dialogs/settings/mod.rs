@@ -617,7 +617,7 @@ impl SettingsDialog {
                 .map(Self::translation_height_for_engine)
                 .unwrap_or(245),
             TAB_HOTKEYS => 360,
-            TAB_INFO => 280,
+            TAB_INFO => 417,
             _ => 505,
         }
     }
