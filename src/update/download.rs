@@ -37,17 +37,25 @@ impl Drop for StagedUpdate {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
 pub async fn download(
     update: &AvailableUpdate,
     destination: PathBuf,
+    on_progress: impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
-    download_with_asset_name(update, destination, UPDATE_ASSET_NAME).await
+    download_with_asset_name(update, destination, UPDATE_ASSET_NAME, on_progress).await
 }
 
 pub(super) async fn download_with_asset_name(
     update: &AvailableUpdate,
     destination: PathBuf,
     asset_name: &str,
+    mut on_progress: impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
     let expected = fetch_expected_digest(&update.checksum_url, asset_name).await?;
 
@@ -67,10 +75,8 @@ pub(super) async fn download_with_asset_name(
             code: response.status().as_u16(),
         });
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_ASSET_BYTES)
-    {
+    let total = response.content_length();
+    if total.is_some_and(|length| length > MAX_ASSET_BYTES) {
         return Err(UpdateError::TooLarge {
             limit: MAX_ASSET_BYTES,
         });
@@ -83,6 +89,8 @@ pub(super) async fn download_with_asset_name(
     let mut file = std::fs::File::create(&staged.path)?;
     let mut hasher = Hasher::new()?;
     let mut written: u64 = 0;
+
+    on_progress(DownloadProgress { received: 0, total });
 
     while let Some(chunk) = response
         .chunk()
@@ -97,6 +105,10 @@ pub(super) async fn download_with_asset_name(
         }
         hasher.update(&chunk)?;
         file.write_all(&chunk)?;
+        on_progress(DownloadProgress {
+            received: written,
+            total,
+        });
     }
 
     file.flush()?;

@@ -52,6 +52,30 @@ fn manual_check_failure_text(error: &UpdateError) -> String {
     }
 }
 
+fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    if bytes < MB {
+        format!("{} KB", bytes.div_ceil(KB))
+    } else {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    }
+}
+
+fn download_progress_text(progress: crate::update::download::DownloadProgress) -> String {
+    match progress.total {
+        Some(total) if total > 0 => {
+            let percent = (progress.received as f64 / total as f64 * 100.0).min(100.0);
+            format!(
+                "다운로드 중... {percent:.0}% ({} / {})",
+                format_size(progress.received),
+                format_size(total)
+            )
+        }
+        _ => format!("다운로드 중... ({})", format_size(progress.received)),
+    }
+}
+
 impl App {
     pub(super) fn maybe_start_auto_update_check(&self) {
         let config = &self.model.config;
@@ -127,6 +151,14 @@ impl App {
         let destination = current_exe.with_extension("exe.download");
 
         self.services.request_update_download(update, destination);
+    }
+
+    pub(super) fn handle_update_progress(&mut self) {
+        if !self.update_operation_in_progress {
+            return;
+        }
+        let progress = self.services.update_download_progress();
+        SettingsDialog::update_status_text(&download_progress_text(progress));
     }
 
     pub(super) fn handle_update_result(&mut self) {
@@ -284,6 +316,10 @@ pub fn restart_after_update_if_requested() {
         Err(error) => tracing::error!("업데이트 후 재시작에 실패했습니다: {error}"),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/app/update.rs"]
+mod tests;
 
 pub(crate) fn open_release_page(owner: HWND) {
     use windows::Win32::UI::Shell::ShellExecuteW;
