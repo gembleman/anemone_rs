@@ -42,6 +42,62 @@ fn settings_tabs_include_information_tab() {
     assert!(!super::APP_VERSION.is_empty());
 }
 
+fn declared_control_ids(rc: &str) -> std::collections::HashSet<u16> {
+    let mut ids = std::collections::HashSet::new();
+    for line in rc.lines() {
+        let line = line.trim();
+        if line.starts_with("//") || line.starts_with('#') {
+            continue;
+        }
+        for token in line.split([',', ' ', '\t']) {
+            if let Ok(value) = token.trim().parse::<u16>() {
+                ids.insert(value);
+            }
+        }
+    }
+    ids
+}
+
+#[test]
+fn every_registered_control_id_exists_in_the_resource_script() {
+    use super::ctrl_id;
+
+    const SETTINGS_RC: &str = include_str!("../../../../resources/settings.rc");
+    let declared = declared_control_ids(SETTINGS_RC);
+
+    let groups: &[(&str, &[u16])] = &[
+        ("APPEARANCE_STATIC_IDS", ctrl_id::APPEARANCE_STATIC_IDS),
+        ("DISPLAY_STATIC_IDS", ctrl_id::DISPLAY_STATIC_IDS),
+        ("TRANSLATION_STATIC_IDS", ctrl_id::TRANSLATION_STATIC_IDS),
+        ("HOTKEYS_STATIC_IDS", ctrl_id::HOTKEYS_STATIC_IDS),
+        ("INFO_STATIC_IDS", ctrl_id::INFO_STATIC_IDS),
+        ("EZTRANS_STATIC_IDS", ctrl_id::EZTRANS_STATIC_IDS),
+        ("DEEPL_STATIC_IDS", ctrl_id::DEEPL_STATIC_IDS),
+        ("PAPAGO_STATIC_IDS", ctrl_id::PAPAGO_STATIC_IDS),
+        ("LLM_STATIC_IDS", ctrl_id::LLM_STATIC_IDS),
+        ("CUSTOM_STATIC_IDS", ctrl_id::CUSTOM_STATIC_IDS),
+        ("APPEARANCE_IDS", super::init::APPEARANCE_IDS),
+        ("DISPLAY_IDS", super::init::DISPLAY_IDS),
+        ("TRANSLATION_IDS", super::init::TRANSLATION_IDS),
+        ("HOTKEYS_IDS", super::init::HOTKEYS_IDS),
+        ("INFO_IDS", super::init::INFO_IDS),
+    ];
+
+    let mut missing = Vec::new();
+    for (name, ids) in groups {
+        for &id in *ids {
+            if !declared.contains(&id) {
+                missing.push(format!("{name}: {id}"));
+            }
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "settings.rc에 없는 컨트롤 ID가 등록되어 설정 창이 열리지 않습니다: {missing:?}"
+    );
+}
+
 #[test]
 fn translation_panel_and_height_follow_the_selected_engine() {
     assert_eq!(
