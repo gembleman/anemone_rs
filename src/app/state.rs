@@ -160,6 +160,8 @@ pub(super) enum AppAction {
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
     UpdateCheckSettled(Option<i64>),
+    RequestUpdateCheck,
+    RequestUpdateApply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +180,8 @@ pub(super) enum Effect {
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
     Close,
+    RequestUpdateCheck,
+    RequestUpdateApply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +233,8 @@ impl AppModel {
                 self.config.last_update_check = timestamp;
                 vec![Effect::SaveConfig]
             }
+            AppAction::RequestUpdateCheck => vec![Effect::RequestUpdateCheck],
+            AppAction::RequestUpdateApply => vec![Effect::RequestUpdateApply],
         }
     }
 

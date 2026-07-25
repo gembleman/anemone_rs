@@ -82,4 +82,6 @@ pub fn run() {
         }
         std::process::exit(1);
     }
+
+    app::restart_after_update_if_requested();
 }

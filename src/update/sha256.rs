@@ -97,6 +97,7 @@ impl Hasher {
     }
 }
 
+#[allow(dead_code)]
 pub fn digest(data: &[u8]) -> Result<Digest, HashError> {
     let mut hasher = Hasher::new()?;
     hasher.update(data)?;

@@ -11,9 +11,16 @@ use super::check::UpdateCheck;
 use super::download::StagedUpdate;
 use super::{AvailableUpdate, UpdateError, Version};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckTrigger {
+    Auto,
+    Manual,
+}
+
 pub(crate) enum UpdateRequest {
     Check {
         current: Version,
+        trigger: CheckTrigger,
     },
     Download {
         update: AvailableUpdate,
@@ -22,7 +29,10 @@ pub(crate) enum UpdateRequest {
 }
 
 pub(crate) enum UpdateOutcome {
-    Check(Result<UpdateCheck, UpdateError>),
+    Check {
+        result: Result<UpdateCheck, UpdateError>,
+        trigger: CheckTrigger,
+    },
     Download(Result<StagedUpdate, UpdateError>),
 }
 
@@ -131,9 +141,10 @@ impl UpdateWorker {
 
     async fn handle_request(request: UpdateRequest) -> UpdateOutcome {
         match request {
-            UpdateRequest::Check { current } => {
-                UpdateOutcome::Check(super::check::fetch_latest(&current).await)
-            }
+            UpdateRequest::Check { current, trigger } => UpdateOutcome::Check {
+                result: super::check::fetch_latest(&current).await,
+                trigger,
+            },
             UpdateRequest::Download {
                 update,
                 destination,

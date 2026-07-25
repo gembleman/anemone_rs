@@ -11,7 +11,9 @@ use crate::translation::worker::{
     TranslationResponse,
 };
 use crate::translation::{PreparedJob, TranslationService};
-use crate::update::worker::{UpdateOutcome, UpdateRequest, UpdateRequestError, UpdateWorker};
+use crate::update::worker::{
+    CheckTrigger, UpdateOutcome, UpdateRequest, UpdateRequestError, UpdateWorker,
+};
 
 use super::messages::{WM_TRANSLATION_COMPLETE, WM_UPDATE_RESULT};
 use super::translation_cache::TranslationCacheStore;
@@ -54,15 +56,19 @@ impl AppServices {
 }
 
 impl AppServices {
-    pub(crate) fn request_update_check(&self, current: crate::update::Version) {
-        if let Err(UpdateRequestError::WorkerUnavailable) =
-            self.update.request(UpdateRequest::Check { current })
+    pub(crate) fn request_update_check(
+        &self,
+        current: crate::update::Version,
+        trigger: CheckTrigger,
+    ) {
+        if let Err(UpdateRequestError::WorkerUnavailable) = self
+            .update
+            .request(UpdateRequest::Check { current, trigger })
         {
             tracing::warn!("업데이트 워커가 종료되어 확인 요청을 보낼 수 없습니다");
         }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn request_update_download(
         &self,
         update: crate::update::AvailableUpdate,
