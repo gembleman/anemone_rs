@@ -68,6 +68,15 @@ pub(super) fn format_deepl_key(secret: &str) -> String {
     format!("[{}] {}", tier.display_name(), mask_secret(secret))
 }
 
+unsafe extern "system" fn collect_direct_child(child: HWND, lparam: LPARAM) -> BOOL {
+    unsafe {
+        if let Some(children) = (lparam.0 as *mut Vec<HWND>).as_mut() {
+            children.push(child);
+        }
+    }
+    TRUE
+}
+
 pub struct SettingsDialog {
     hwnd: HWND,
     draft: Rc<RefCell<SettingsDraft>>,
@@ -546,6 +555,15 @@ impl SettingsDialog {
         if new_tab == self.current_tab || new_tab >= self.tab_controls.len() {
             return;
         }
+        let engine = if new_tab == TAB_TRANSLATION {
+            self.draft.borrow().translation.get_engine().ok()
+        } else {
+            None
+        };
+        if let Some(engine) = engine {
+            self.resize_translation_group(engine);
+        }
+
         unsafe {
             for &hwnd in &self.tab_controls[self.current_tab] {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -555,11 +573,8 @@ impl SettingsDialog {
             }
         }
         self.current_tab = new_tab;
-        if new_tab == TAB_TRANSLATION {
-            let engine = self.draft.borrow().translation.get_engine().ok();
-            if let Some(engine) = engine {
-                self.update_engine_controls(engine);
-            }
+        if let Ok(engine) = self.draft.borrow().translation.get_engine() {
+            self.update_engine_controls(engine);
         }
         self.adjust_dialog_size_for_tab(new_tab);
     }
@@ -631,7 +646,7 @@ impl SettingsDialog {
     fn adjust_dialog_size_for_tab(&mut self, tab: usize) {
         let target_height = self.target_height_for_tab(tab);
         unsafe {
-            self.scroll_to(0);
+            self.reset_scroll_offset();
             let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -686,10 +701,22 @@ impl SettingsDialog {
                 y,
                 win_width,
                 win_height,
-                SWP_NOZORDER | SWP_FRAMECHANGED,
+                SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOCOPYBITS,
             );
         }
         self.layout_for_current_size();
+        self.redraw_all();
+    }
+
+    fn redraw_all(&self) {
+        unsafe {
+            let _ = RedrawWindow(
+                Some(self.hwnd),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
+        }
     }
 
     fn layout_for_current_size(&mut self) {
@@ -770,6 +797,16 @@ impl SettingsDialog {
         }
     }
 
+    fn reset_scroll_offset(&mut self) {
+        if self.scroll_pos == 0 {
+            return;
+        }
+        unsafe {
+            self.offset_scroll_children(self.scroll_pos);
+        }
+        self.scroll_pos = 0;
+    }
+
     fn scroll_to(&mut self, position: i32) {
         let new_pos = position.clamp(0, self.scroll_max);
         if new_pos == self.scroll_pos {
@@ -817,15 +854,15 @@ impl SettingsDialog {
         }
 
         unsafe {
-            if let Ok(tab) = GetDlgItem(Some(self.hwnd), ctrl_id::TAB_CONTROL as i32) {
-                offset(self.hwnd, tab, delta);
-            }
-            for &child in self.tab_controls.iter().flatten() {
-                offset(self.hwnd, child, delta);
-            }
-            for id in [ctrl_id::APPLY, ctrl_id::CLOSE] {
-                if let Ok(button) = GetDlgItem(Some(self.hwnd), id as i32) {
-                    offset(self.hwnd, button, delta);
+            let mut children: Vec<HWND> = Vec::new();
+            let _ = EnumChildWindows(
+                Some(self.hwnd),
+                Some(collect_direct_child),
+                LPARAM(&mut children as *mut Vec<HWND> as isize),
+            );
+            for child in children {
+                if GetParent(child).ok() == Some(self.hwnd) {
+                    offset(self.hwnd, child, delta);
                 }
             }
         }
@@ -979,7 +1016,7 @@ impl SettingsDialog {
                 if wparam.0 != SIZE_MINIMIZED as usize {
                     self.layout_for_current_size();
                 }
-                Some(LRESULT(1))
+                None
             }
             WM_DRAWITEM => {
                 unsafe {

@@ -68,7 +68,7 @@ fn every_registered_control_id_exists_in_the_resource_script() {
     let groups: &[(&str, &[u16])] = &[
         ("APPEARANCE_STATIC_IDS", ctrl_id::APPEARANCE_STATIC_IDS),
         ("DISPLAY_STATIC_IDS", ctrl_id::DISPLAY_STATIC_IDS),
-        ("TRANSLATION_STATIC_IDS", ctrl_id::TRANSLATION_STATIC_IDS),
+        ("TRANSLATION_COMMON_IDS", ctrl_id::TRANSLATION_COMMON_IDS),
         ("HOTKEYS_STATIC_IDS", ctrl_id::HOTKEYS_STATIC_IDS),
         ("INFO_STATIC_IDS", ctrl_id::INFO_STATIC_IDS),
         ("EZTRANS_STATIC_IDS", ctrl_id::EZTRANS_STATIC_IDS),
@@ -78,7 +78,6 @@ fn every_registered_control_id_exists_in_the_resource_script() {
         ("CUSTOM_STATIC_IDS", ctrl_id::CUSTOM_STATIC_IDS),
         ("APPEARANCE_IDS", super::init::APPEARANCE_IDS),
         ("DISPLAY_IDS", super::init::DISPLAY_IDS),
-        ("TRANSLATION_IDS", super::init::TRANSLATION_IDS),
         ("HOTKEYS_IDS", super::init::HOTKEYS_IDS),
         ("INFO_IDS", super::init::INFO_IDS),
     ];
@@ -95,6 +94,51 @@ fn every_registered_control_id_exists_in_the_resource_script() {
     assert!(
         missing.is_empty(),
         "settings.rc에 없는 컨트롤 ID가 등록되어 설정 창이 열리지 않습니다: {missing:?}"
+    );
+}
+
+#[test]
+fn every_translation_tab_control_is_registered_for_show_hide() {
+    use super::ctrl_id;
+
+    const SETTINGS_RC: &str = include_str!("../../../../resources/settings.rc");
+
+    let start = SETTINGS_RC
+        .find("\", 2200,")
+        .expect("settings.rc에 번역 탭의 첫 컨트롤이 있어야 한다");
+    let end = SETTINGS_RC[start..]
+        .find("\", 2304,")
+        .map(|offset| start + offset)
+        .expect("settings.rc에 단축키 탭의 첫 컨트롤이 있어야 한다");
+    let section = &SETTINGS_RC[start..end];
+
+    let is_control_id = |value: u16| (1200..=1599).contains(&value) || (2000..=2499).contains(&value);
+    let declared: std::collections::BTreeSet<u16> = declared_control_ids(section)
+        .into_iter()
+        .filter(|&id| is_control_id(id))
+        .collect();
+    assert!(
+        declared.len() > 30,
+        "번역 탭 구획 파싱이 잘못되었습니다: {declared:?}"
+    );
+
+    let mut registered = std::collections::BTreeSet::new();
+    registered.extend(ctrl_id::TRANSLATION_COMMON_IDS.iter().copied());
+    for ids in [
+        ctrl_id::EZTRANS_STATIC_IDS,
+        ctrl_id::DEEPL_STATIC_IDS,
+        ctrl_id::PAPAGO_STATIC_IDS,
+        ctrl_id::LLM_STATIC_IDS,
+        ctrl_id::CUSTOM_STATIC_IDS,
+    ] {
+        registered.extend(ids.iter().copied());
+    }
+    registered.extend(super::init::engine_control_ids());
+
+    let unregistered: Vec<u16> = declared.difference(&registered).copied().collect();
+    assert!(
+        unregistered.is_empty(),
+        "번역 탭 컨트롤이 어느 목록에도 등록되지 않아 탭 전환/스크롤에서 누락됩니다: {unregistered:?}"
     );
 }
 
@@ -593,6 +637,236 @@ fn win32_engine_transition_and_invalid_numeric_input_smoke() {
         "0.73"
     );
     dialog.close();
+}
+
+#[test]
+#[ignore = "requires a Win32 desktop and embedded dialog resources"]
+fn win32_eztrans_warning_labels_follow_tab_visibility() {
+    use super::ctrl_id;
+    use crate::config::Config;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, GetDesktopWindow, GetDlgItem, IsWindow, IsWindowVisible,
+    };
+
+    struct DialogGuard(HWND);
+
+    impl Drop for DialogGuard {
+        fn drop(&mut self) {
+            if unsafe { IsWindow(Some(self.0)).as_bool() } {
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    fn control(dialog: HWND, id: u16) -> HWND {
+        unsafe { GetDlgItem(Some(dialog), id as i32).unwrap() }
+    }
+
+    let mut config = Config::default();
+    config.translation.engine = "eztrans".into();
+    config.translation.eztrans_dll_path = "C:\\없는경로\\NotJ2KEngine.dll".into();
+    config.translation.eztrans_dat_path = "C:\\없는경로\\NotDat".into();
+
+    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let _dialog = DialogGuard(hwnd);
+
+    let dll_warning = control(hwnd, ctrl_id::EZTRANS_DLL_WARNING_LABEL);
+    let dat_warning = control(hwnd, ctrl_id::EZTRANS_DAT_WARNING_LABEL);
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().switch_tab(super::TAB_TRANSLATION);
+        instance.borrow().refresh_eztrans_path_warnings();
+    });
+    assert!(
+        crate::dialogs::helpers::get_window_text(dll_warning).contains("EzTrans DLL이 아닙니다"),
+        "잘못된 DLL 경로인데 경고 문구가 비어 있습니다"
+    );
+    assert!(
+        crate::dialogs::helpers::get_window_text(dat_warning).contains("사전 폴더가 아닙니다"),
+        "잘못된 Dat 경로인데 경고 문구가 비어 있습니다"
+    );
+    assert!(unsafe { IsWindowVisible(dll_warning).as_bool() });
+    assert!(unsafe { IsWindowVisible(dat_warning).as_bool() });
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().switch_tab(super::TAB_APPEARANCE);
+    });
+    assert!(
+        !unsafe { IsWindowVisible(dll_warning).as_bool() },
+        "EzTrans DLL 경고 라벨이 외관 탭 위에 남아 있습니다"
+    );
+    assert!(
+        !unsafe { IsWindowVisible(dat_warning).as_bool() },
+        "EzTrans Dat 경고 라벨이 외관 탭 위에 남아 있습니다"
+    );
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().switch_tab(super::TAB_TRANSLATION);
+        {
+            let instance = instance.borrow();
+            let mut draft = instance.draft.borrow_mut();
+            draft.translation.eztrans_dll_path = String::new();
+            draft.translation.eztrans_dat_path = String::new();
+        }
+        instance.borrow().refresh_eztrans_path_warnings();
+    });
+    assert!(
+        crate::dialogs::helpers::get_window_text(dll_warning).is_empty(),
+        "경로가 비었는데도 DLL 경고가 남아 있습니다"
+    );
+}
+
+#[test]
+#[ignore = "requires a Win32 desktop and embedded dialog resources"]
+fn win32_scrolling_moves_every_child_exactly_once() {
+    use super::ctrl_id;
+    use crate::config::Config;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, GetDesktopWindow, GetDlgItem, GetWindowRect, IsWindow,
+    };
+
+    struct DialogGuard(HWND);
+
+    impl Drop for DialogGuard {
+        fn drop(&mut self) {
+            if unsafe { IsWindow(Some(self.0)).as_bool() } {
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    fn control(dialog: HWND, id: u16) -> HWND {
+        unsafe { GetDlgItem(Some(dialog), id as i32).unwrap() }
+    }
+
+    fn top_of(dialog: HWND, id: u16) -> i32 {
+        let mut rect = Default::default();
+        unsafe {
+            GetWindowRect(control(dialog, id), &mut rect).unwrap();
+        }
+        rect.top
+    }
+
+    let mut config = Config::default();
+    config.translation.engine = "eztrans".into();
+    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let _dialog = DialogGuard(hwnd);
+
+    let probes = [
+        ctrl_id::TRANS_ENGINE,
+        ctrl_id::TRANSLATION_GROUP,
+        ctrl_id::EZTRANS_DLL_EDIT,
+        ctrl_id::EZTRANS_DLL_WARNING_LABEL,
+        ctrl_id::APPLY,
+    ];
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().switch_tab(super::TAB_TRANSLATION);
+    });
+
+    let before: Vec<i32> = probes.iter().map(|&id| top_of(hwnd, id)).collect();
+
+    const DELTA: i32 = 40;
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        let mut instance = instance.borrow_mut();
+        instance.scroll_max = 200;
+        instance.scroll_to(DELTA);
+    });
+
+    let after: Vec<i32> = probes.iter().map(|&id| top_of(hwnd, id)).collect();
+    for ((&id, &was), &now) in probes.iter().zip(&before).zip(&after) {
+        assert_eq!(
+            was - now,
+            DELTA,
+            "컨트롤 {id}이(가) {}px 이동했습니다(기대 {DELTA}px). \
+             중복 등록이면 2배, 누락이면 0px가 됩니다.",
+            was - now
+        );
+    }
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().scroll_to(0);
+    });
+    let restored: Vec<i32> = probes.iter().map(|&id| top_of(hwnd, id)).collect();
+    assert_eq!(restored, before, "스크롤 왕복 후 위치가 원래대로 돌아오지 않았습니다");
+}
+
+#[test]
+#[ignore = "requires a Win32 desktop and embedded dialog resources"]
+fn win32_reset_scroll_offset_restores_child_positions() {
+    use super::ctrl_id;
+    use crate::config::Config;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, GetDesktopWindow, GetDlgItem, GetWindowRect, IsWindow,
+    };
+
+    struct DialogGuard(HWND);
+
+    impl Drop for DialogGuard {
+        fn drop(&mut self) {
+            if unsafe { IsWindow(Some(self.0)).as_bool() } {
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    fn top_of(dialog: HWND, id: u16) -> i32 {
+        let mut rect = Default::default();
+        unsafe {
+            let control = GetDlgItem(Some(dialog), id as i32).unwrap();
+            GetWindowRect(control, &mut rect).unwrap();
+        }
+        rect.top
+    }
+
+    let hwnd =
+        SettingsDialog::show(unsafe { GetDesktopWindow() }, Config::default(), None).unwrap();
+    let _dialog = DialogGuard(hwnd);
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        instance.borrow_mut().switch_tab(super::TAB_HOTKEYS);
+    });
+    let baseline = top_of(hwnd, ctrl_id::HOTKEYS_LIST);
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        let mut instance = instance.borrow_mut();
+        instance.scroll_max = 200;
+        instance.scroll_to(60);
+    });
+    assert_eq!(
+        baseline - top_of(hwnd, ctrl_id::HOTKEYS_LIST),
+        60,
+        "스크롤이 적용되지 않아 복원 검사가 무의미합니다"
+    );
+
+    super::SETTINGS_INSTANCE.with(|slot| {
+        let instance = slot.borrow().as_ref().expect("settings instance").clone();
+        let mut instance = instance.borrow_mut();
+        instance.reset_scroll_offset();
+        assert_eq!(instance.scroll_pos, 0);
+    });
+    assert_eq!(
+        top_of(hwnd, ctrl_id::HOTKEYS_LIST),
+        baseline,
+        "reset_scroll_offset이 자식 컨트롤을 원점으로 되돌리지 않았습니다"
+    );
 }
 
 #[test]
