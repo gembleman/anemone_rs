@@ -709,13 +709,7 @@ impl SettingsDialog {
     }
 
     pub(super) fn set_control_text(&self, ctrl_id: u16, text: &str) {
-        unsafe {
-            if let Ok(ctrl) = GetDlgItem(Some(self.hwnd), ctrl_id as i32)
-                && !ctrl.is_invalid()
-            {
-                let _ = SetWindowTextW(ctrl, &HSTRING::from(text));
-            }
-        }
+        crate::dialogs::helpers::set_dlg_item_text(self.hwnd, ctrl_id, text);
     }
 
     fn browse_folder_with_title(&self, title: &str) -> Result<Option<String>> {
@@ -830,19 +824,7 @@ impl SettingsDialog {
     }
 
     fn get_control_text(&self, ctrl_id: u16) -> String {
-        unsafe {
-            let ctrl = match GetDlgItem(Some(self.hwnd), ctrl_id as i32) {
-                Ok(h) if !h.is_invalid() => h,
-                _ => return String::new(),
-            };
-            let len = GetWindowTextLengthW(ctrl);
-            if len == 0 {
-                return String::new();
-            }
-            let mut buffer: Vec<u16> = vec![0; (len + 1) as usize];
-            GetWindowTextW(ctrl, &mut buffer);
-            String::from_utf16_lossy(&buffer[..len as usize])
-        }
+        crate::dialogs::helpers::get_dlg_item_text(self.hwnd, ctrl_id)
     }
 
     fn update_trackbar_pos(&self, trackbar_id: u16, value: i32) {

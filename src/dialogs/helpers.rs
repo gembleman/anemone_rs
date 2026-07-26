@@ -328,6 +328,28 @@ pub fn get_window_text(hwnd: HWND) -> String {
     }
 }
 
+pub fn set_dlg_item_text(hwnd: HWND, ctrl_id: u16, text: &str) {
+    unsafe {
+        if let Ok(control) = GetDlgItem(Some(hwnd), ctrl_id as i32)
+            && !control.is_invalid()
+        {
+            let _ = set_window_text(control, text);
+        }
+    }
+}
+
+pub fn get_dlg_item_text(hwnd: HWND, ctrl_id: u16) -> String {
+    unsafe {
+        let Ok(control) = GetDlgItem(Some(hwnd), ctrl_id as i32) else {
+            return String::new();
+        };
+        if control.is_invalid() {
+            return String::new();
+        }
+        get_window_text(control)
+    }
+}
+
 pub fn listbox_add_item(hwnd: HWND, text: &str) {
     let wide = to_wide(text);
     unsafe {
@@ -348,15 +370,4 @@ pub fn listbox_reset(hwnd: HWND) {
 
 pub fn listbox_get_sel(hwnd: HWND) -> i32 {
     unsafe { SendMessageW(hwnd, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0 as i32 }
-}
-
-#[macro_export]
-macro_rules! define_dialog_instance {
-    ($name:ident : $Dialog:ty) => {
-        thread_local! {
-            #[allow(non_upper_case_globals)]
-            static $name: std::cell::RefCell<Option<std::rc::Rc<std::cell::RefCell<$Dialog>>>>
-                = const { std::cell::RefCell::new(None) };
-        }
-    };
 }

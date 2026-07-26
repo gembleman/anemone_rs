@@ -10,21 +10,17 @@ use std::rc::Rc;
 
 use windows::{
     Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::Controls::*,
+        Foundation::*, Graphics::Gdi::*, UI::Controls::*,
         UI::Input::KeyboardAndMouse::EnableWindow, UI::WindowsAndMessaging::*,
     },
     core::*,
 };
 
 use super::TBM_GETPOS;
-use super::helpers::{
-    center_dialog_on_monitor, register_resource_dialog, show_dialog_window,
-    unregister_resource_dialog,
-};
+use super::host::{DialogHost, DialogResult, HostedDialog};
 use super::models::SettingsDraft;
 use crate::app::action::AppActionSender;
 use crate::config::{Config, TextAlign};
-use crate::define_dialog_instance;
 use crate::translation::{TranslationEngine, lang_utils};
 use crate::win32::to_wide;
 
@@ -92,26 +88,45 @@ pub struct SettingsDialog {
     update_available: Cell<bool>,
 }
 
-define_dialog_instance!(SETTINGS_INSTANCE: SettingsDialog);
-
-struct PendingSettings {
+pub(crate) struct SettingsInit {
     draft: Rc<RefCell<SettingsDraft>>,
     actions: Option<AppActionSender>,
 }
 
-thread_local! {
-    static SETTINGS_PENDING: RefCell<Option<PendingSettings>> = const { RefCell::new(None) };
-    static SETTINGS_INIT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
-}
+impl HostedDialog for SettingsDialog {
+    type Init = SettingsInit;
+    const RESOURCE_ID: u16 = ctrl_id::DIALOG;
 
-unsafe extern "system" fn settings_dialog_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> isize {
-    unsafe {
-        if msg == WM_CTLCOLORSTATIC {
+    fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
+        let last_applied = RefCell::new(init.draft.borrow().clone());
+        let mut dialog = SettingsDialog {
+            hwnd,
+            draft: init.draft,
+            last_applied,
+            actions: init.actions,
+            tab_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+            current_tab: TAB_APPEARANCE,
+            applied_dpi: crate::dpi::dpi_for_window(hwnd),
+            scroll_pos: 0,
+            scroll_max: 0,
+            has_unapplied_changes: Cell::new(false),
+            engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+            update_available: Cell::new(false),
+        };
+        dialog.initialize_controls()?;
+        Ok(dialog)
+    }
+
+    fn handle_before_borrow(
+        _hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        if msg != WM_CTLCOLORSTATIC {
+            return None;
+        }
+        unsafe {
             let hdc = HDC(wparam.0 as *mut _);
             let _ = SetBkMode(hdc, TRANSPARENT);
             let control_id = GetDlgCtrlID(HWND(lparam.0 as *mut _)) as u16;
@@ -120,147 +135,58 @@ unsafe extern "system" fn settings_dialog_proc(
             {
                 SetTextColor(hdc, COLORREF(0x00_00_00_CC));
             }
-            return GetSysColorBrush(COLOR_WINDOW).0 as isize;
+            Some(GetSysColorBrush(COLOR_WINDOW).0 as isize)
         }
+    }
 
-        if msg == WM_INITDIALOG {
-            let pending = SETTINGS_PENDING.with(|slot| slot.borrow_mut().take());
-            let Some(PendingSettings { draft, actions }) = pending else {
-                SETTINGS_INIT_ERROR.with(|slot| {
-                    *slot.borrow_mut() = Some("설정창 초기화 인자가 없습니다".to_string());
-                });
-                return 0;
-            };
-
-            let last_applied = RefCell::new(draft.borrow().clone());
-            let dialog = Rc::new(RefCell::new(SettingsDialog {
-                hwnd,
-                draft,
-                last_applied,
-                actions,
-                tab_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
-                current_tab: TAB_APPEARANCE,
-                applied_dpi: crate::dpi::dpi_for_window(hwnd),
-                scroll_pos: 0,
-                scroll_max: 0,
-                has_unapplied_changes: Cell::new(false),
-                engine_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
-                update_available: Cell::new(false),
-            }));
-            SETTINGS_INSTANCE.with(|slot| {
-                *slot.borrow_mut() = Some(dialog.clone());
-            });
-
-            if let Err(error) = dialog.borrow_mut().initialize_controls() {
-                SETTINGS_INSTANCE.with(|slot| {
-                    slot.borrow_mut().take();
-                });
-                SETTINGS_INIT_ERROR.with(|slot| {
-                    *slot.borrow_mut() = Some(error.to_string());
-                });
-                return 0;
-            }
-            register_resource_dialog(hwnd);
-            return 1;
-        }
-
-        let instance = SETTINGS_INSTANCE.with(|slot| {
-            let Ok(guard) = slot.try_borrow() else {
-                return None;
-            };
-            guard.clone()
-        });
-        let Some(dialog) = instance else {
-            return 0;
-        };
-
-        if msg == WM_DPICHANGED {
-            let mut can_flush = false;
-            if let Ok(mut dialog) = dialog.try_borrow_mut() {
-                dialog.handle_dpi_changed(wparam, lparam);
-                can_flush = true;
-            } else {
-                super::helpers::defer_dialog_dpi_change(hwnd, wparam, lparam);
-            }
-            if can_flush {
-                super::helpers::flush_deferred_dialog_messages(hwnd);
-            }
-            return 1;
-        }
-
+    fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> DialogResult {
         if msg == crate::dialogs::glossary::WM_GLOSSARY_APPLIED {
-            if let Ok(dialog) = dialog.try_borrow() {
-                dialog.glossary_applied();
-                drop(dialog);
-                super::helpers::flush_deferred_dialog_messages(hwnd);
-            } else {
-                super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
-            }
-            return 1;
+            self.glossary_applied();
+            return DialogResult::Handled(LRESULT(1));
         }
-
         if msg == crate::dialogs::glossary::WM_EZTRANS_DICTIONARY_APPLIED {
-            if let Ok(dialog) = dialog.try_borrow() {
-                dialog.eztrans_dictionary_applied();
-                drop(dialog);
-                super::helpers::flush_deferred_dialog_messages(hwnd);
-            } else {
-                super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
-            }
-            return 1;
+            self.eztrans_dictionary_applied();
+            return DialogResult::Handled(LRESULT(1));
         }
-
-        if let Ok(mut dialog) = dialog.try_borrow_mut()
-            && let Some(result) = dialog.handle_message(msg, wparam, lparam)
-        {
-            drop(dialog);
-            super::helpers::flush_deferred_dialog_messages(hwnd);
-            return result.0;
+        if let Some(result) = self.handle_custom_message(msg, wparam, lparam) {
+            return DialogResult::Handled(result);
         }
-
-        let mut can_flush = false;
-        let result = match msg {
+        match msg {
             WM_COMMAND => {
                 let id = (wparam.0 & 0xFFFF) as u16;
                 let notify_code = ((wparam.0 >> 16) & 0xFFFF) as u32;
-                if let Ok(mut dialog) = dialog.try_borrow_mut() {
-                    dialog.handle_command(id, notify_code);
-                    can_flush = true;
-                } else {
-                    super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
-                }
-                1
+                self.handle_command(id, notify_code);
+                DialogResult::Handled(LRESULT(1))
             }
             WM_CLOSE => {
-                if let Ok(dialog) = dialog.try_borrow() {
-                    dialog.discard_unapplied_changes();
-                    drop(dialog);
-                    let _ = DestroyWindow(hwnd);
-                } else {
-                    super::helpers::defer_dialog_message(hwnd, msg, wparam, lparam);
-                }
-                1
+                self.discard_unapplied_changes();
+                DialogResult::Close(LRESULT(1))
             }
-            WM_DESTROY => {
-                unregister_resource_dialog(hwnd);
-                if let Ok(dialog) = dialog.try_borrow()
-                    && let Some(actions) = &dialog.actions
-                {
-                    actions.settings_dialog_closed();
-                }
-                SETTINGS_INSTANCE.with(|slot| {
-                    if let Ok(mut guard) = slot.try_borrow_mut() {
-                        *guard = None;
-                    }
-                });
-                1
-            }
-            _ => 0,
-        };
-        if can_flush {
-            super::helpers::flush_deferred_dialog_messages(hwnd);
+            _ => DialogResult::Unhandled,
         }
-        result
+    }
+
+    fn applied_dpi(&mut self) -> Option<&mut u32> {
+        None
+    }
+
+    fn after_dpi_changed(&mut self, new_dpi: u32) {
+        self.scroll_to(0);
+        super::helpers::rescale_dialog_children_for_dpi(self.hwnd, self.applied_dpi, new_dpi);
+        self.applied_dpi = new_dpi;
+        self.adjust_dialog_size_for_tab(self.current_tab);
+    }
+
+    fn destroy(&mut self) {
+        if let Some(actions) = &self.actions {
+            actions.settings_dialog_closed();
+        }
+    }
+
+    fn can_defer(msg: u32) -> bool {
+        msg == WM_COMMAND
+            || msg == crate::dialogs::glossary::WM_GLOSSARY_APPLIED
+            || msg == crate::dialogs::glossary::WM_EZTRANS_DICTIONARY_APPLIED
     }
 }
 
@@ -269,75 +195,22 @@ impl SettingsDialog {
     const MIN_HEIGHT: i32 = 180;
 
     pub fn show(parent: HWND, config: Config, actions: Option<AppActionSender>) -> Result<HWND> {
-        if let Some(hwnd) = Self::current_hwnd() {
-            unsafe {
-                let _ = SetForegroundWindow(hwnd);
-            }
-            return Ok(hwnd);
-        }
-        let instance = unsafe { GetModuleHandleW(None)? };
-        SETTINGS_INIT_ERROR.with(|slot| {
-            slot.borrow_mut().take();
-        });
-        SETTINGS_PENDING.with(|slot| {
-            *slot.borrow_mut() = Some(PendingSettings {
+        DialogHost::<Self>::show(
+            parent,
+            SettingsInit {
                 draft: Rc::new(RefCell::new(SettingsDraft::new(config))),
                 actions,
-            });
-        });
-
-        let result = unsafe {
-            CreateDialogParamW(
-                Some(instance.into()),
-                PCWSTR(ctrl_id::DIALOG as usize as *const u16),
-                Some(parent),
-                Some(settings_dialog_proc),
-                LPARAM(0),
-            )
-        };
-
-        let hwnd = match result {
-            Ok(hwnd) => hwnd,
-            Err(error) => {
-                SETTINGS_PENDING.with(|slot| {
-                    slot.borrow_mut().take();
-                });
-                SETTINGS_INIT_ERROR.with(|slot| {
-                    slot.borrow_mut().take();
-                });
-                return Err(error);
-            }
-        };
-
-        if let Some(message) = SETTINGS_INIT_ERROR.with(|slot| slot.borrow_mut().take()) {
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-            return Err(Error::new(E_FAIL, message));
-        }
-
-        unsafe {
-            center_dialog_on_monitor(hwnd, parent);
-            show_dialog_window(hwnd);
-        }
-        Ok(hwnd)
+            },
+        )
     }
 
     pub(crate) fn current_hwnd() -> Option<HWND> {
-        let hwnd = SETTINGS_INSTANCE.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .and_then(|dialog| dialog.try_borrow().ok().map(|dialog| dialog.hwnd))
-        })?;
-        unsafe { IsWindow(Some(hwnd)).as_bool().then_some(hwnd) }
+        DialogHost::<Self>::current_hwnd()
     }
 
     pub(crate) fn set_magnetic_checked(dialog_hwnd: HWND, enabled: bool) {
-        SETTINGS_INSTANCE.with(|slot| {
-            if let Some(dialog) = slot.borrow().as_ref()
-                && let Ok(dialog) = dialog.try_borrow()
-                && dialog.hwnd == dialog_hwnd
-            {
+        DialogHost::<Self>::with_state(|dialog| {
+            if dialog.hwnd == dialog_hwnd {
                 dialog.draft.borrow_mut().magnetic_mode = enabled;
             }
         });
@@ -351,11 +224,8 @@ impl SettingsDialog {
     }
 
     pub(crate) fn set_clipboard_checked(dialog_hwnd: HWND, enabled: bool) {
-        SETTINGS_INSTANCE.with(|slot| {
-            if let Some(dialog) = slot.borrow().as_ref()
-                && let Ok(dialog) = dialog.try_borrow()
-                && dialog.hwnd == dialog_hwnd
-            {
+        DialogHost::<Self>::with_state(|dialog| {
+            if dialog.hwnd == dialog_hwnd {
                 dialog.draft.borrow_mut().clipboard_watch = enabled;
             }
         });
@@ -391,13 +261,7 @@ impl SettingsDialog {
     }
 
     pub(crate) fn set_update_available(available: bool) {
-        SETTINGS_INSTANCE.with(|slot| {
-            if let Some(dialog) = slot.borrow().as_ref()
-                && let Ok(dialog) = dialog.try_borrow()
-            {
-                dialog.update_available.set(available);
-            }
-        });
+        DialogHost::<Self>::with_state(|dialog| dialog.update_available.set(available));
 
         let Some(hwnd) = Self::current_hwnd() else {
             return;
@@ -526,29 +390,6 @@ impl SettingsDialog {
                 let _ = InvalidateRect(Some(h), None, true);
             }
         }
-    }
-
-    fn handle_dpi_changed(&mut self, wparam: WPARAM, lparam: LPARAM) {
-        let new_dpi = (wparam.0 & 0xffff) as u32;
-        self.scroll_to(0);
-        super::helpers::rescale_dialog_children_for_dpi(self.hwnd, self.applied_dpi, new_dpi);
-        self.applied_dpi = new_dpi;
-
-        if lparam.0 != 0 {
-            unsafe {
-                let rect = &*(lparam.0 as *const RECT);
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    None,
-                    rect.left,
-                    rect.top,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-            }
-        }
-        self.adjust_dialog_size_for_tab(self.current_tab);
     }
 
     fn switch_tab(&mut self, new_tab: usize) {
@@ -994,7 +835,12 @@ impl SettingsDialog {
         }
     }
 
-    fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    fn handle_custom_message(
+        &mut self,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
         match msg {
             hotkeys::WM_HOTKEY_CAPTURED => {
                 self.handle_hotkey_capture(wparam.0, lparam.0 as u32);
@@ -1088,6 +934,11 @@ impl SettingsDialog {
             _ => None,
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn with_settings_instance<R>(f: impl FnOnce(&mut SettingsDialog) -> R) -> R {
+    DialogHost::<SettingsDialog>::with_state_mut(f).expect("settings instance")
 }
 
 #[cfg(test)]
