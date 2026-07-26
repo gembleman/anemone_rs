@@ -244,6 +244,21 @@ impl TranslationSettingsEditor {
         })
     }
 
+    pub fn eztrans_dll_invalid(configured: &str) -> bool {
+        path_invalid(configured, |path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("J2KEngine.dll"))
+        })
+    }
+
+    pub fn eztrans_dat_invalid(configured: &str) -> bool {
+        path_invalid(configured, |path| {
+            path.is_dir() && path.join("JisJK.da").is_file()
+        })
+    }
+
     pub fn sync_runtime(config: &TranslationConfig) -> Result<(), String> {
         if config.get_engine().map_err(|error| error.to_string())? != TranslationEngine::EzTrans
             || config.eztrans_dll_path.trim().is_empty()
@@ -256,6 +271,14 @@ impl TranslationSettingsEditor {
             .prepare()
             .map_err(|error| error.to_string())
     }
+}
+
+fn path_invalid(configured: &str, valid: fn(&std::path::Path) -> bool) -> bool {
+    let configured = configured.trim();
+    !configured.is_empty()
+        && !valid(std::path::Path::new(
+            &crate::translation::resolve_configured_eztrans_path(configured),
+        ))
 }
 
 fn parse_finite_float(value: &str, field: &'static str) -> Result<f32, TranslationSettingsError> {

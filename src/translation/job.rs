@@ -311,7 +311,7 @@ impl PreparedJob {
     }
 }
 
-fn resolve_configured_eztrans_path(configured: &str) -> String {
+pub fn resolve_configured_eztrans_path(configured: &str) -> String {
     let path = std::path::Path::new(configured);
     if path.is_absolute() {
         return configured.to_string();

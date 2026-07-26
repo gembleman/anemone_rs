@@ -278,6 +278,7 @@ impl SettingsDialog {
                         TranslationSettingChange::EzTransDllPath(path.clone()),
                     );
                     self.set_control_text(EZTRANS_DLL_EDIT, &path);
+                    self.refresh_eztrans_path_warnings();
                 }
                 Ok(None) => {}
                 Err(error) => self.show_file_dialog_error(&error),
@@ -289,6 +290,7 @@ impl SettingsDialog {
                         TranslationSettingChange::EzTransDatPath(path.clone()),
                     );
                     self.set_control_text(EZTRANS_DAT_EDIT, &path);
+                    self.refresh_eztrans_path_warnings();
                 }
                 Ok(None) => {}
                 Err(error) => self.show_file_dialog_error(&error),
@@ -730,6 +732,42 @@ impl SettingsDialog {
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
     }
 
+    pub(super) fn refresh_eztrans_path_warnings(&self) {
+        let (dll_path, dat_path) = {
+            let config = self.draft.borrow();
+            (
+                config.translation.eztrans_dll_path.clone(),
+                config.translation.eztrans_dat_path.clone(),
+            )
+        };
+
+        let dll_invalid = TranslationSettingsEditor::eztrans_dll_invalid(&dll_path);
+        if dll_invalid {
+            tracing::warn!("EzTrans DLL로 쓸 수 없는 파일입니다: {dll_path}");
+        }
+        self.set_control_text(
+            ctrl_id::EZTRANS_DLL_WARNING_LABEL,
+            if dll_invalid {
+                "⚠ EzTrans DLL이 아닙니다. J2KEngine.dll을 선택하세요."
+            } else {
+                ""
+            },
+        );
+
+        let dat_invalid = TranslationSettingsEditor::eztrans_dat_invalid(&dat_path);
+        if dat_invalid {
+            tracing::warn!("EzTrans Dat 폴더로 쓸 수 없는 경로입니다: {dat_path}");
+        }
+        self.set_control_text(
+            ctrl_id::EZTRANS_DAT_WARNING_LABEL,
+            if dat_invalid {
+                "⚠ EzTrans 사전 폴더가 아닙니다. Dat 폴더를 선택하세요."
+            } else {
+                ""
+            },
+        );
+    }
+
     fn show_file_dialog_error(&self, error: &windows::core::Error) {
         tracing::error!("설정 파일 대화상자 오류: {error}");
         let message = HSTRING::from(format!("파일 대화상자를 열 수 없습니다.\n{error}"));
@@ -756,8 +794,6 @@ impl SettingsDialog {
         let change = match ctrl_id {
             PAPAGO_ID_EDIT => TranslationSettingChange::PapagoClientId(text),
             PAPAGO_SECRET_EDIT => TranslationSettingChange::PapagoClientSecret(text),
-            EZTRANS_DLL_EDIT => TranslationSettingChange::EzTransDllPath(text),
-            EZTRANS_DAT_EDIT => TranslationSettingChange::EzTransDatPath(text),
             LLM_MODEL_EDIT => TranslationSettingChange::LlmModel(text),
             LLM_API_KEY_EDIT => TranslationSettingChange::LlmApiKey(text),
             LLM_SYSTEM_PROMPT_EDIT => TranslationSettingChange::LlmSystemPrompt(text),
