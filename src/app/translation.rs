@@ -70,14 +70,13 @@ impl App {
 
                 let delay_ms = {
                     let config = &self.model.config;
-                    let engine = match config.translation.get_engine() {
-                        Ok(engine) => engine,
+                    match config.translation.get_engine() {
+                        Ok(engine) => debounce_delay_ms(engine, config.translation.llm.debounce_ms),
                         Err(error) => {
                             tracing::error!("자동 번역 설정 오류: {error}");
-                            return;
+                            0
                         }
-                    };
-                    debounce_delay_ms(engine, config.translation.llm.debounce_ms)
+                    }
                 };
                 self.schedule_clipboard_translation(text, delay_ms);
             }
@@ -143,6 +142,7 @@ impl App {
             Ok(spec) => spec,
             Err(error) => {
                 tracing::warn!("자동 번역 요청을 구성할 수 없습니다: {error}");
+                self.capture_without_translation(text);
                 return;
             }
         };
@@ -163,6 +163,7 @@ impl App {
 
         if let Err(error) = job.prepare() {
             tracing::warn!("자동 번역 엔진을 준비할 수 없습니다: {error}");
+            self.capture_without_translation(text);
             return;
         }
 
@@ -191,6 +192,16 @@ impl App {
 
         if let Err(e) = self.paint() {
             tracing::warn!("paint failed during translation: {e}");
+        }
+    }
+
+    fn capture_without_translation(&mut self, text: &str) {
+        self.model.runtime.pending_translation = None;
+        self.model.runtime.original_text = text.to_string();
+        self.model.runtime.translated_text.clear();
+        self.push_backlog(LogEntry::new(text.to_string()));
+        if let Err(e) = self.paint() {
+            tracing::warn!("paint failed during untranslated capture: {e}");
         }
     }
 
