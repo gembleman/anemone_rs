@@ -328,14 +328,12 @@ impl<T: HostedDialog> DialogHost<T> {
         let response = match state.try_borrow_mut() {
             Ok(mut dialog) => dialog.handle_message(msg, wparam, lparam),
             Err(_) => {
-                if T::can_defer(msg) {
+                if msg == WM_CLOSE {
                     unsafe { defer_dialog_message(hwnd, msg, wparam, lparam) };
                     return 1;
                 }
-                if msg == WM_CLOSE {
-                    unsafe {
-                        let _ = DestroyWindow(hwnd);
-                    }
+                if T::can_defer(msg) {
+                    unsafe { defer_dialog_message(hwnd, msg, wparam, lparam) };
                     return 1;
                 }
                 return 0;
