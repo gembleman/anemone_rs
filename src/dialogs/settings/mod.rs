@@ -555,7 +555,7 @@ impl SettingsDialog {
                 Some(self.hwnd),
                 None,
                 None,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
             );
         }
     }
