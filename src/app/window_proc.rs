@@ -127,6 +127,7 @@ impl App {
                     if let Some(size) = self.model.runtime.pending_resize.take() {
                         if let Err(e) = self.resize(size.width, size.height) {
                             tracing::warn!("exit-resize failed: {e}");
+                            self.sync_client_size(hwnd);
                         }
                     } else {
                         self.sync_client_size(hwnd);

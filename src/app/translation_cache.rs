@@ -1,5 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -10,6 +12,7 @@ const CACHE_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 const CACHE_MAX_ROWS: i64 = 10_000;
 const PUTS_PER_PRUNE: u64 = 100;
 const VACUUM_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+const UI_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -23,6 +26,7 @@ pub struct TranslationCacheStore {
     conn: Option<RefCell<Connection>>,
     db_path: Option<PathBuf>,
     puts_since_prune: Cell<u64>,
+    vacuum_in_progress: Arc<AtomicBool>,
 }
 
 impl TranslationCacheStore {
@@ -33,6 +37,7 @@ impl TranslationCacheStore {
                     conn: Some(RefCell::new(conn)),
                     db_path: Some(path.to_path_buf()),
                     puts_since_prune: Cell::new(0),
+                    vacuum_in_progress: Arc::new(AtomicBool::new(false)),
                 };
                 store.prune();
                 store
@@ -43,6 +48,7 @@ impl TranslationCacheStore {
                     conn: None,
                     db_path: None,
                     puts_since_prune: Cell::new(0),
+                    vacuum_in_progress: Arc::new(AtomicBool::new(false)),
                 }
             }
         }
@@ -70,8 +76,8 @@ impl TranslationCacheStore {
         }
         match conn.execute(
             "DELETE FROM translation_cache
-             WHERE (engine_id, source_lang, target_lang, original) NOT IN (
-                 SELECT engine_id, source_lang, target_lang, original
+             WHERE rowid NOT IN (
+                 SELECT rowid
                  FROM translation_cache
                  ORDER BY updated_at DESC
                  LIMIT ?1
@@ -90,6 +96,7 @@ impl TranslationCacheStore {
 
     fn open_inner(path: &Path) -> Result<Connection, CacheError> {
         let conn = Connection::open(path).map_err(CacheError::Open)?;
+        conn.busy_timeout(UI_BUSY_TIMEOUT).map_err(CacheError::Query)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(CacheError::Query)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
@@ -104,6 +111,12 @@ impl TranslationCacheStore {
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (engine_id, source_lang, target_lang, original)
             )",
+            [],
+        )
+        .map_err(CacheError::Query)?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_translation_cache_updated_at
+             ON translation_cache(updated_at)",
             [],
         )
         .map_err(CacheError::Query)?;
@@ -187,12 +200,28 @@ impl TranslationCacheStore {
         let Some(path) = self.db_path.as_ref() else {
             return;
         };
-        Self::vacuum_in_background(path);
+        Self::vacuum_in_background(path, Arc::clone(&self.vacuum_in_progress));
     }
 
-    fn vacuum_in_background(path: &Path) {
+    fn vacuum_in_background(path: &Path, in_progress: Arc<AtomicBool>) {
+        if in_progress
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            tracing::debug!("translation cache VACUUM already running; skipping");
+            return;
+        }
+
+        struct ResetOnDrop(Arc<AtomicBool>);
+        impl Drop for ResetOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+
         let path = path.to_path_buf();
         std::thread::spawn(move || {
+            let _guard = ResetOnDrop(in_progress);
             let result = Connection::open(&path)
                 .and_then(|conn| {
                     conn.busy_timeout(VACUUM_BUSY_TIMEOUT)?;

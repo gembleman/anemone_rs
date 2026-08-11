@@ -129,6 +129,83 @@ fn translate_lines_runs_concurrently_and_preserves_input_order() {
 }
 
 #[test]
+fn pipeline_batches_non_blocking_lines_and_overlaps_requests() {
+    const LINE_COUNT: usize = 4;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let max_in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server_in_flight = Arc::clone(&in_flight);
+    let server_max = Arc::clone(&max_in_flight);
+    std::thread::spawn(move || {
+        for _ in 0..LINE_COUNT {
+            let (mut stream, _) = listener.accept().unwrap();
+            let in_flight = Arc::clone(&server_in_flight);
+            let max_in_flight = Arc::clone(&server_max);
+            std::thread::spawn(move || {
+                let body = read_request_body(&mut stream);
+                let line = extract_user_text(&body);
+                let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                max_in_flight.fetch_max(current, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(200));
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                write_llm_response(&mut stream, &line);
+            });
+        }
+    });
+
+    let directory = std::env::temp_dir().join(format!(
+        "anemone-pipeline-batch-test-{}-{}",
+        std::process::id(),
+        address.port()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let input_path = directory.join("input.txt");
+    let output_path = directory.join("output.txt");
+    let input_text = (0..LINE_COUNT)
+        .map(|index| format!("line {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&input_path, input_text).unwrap();
+
+    let mut job = llm_job(&format!("http://{address}"));
+    job.input_files = vec![input_path];
+    job.output_files = vec![output_path.clone()];
+
+    let events = std::sync::Mutex::new(Vec::new());
+    run(&job, |event| events.lock().unwrap().push(event));
+
+    let events = events.into_inner().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, ProgressEvent::Finished(Ok(_))))
+            .count(),
+        1,
+        "pipeline should finish successfully exactly once: {events:?}"
+    );
+
+    assert_eq!(
+        max_in_flight.load(Ordering::SeqCst),
+        LINE_COUNT,
+        "non-blocking engine lines should be batched and overlapped end-to-end"
+    );
+
+    let output = std::fs::read_to_string(&output_path).unwrap();
+    let output = output.strip_prefix('\u{feff}').unwrap_or(&output);
+    let translated_lines: Vec<&str> = output.lines().collect();
+    assert_eq!(
+        translated_lines,
+        (0..LINE_COUNT)
+            .map(|index| format!("line {index}"))
+            .collect::<Vec<_>>()
+    );
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
 fn translate_lines_batch_cancellation_is_prompt() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

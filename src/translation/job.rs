@@ -196,7 +196,9 @@ impl PreparedJob {
         config: &TranslationConfig,
     ) -> Result<Arc<PreparedJob>, TranslationConfigError> {
         let fingerprint = config_fingerprint(config)?;
-        let mut cache = PREPARED_JOB_CACHE.lock().expect("prepared job cache poisoned");
+        let mut cache = PREPARED_JOB_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((_, job)) = cache.iter().find(|(key, _)| *key == fingerprint) {
             return Ok(job.clone());
         }

@@ -10,10 +10,11 @@ const PAID_ENGINE_DEBOUNCE_MS: u32 = 150;
 fn debounce_delay_ms(engine: TranslationEngine, configured_ms: u32) -> u32 {
     match engine {
         TranslationEngine::Llm => configured_ms,
-        TranslationEngine::Google | TranslationEngine::DeepL | TranslationEngine::Papago => {
-            PAID_ENGINE_DEBOUNCE_MS
-        }
-        TranslationEngine::EzTrans | TranslationEngine::Custom => 0,
+        TranslationEngine::Google
+        | TranslationEngine::DeepL
+        | TranslationEngine::Papago
+        | TranslationEngine::Custom => PAID_ENGINE_DEBOUNCE_MS,
+        TranslationEngine::EzTrans => 0,
     }
 }
 

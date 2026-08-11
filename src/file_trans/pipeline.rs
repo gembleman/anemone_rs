@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use crate::translation::{
 
 const PROGRESS_REPORT_INTERVAL: usize = 256;
 const FILE_HTTP_CONCURRENCY: usize = 8;
+const FILE_HTTP_BATCH_LINES: usize = FILE_HTTP_CONCURRENCY * 4;
 
 #[derive(Clone)]
 pub(super) struct FilePipelineServices {
@@ -93,6 +95,7 @@ fn run_inner(
     let translation = TranslationContext {
         runtime: &runtime,
         http_client: &services.http_client,
+        http_concurrency: Arc::new(tokio::sync::Semaphore::new(FILE_HTTP_CONCURRENCY)),
     };
 
     let file_line_counts = preflight_inputs(&job_data.input_files, &job_data.cancel_token)?;
@@ -160,6 +163,7 @@ fn run_inner(
 pub struct TranslationContext<'a> {
     runtime: &'a tokio::runtime::Runtime,
     http_client: &'a reqwest::Client,
+    http_concurrency: Arc<tokio::sync::Semaphore>,
 }
 
 impl<'a> TranslationContext<'a> {
@@ -168,6 +172,7 @@ impl<'a> TranslationContext<'a> {
         Self {
             runtime,
             http_client,
+            http_concurrency: Arc::new(tokio::sync::Semaphore::new(FILE_HTTP_CONCURRENCY)),
         }
     }
 }
@@ -208,7 +213,10 @@ fn process_single_file(
             if !blocking {
                 lines.push(line);
                 next_line = read_input_line(&mut reader, input_path, false)?;
-                break;
+                if lines.len() >= FILE_HTTP_BATCH_LINES {
+                    break;
+                }
+                continue;
             }
 
             let separator_chars = usize::from(!lines.is_empty());
@@ -264,6 +272,10 @@ fn process_single_file(
                 report(ProgressEvent::FileProgress(line_index as i32));
                 report(ProgressEvent::TotalProgress(*global_current));
             }
+
+            if job_data.cancel_token.load(Ordering::SeqCst) {
+                return Err(FileTranslationError::Cancelled);
+            }
         }
     }
 
@@ -279,12 +291,11 @@ fn translate_lines(
         return Ok(Vec::new());
     }
     let originals: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
-    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(FILE_HTTP_CONCURRENCY));
     translation.runtime.block_on(translate_lines_async(
         &originals,
         job_data,
         translation.http_client,
-        concurrency,
+        Arc::clone(&translation.http_concurrency),
     ))
 }
 
@@ -295,6 +306,7 @@ async fn translate_lines_async(
     concurrency: std::sync::Arc<tokio::sync::Semaphore>,
 ) -> Result<Vec<String>, FileTranslationError> {
     let mut tasks = tokio::task::JoinSet::new();
+    let mut task_indices: HashMap<tokio::task::Id, usize> = HashMap::new();
     for (index, &line) in lines.iter().enumerate() {
         if !should_translate_line(line, job_data.no_trans_linefeed) {
             continue;
@@ -304,29 +316,37 @@ async fn translate_lines_async(
         let task_cancel = Arc::clone(&job_data.cancel_token);
         let task_concurrency = Arc::clone(&concurrency);
         let text: Arc<str> = Arc::from(line);
-        tasks.spawn(async move {
+        let abort_handle = tasks.spawn(async move {
             (
                 index,
                 translate_line_task(text, task_job, task_client, task_cancel, task_concurrency).await,
             )
         });
+        task_indices.insert(abort_handle.id(), index);
     }
 
     let mut results: Vec<Option<String>> = vec![None; lines.len()];
     let outcome: Result<(), FileTranslationError> = tokio::select! {
         _ = wait_for_cancellation(&job_data.cancel_token) => Err(FileTranslationError::Cancelled),
         _ = async {
-            while let Some(joined) = tasks.join_next().await {
+            while let Some(joined) = tasks.join_next_with_id().await {
                 match joined {
-                    Ok((index, translated)) => results[index] = Some(translated),
+                    Ok((_, (index, translated))) => results[index] = Some(translated),
                     Err(join_error) => {
                         tracing::warn!("file translation task panicked: {join_error}");
+                        if let Some(&index) = task_indices.get(&join_error.id()) {
+                            results[index] = Some(format!("[번역 실패: 작업 패닉: {join_error}]"));
+                        }
                     }
                 }
             }
         } => Ok(()),
     };
     outcome?;
+
+    if job_data.cancel_token.load(Ordering::SeqCst) {
+        return Err(FileTranslationError::Cancelled);
+    }
 
     Ok(results
         .into_iter()
