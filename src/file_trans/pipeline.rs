@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
@@ -15,12 +16,13 @@ use super::{
     validate_job_paths,
 };
 use crate::translation::{
-    EzTransBatchTranslator, EzTransProcessPoolRegistry,
+    EzTransBatchTranslator, EzTransProcessPoolRegistry, PreparedJob,
     http_common::create_client,
     worker::{TranslationDispatch, TranslationRequest},
 };
 
 const PROGRESS_REPORT_INTERVAL: usize = 256;
+const FILE_HTTP_CONCURRENCY: usize = 8;
 
 #[derive(Clone)]
 pub(super) struct FilePipelineServices {
@@ -273,12 +275,102 @@ fn translate_lines(
     job_data: &FileTransJobData,
     translation: &TranslationContext<'_>,
 ) -> Result<Vec<String>, FileTranslationError> {
-    lines
-        .iter()
-        .map(|line| translate_line(&line.text, job_data, translation))
-        .collect()
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let originals: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(FILE_HTTP_CONCURRENCY));
+    translation.runtime.block_on(translate_lines_async(
+        &originals,
+        job_data,
+        translation.http_client,
+        concurrency,
+    ))
 }
 
+async fn translate_lines_async(
+    lines: &[&str],
+    job_data: &FileTransJobData,
+    client: &reqwest::Client,
+    concurrency: std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<Vec<String>, FileTranslationError> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for (index, &line) in lines.iter().enumerate() {
+        if !should_translate_line(line, job_data.no_trans_linefeed) {
+            continue;
+        }
+        let task_client = client.clone();
+        let task_job = job_data.translation.clone();
+        let task_cancel = Arc::clone(&job_data.cancel_token);
+        let task_concurrency = Arc::clone(&concurrency);
+        let text: Arc<str> = Arc::from(line);
+        tasks.spawn(async move {
+            (
+                index,
+                translate_line_task(text, task_job, task_client, task_cancel, task_concurrency).await,
+            )
+        });
+    }
+
+    let mut results: Vec<Option<String>> = vec![None; lines.len()];
+    let outcome: Result<(), FileTranslationError> = tokio::select! {
+        _ = wait_for_cancellation(&job_data.cancel_token) => Err(FileTranslationError::Cancelled),
+        _ = async {
+            while let Some(joined) = tasks.join_next().await {
+                match joined {
+                    Ok((index, translated)) => results[index] = Some(translated),
+                    Err(join_error) => {
+                        tracing::warn!("file translation task panicked: {join_error}");
+                    }
+                }
+            }
+        } => Ok(()),
+    };
+    outcome?;
+
+    Ok(results
+        .into_iter()
+        .zip(lines)
+        .map(|(result, &original)| match result {
+            Some(translated) => translated,
+            None => original.to_string(),
+        })
+        .collect())
+}
+
+async fn translate_line_task(
+    text: Arc<str>,
+    job: PreparedJob,
+    client: reqwest::Client,
+    cancel_token: Arc<std::sync::atomic::AtomicBool>,
+    concurrency: Arc<tokio::sync::Semaphore>,
+) -> String {
+    let _permit = match concurrency.acquire_owned().await {
+        Ok(permit) => permit,
+        Err(_) => return "[번역 실패: 동시성 게이트가 닫혔습니다]".to_string(),
+    };
+    if cancel_token.load(Ordering::SeqCst) {
+        return "[번역 실패: 취소됨]".to_string();
+    }
+    let request = TranslationRequest {
+        id: 0,
+        text,
+        job,
+    };
+    match TranslationDispatch::translate_async(&request, &client).await {
+        Ok(translated) => translated,
+        Err(error) => {
+            tracing::warn!(
+                category = error.log_category(),
+                status_code = ?error.log_status_code(),
+                "file translation line failed"
+            );
+            format!("[번역 실패: {error}]")
+        }
+    }
+}
+
+#[cfg(test)]
 pub fn translate_line(
     line: &str,
     job_data: &FileTransJobData,
@@ -329,3 +421,7 @@ fn send_filename(path: &Path, report: &impl Fn(ProgressEvent)) {
         .unwrap_or_else(|| "unknown".to_string());
     report(ProgressEvent::FileName(filename));
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/file_trans/pipeline.rs"]
+mod tests;
