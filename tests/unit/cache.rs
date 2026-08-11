@@ -113,3 +113,93 @@ fn unwritable_path_degrades_to_disabled_cache_without_panicking() {
     store.put(&key, "value");
     store.clear();
 }
+
+#[test]
+fn prune_removes_expired_entries() {
+    let path = temp_db_path();
+    let store = TranslationCacheStore::open(&path);
+
+    let fresh = sample_key("fresh");
+    store.put(&fresh, "새 항목");
+    let expired = sample_key("expired");
+    store.put(&expired, "오래된 항목");
+
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let cutoff = TranslationCacheStore::now_secs() - super::CACHE_TTL_SECS - 1;
+    raw.execute(
+        "UPDATE translation_cache SET updated_at = ?1 WHERE original = 'expired'",
+        [cutoff],
+    )
+    .unwrap();
+
+    store.prune();
+
+    assert_eq!(store.get(&expired), None, "TTL 초과 항목은 제거되어야 합니다");
+    assert_eq!(store.get(&fresh).as_deref(), Some("새 항목"));
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn prune_caps_row_count_to_most_recent() {
+    let path = temp_db_path();
+    let store = TranslationCacheStore::open(&path);
+
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("BEGIN").unwrap();
+    for i in 0..(super::CACHE_MAX_ROWS + 1_000) {
+        raw.execute(
+            "INSERT INTO translation_cache (engine_id, source_lang, target_lang, original, translation, updated_at)
+             VALUES ('llm:gpt-test', 'ja', 'ko', ?1, 'v', ?2)",
+            params![format!("행 {i}"), TranslationCacheStore::now_secs() + i],
+        )
+        .unwrap();
+    }
+    raw.execute_batch("COMMIT").unwrap();
+
+    store.prune();
+
+    let count: i64 = raw
+        .query_row("SELECT COUNT(*) FROM translation_cache", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        count, super::CACHE_MAX_ROWS,
+        "상한 초과분은 오래된 순으로 삭제되어야 합니다"
+    );
+    let newest: Option<String> = raw
+        .query_row(
+            "SELECT translation FROM translation_cache WHERE original = ?1",
+            [format!("행 {}", super::CACHE_MAX_ROWS + 999)],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap();
+    assert_eq!(newest.as_deref(), Some("v"));
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn prune_runs_every_n_puts() {
+    let path = temp_db_path();
+    let store = TranslationCacheStore::open(&path);
+
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let old = TranslationCacheStore::now_secs() - super::CACHE_TTL_SECS - 1;
+    raw.execute(
+        "INSERT INTO translation_cache (engine_id, source_lang, target_lang, original, translation, updated_at)
+         VALUES ('llm:gpt-test', 'ja', 'ko', 'stale', 'v', ?1)",
+        [old],
+    )
+    .unwrap();
+
+    for i in 0..(super::PUTS_PER_PRUNE - 1) {
+        store.put(&sample_key(&format!("fresh {i}")), "v");
+    }
+    assert!(store.get(&sample_key("stale")).is_some());
+
+    store.put(&sample_key("fresh N"), "v");
+    assert_eq!(store.get(&sample_key("stale")), None);
+
+    let _ = std::fs::remove_file(&path);
+}

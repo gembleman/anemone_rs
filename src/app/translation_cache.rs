@@ -1,8 +1,13 @@
+use std::cell::Cell;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::translation::CacheKey;
+
+const CACHE_TTL_SECS: i64 = 30 * 24 * 60 * 60;
+const CACHE_MAX_ROWS: i64 = 10_000;
+const PUTS_PER_PRUNE: u64 = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -14,15 +19,65 @@ pub enum CacheError {
 
 pub struct TranslationCacheStore {
     conn: Option<Connection>,
+    puts_since_prune: Cell<u64>,
 }
 
 impl TranslationCacheStore {
     pub fn open(path: &Path) -> Self {
         match Self::open_inner(path) {
-            Ok(conn) => Self { conn: Some(conn) },
+            Ok(conn) => {
+                let store = Self {
+                    conn: Some(conn),
+                    puts_since_prune: Cell::new(0),
+                };
+                store.prune();
+                store
+            }
             Err(error) => {
                 tracing::warn!("번역 캐시를 열 수 없어 캐싱 없이 진행합니다: {error}");
-                Self { conn: None }
+                Self {
+                    conn: None,
+                    puts_since_prune: Cell::new(0),
+                }
+            }
+        }
+    }
+
+    fn now_secs() -> i64 {
+        time::OffsetDateTime::now_utc().unix_timestamp()
+    }
+
+    fn prune(&self) {
+        let Some(conn) = self.conn.as_ref() else {
+            return;
+        };
+        let cutoff = Self::now_secs() - CACHE_TTL_SECS;
+        match conn.execute("DELETE FROM translation_cache WHERE updated_at < ?1", [cutoff]) {
+            Ok(removed) if removed > 0 => {
+                tracing::debug!(removed, "translation cache TTL prune");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("번역 캐시 TTL 정리 실패: {error}");
+                return;
+            }
+        }
+        match conn.execute(
+            "DELETE FROM translation_cache
+             WHERE (engine_id, source_lang, target_lang, original) NOT IN (
+                 SELECT engine_id, source_lang, target_lang, original
+                 FROM translation_cache
+                 ORDER BY updated_at DESC
+                 LIMIT ?1
+             )",
+            [CACHE_MAX_ROWS],
+        ) {
+            Ok(removed) if removed > 0 => {
+                tracing::debug!(removed, "translation cache cap prune");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("번역 캐시 상한 정리 실패: {error}");
             }
         }
     }
@@ -77,7 +132,7 @@ impl TranslationCacheStore {
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let now = Self::now_secs();
         let result = conn.execute(
             "INSERT INTO translation_cache (engine_id, source_lang, target_lang, original, translation, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -94,10 +149,19 @@ impl TranslationCacheStore {
         );
         if let Err(error) = result {
             tracing::warn!("번역 캐시 저장 실패: {error}");
+            return;
+        }
+        let puts = self.puts_since_prune.get() + 1;
+        if puts >= PUTS_PER_PRUNE {
+            self.puts_since_prune.set(0);
+            self.prune();
+        } else {
+            self.puts_since_prune.set(puts);
         }
     }
 
     pub fn clear(&self) {
+        self.puts_since_prune.set(0);
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
