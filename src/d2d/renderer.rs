@@ -24,7 +24,7 @@ pub struct D2DRenderer {
     pub(super) text_cache: [Option<TextLayoutCache>; MeasureSlot::COUNT],
     pub(super) outline_bitmap: [Option<OutlineBitmap>; MeasureSlot::COUNT],
     pub(super) hit_test_cache: [Option<HitTestCache>; MeasureSlot::COUNT],
-    unused_frames: [u8; MeasureSlot::COUNT],
+    unused_frames: UnusedSlotTracker,
     pub(super) miss_tracker: MissTracker,
     pub(super) measure_cache: MeasureCache,
 }
@@ -59,7 +59,7 @@ impl D2DRenderer {
                 measure_cache: MeasureCache::new(),
                 outline_bitmap: [const { None }; MeasureSlot::COUNT],
                 hit_test_cache: [const { None }; MeasureSlot::COUNT],
-                unused_frames: [0; MeasureSlot::COUNT],
+                unused_frames: UnusedSlotTracker::new(),
                 miss_tracker: MissTracker::new(),
             })
         }
@@ -196,20 +196,16 @@ impl D2DRenderer {
         self.measure_cache = MeasureCache::new();
         self.outline_bitmap = [const { None }; MeasureSlot::COUNT];
         self.hit_test_cache = [const { None }; MeasureSlot::COUNT];
-        self.unused_frames = [0; MeasureSlot::COUNT];
+        self.unused_frames = UnusedSlotTracker::new();
         self.miss_tracker = MissTracker::new();
     }
 
     pub fn prune_unused_slots(&mut self, used: [bool; MeasureSlot::COUNT]) {
-        const GRACE: u8 = 16;
-        for (slot, is_used) in MeasureSlot::ALL.into_iter().zip(used) {
-            if is_used {
-                self.unused_frames[slot as usize] = 0;
-                continue;
-            }
-            self.unused_frames[slot as usize] =
-                self.unused_frames[slot as usize].saturating_add(1);
-            if self.unused_frames[slot as usize] >= GRACE {
+        for (slot, to_prune) in MeasureSlot::ALL
+            .into_iter()
+            .zip(self.unused_frames.record(used))
+        {
+            if to_prune {
                 self.outline_bitmap[slot as usize] = None;
                 self.text_cache[slot as usize] = None;
                 self.hit_test_cache[slot as usize] = None;

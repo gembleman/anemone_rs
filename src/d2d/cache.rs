@@ -132,6 +132,36 @@ pub(super) struct MeasureCacheEntry {
     pub(super) height: f32,
 }
 
+pub(super) struct UnusedSlotTracker {
+    frames: [u8; MeasureSlot::COUNT],
+}
+
+impl UnusedSlotTracker {
+    pub(super) const GRACE: u8 = 16;
+
+    pub(super) fn new() -> Self {
+        Self {
+            frames: [0; MeasureSlot::COUNT],
+        }
+    }
+
+    pub(super) fn record(&mut self, used: [bool; MeasureSlot::COUNT]) -> [bool; MeasureSlot::COUNT] {
+        let mut to_prune = [false; MeasureSlot::COUNT];
+        for (slot, is_used) in MeasureSlot::ALL.into_iter().zip(used) {
+            if is_used {
+                self.frames[slot as usize] = 0;
+                continue;
+            }
+            self.frames[slot as usize] = self.frames[slot as usize].saturating_add(1);
+            if self.frames[slot as usize] >= Self::GRACE {
+                self.frames[slot as usize] = 0;
+                to_prune[slot as usize] = true;
+            }
+        }
+        to_prune
+    }
+}
+
 pub(super) struct MeasureCache {
     entries: [Option<MeasureCacheEntry>; MeasureSlot::COUNT],
 }
