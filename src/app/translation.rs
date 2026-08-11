@@ -159,6 +159,7 @@ impl App {
 
         if cache_enabled && let Some(cached) = self.services.translation_cache.get(&cache_key) {
             tracing::debug!("clipboard translation cache hit");
+            self.services.translation_ui.cancel(self.hwnd);
             self.model.runtime.pending_translation = None;
             self.model.runtime.original_text = text.to_string();
             self.model.runtime.translated_text = cached.clone();
