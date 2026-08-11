@@ -413,6 +413,11 @@ impl App {
             return Ok(());
         }
 
+        if self.model.runtime.resizing {
+            self.model.runtime.pending_resize = Some(size);
+            return Ok(());
+        }
+
         self.model.runtime.client_size = size;
 
         let resize_failed = if let Some(composition) = self.composition.as_mut() {

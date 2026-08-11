@@ -121,6 +121,8 @@ pub(super) enum AppCommand {
 
 pub(super) struct AppState {
     pub client_size: ClientSize,
+    pub resizing: bool,
+    pub pending_resize: Option<ClientSize>,
     pub original_text: String,
     pub translated_text: String,
     pub overlay_notice: Option<OverlayNotice>,
