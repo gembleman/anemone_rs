@@ -436,6 +436,7 @@ impl EffectiveOutlineStyle {
 pub(super) struct OutlineBitmap {
     pub(super) key: OutlineBitmapKey,
     pub(super) bitmap: ID2D1Bitmap,
+    pub(super) layout: IDWriteTextLayout,
     pub(super) width: f32,
     pub(super) height: f32,
     pub(super) pad_left: f32,

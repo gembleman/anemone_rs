@@ -331,14 +331,7 @@ impl D2DRenderer {
         if let Some(c) = &self.outline_bitmap[slot as usize]
             && key_ref.matches(&c.key)
         {
-            let layout = self.get_or_create_layout(
-                slot,
-                text,
-                style,
-                max_width,
-                super::MEASURE_MAX_HEIGHT,
-            )?;
-            return Ok((true, layout));
+            return Ok((true, c.layout.clone()));
         }
         let layout = self.get_or_create_layout(
             slot,
@@ -485,6 +478,7 @@ impl D2DRenderer {
             Ok(OutlineBitmap {
                 key,
                 bitmap,
+                layout: layout.clone(),
                 width: bm_w,
                 height: bm_h,
                 pad_left,
@@ -571,10 +565,6 @@ impl D2DRenderer {
             super::MEASURE_MAX_HEIGHT,
         )?;
         let text_len: u32 = text.encode_utf16().count() as u32;
-        if text_len == 0 {
-            self.hit_test_cache[slot as usize] = None;
-            return Ok(&[]);
-        }
 
         let metrics: Vec<DWRITE_HIT_TEST_METRICS> = unsafe {
             let mut needed: u32 = 0;
