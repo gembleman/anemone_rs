@@ -28,4 +28,11 @@ pub enum MeasureSlot {
 
 impl MeasureSlot {
     pub(crate) const COUNT: usize = 4;
+
+    pub(crate) const ALL: [MeasureSlot; Self::COUNT] = [
+        Self::Name,
+        Self::Original,
+        Self::Translation,
+        Self::Notice,
+    ];
 }

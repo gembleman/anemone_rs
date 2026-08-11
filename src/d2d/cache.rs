@@ -432,6 +432,12 @@ impl MissTracker {
         self.last_keys[slot as usize] = key;
     }
 
+    pub(super) fn reset(&mut self, slot: MeasureSlot) {
+        self.rings[slot as usize] = 0;
+        self.filled[slot as usize] = 0;
+        self.last_keys[slot as usize] = None;
+    }
+
     pub(super) fn resolve_threshold() -> u8 {
         std::env::var("ANEMONE_MISS_THRESHOLD")
             .ok()
