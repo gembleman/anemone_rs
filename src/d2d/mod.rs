@@ -18,6 +18,8 @@ pub struct TextBox {
     pub max_height: f32,
 }
 
+pub(crate) const MEASURE_MAX_HEIGHT: f32 = 1_000_000.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MeasureSlot {
     Name = 0,

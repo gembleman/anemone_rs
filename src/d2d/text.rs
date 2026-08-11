@@ -32,8 +32,8 @@ struct OutlineBitmapBounds {
 
 #[allow(clippy::too_many_arguments)]
 fn compute_outline_bitmap_bounds(
-    layout_width: f32,
-    layout_height: f32,
+    content_width: f32,
+    content_height: f32,
     overhang: DWRITE_OVERHANG_METRICS,
     outline_total: f32,
     shadow_dx: f32,
@@ -51,10 +51,10 @@ fn compute_outline_bitmap_bounds(
     let layout_origin_y = effect_top + overhang_top;
 
     OutlineBitmapBounds {
-        width: (layout_origin_x + layout_width.max(0.0) + overhang_right + effect_right)
+        width: (layout_origin_x + content_width.max(0.0) + overhang_right + effect_right)
             .ceil()
             .max(1.0),
-        height: (layout_origin_y + layout_height.max(0.0) + overhang_bottom + effect_bottom)
+        height: (layout_origin_y + content_height.max(0.0) + overhang_bottom + effect_bottom)
             .ceil()
             .max(1.0),
         layout_origin_x,
@@ -70,13 +70,17 @@ impl D2DRenderer {
         style: &TextRenderStyle,
         max_width: f32,
     ) -> Result<f32> {
-        const MEASURE_MAX_HEIGHT: f32 = 1_000_000.0;
         let key_ref = MeasureKeyRef::from_style(text, style, max_width);
         if let Some(height) = self.measure_cache.get(slot, &key_ref) {
             return Ok(height);
         }
-        let layout =
-            self.create_text_layout_uncached(text, style, max_width, MEASURE_MAX_HEIGHT)?;
+        let layout = self.get_or_create_layout(
+            slot,
+            text,
+            style,
+            max_width,
+            super::MEASURE_MAX_HEIGHT,
+        )?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
             layout.GetMetrics(&mut metrics)?;
@@ -105,8 +109,13 @@ impl D2DRenderer {
         let has_outline = effects.outline_total > 0;
 
         if !has_outline && !has_shadow {
-            let text_layout =
-                self.get_or_create_layout(slot, text, style, max_width, max_height)?;
+            let text_layout = self.get_or_create_layout(
+                slot,
+                text,
+                style,
+                max_width,
+                super::MEASURE_MAX_HEIGHT,
+            )?;
             unsafe {
                 let text_brush = self.get_or_create_brush(target, style.color)?;
                 target.DrawTextLayout(
@@ -140,7 +149,7 @@ impl D2DRenderer {
         }
 
         let (hit, text_layout) = match self
-            .ensure_outline_bitmap(slot, target, &key_ref, text, style, max_width, max_height)
+            .ensure_outline_bitmap(slot, target, &key_ref, text, style, max_width)
         {
             Ok(bitmap) => bitmap,
             Err(error) => {
@@ -216,14 +225,25 @@ impl D2DRenderer {
             x,
             y,
             max_width,
-            max_height,
+            max_height: _,
         } = bbox;
         let effects = EffectiveOutlineStyle::from_style(style);
         let outline_total = effects.outline_total;
         let has_shadow = effects.has_shadow;
 
-        let _ = self.get_or_create_outline_geometry(slot, text, style, max_width, max_height)?;
-        let text_layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
+        let _ = self.get_or_create_outline_geometry(
+            slot,
+            text,
+            style,
+            max_width,
+            super::MEASURE_MAX_HEIGHT,
+        )?;
+        let text_layout = self
+            .text_cache[slot as usize]
+            .as_ref()
+            .expect("layout cache populated by get_or_create_outline_geometry")
+            .layout
+            .clone();
 
         unsafe {
             if has_shadow {
@@ -307,15 +327,26 @@ impl D2DRenderer {
         text: &str,
         style: &TextRenderStyle,
         max_width: f32,
-        max_height: f32,
     ) -> Result<(bool, IDWriteTextLayout)> {
         if let Some(c) = &self.outline_bitmap[slot as usize]
             && key_ref.matches(&c.key)
         {
-            let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
+            let layout = self.get_or_create_layout(
+                slot,
+                text,
+                style,
+                max_width,
+                super::MEASURE_MAX_HEIGHT,
+            )?;
             return Ok((true, layout));
         }
-        let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
+        let layout = self.get_or_create_layout(
+            slot,
+            text,
+            style,
+            max_width,
+            super::MEASURE_MAX_HEIGHT,
+        )?;
         let owned_key = key_ref.to_owned_reusing_layout(
             &self
                 .text_cache[slot as usize]
@@ -349,8 +380,8 @@ impl D2DRenderer {
             layout.GetOverhangMetrics()?
         };
         let bounds = compute_outline_bitmap_bounds(
-            tm.layoutWidth,
-            tm.layoutHeight,
+            tm.width.max(tm.layoutWidth + overhang.right),
+            tm.height.max(tm.layoutHeight + overhang.bottom).min(max_height),
             overhang,
             outline_total,
             shadow_dx,
@@ -395,7 +426,7 @@ impl D2DRenderer {
                             text,
                             style,
                             max_width,
-                            max_height,
+                            super::MEASURE_MAX_HEIGHT,
                             sx,
                             sy,
                             outline_total as i32,
@@ -419,7 +450,7 @@ impl D2DRenderer {
                         text,
                         style,
                         max_width,
-                        max_height,
+                        super::MEASURE_MAX_HEIGHT,
                         origin_x,
                         origin_y,
                         outline_total as i32,
@@ -436,7 +467,7 @@ impl D2DRenderer {
                         text,
                         style,
                         max_width,
-                        max_height,
+                        super::MEASURE_MAX_HEIGHT,
                         origin_x,
                         origin_y,
                         effects.outline1_size,
@@ -509,10 +540,16 @@ impl D2DRenderer {
             x: origin_x,
             y: origin_y,
             max_width,
-            max_height,
+            max_height: _,
         } = bbox;
         let key_ref = HitTestKeyRef::from_style(
-            text, style, origin_x, origin_y, max_width, max_height, inflate,
+            text,
+            style,
+            origin_x,
+            origin_y,
+            max_width,
+            super::MEASURE_MAX_HEIGHT,
+            inflate,
         );
         if self
             .hit_test_cache[slot as usize]
@@ -526,7 +563,13 @@ impl D2DRenderer {
                 .rects);
         }
 
-        let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
+        let layout = self.get_or_create_layout(
+            slot,
+            text,
+            style,
+            max_width,
+            super::MEASURE_MAX_HEIGHT,
+        )?;
         let text_len: u32 = text.encode_utf16().count() as u32;
         if text_len == 0 {
             self.hit_test_cache[slot as usize] = None;

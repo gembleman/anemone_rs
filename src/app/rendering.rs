@@ -213,7 +213,6 @@ impl App {
             ),
         };
         let margin_x = cfg.text_margin_x;
-        let margin_y = cfg.text_margin_y;
 
         let composition = match self.composition.as_ref() {
             Some(c) => c,
@@ -292,9 +291,6 @@ impl App {
         let t = phase_record(PhaseField::Border, t);
 
         for block in &render_blocks {
-            let max_height = (client_height - block.top - margin_y as f32)
-                .max(1.0)
-                .min(block.height.max(1.0));
             if let Err(e) = renderer.draw_text(
                 ctx,
                 block.slot,
@@ -303,7 +299,7 @@ impl App {
                     x: margin_x as f32,
                     y: block.top,
                     max_width,
-                    max_height,
+                    max_height: client_height,
                 },
                 &block.style,
             ) {
@@ -343,9 +339,6 @@ impl App {
             && let Some(d2d) = self.d2d_renderer.as_mut()
         {
             for block in &render_blocks {
-                let max_height = (client_height - block.top - margin_y as f32)
-                    .max(1.0)
-                    .min(block.height.max(1.0));
                 let shadow_inflate = if block.style.shadow_enabled {
                     block
                         .style
@@ -369,7 +362,7 @@ impl App {
                         x: margin_x as f32,
                         y: block.top,
                         max_width,
-                        max_height,
+                        max_height: client_height,
                     },
                     inflate,
                 ) {

@@ -58,6 +58,15 @@ impl<'a> LayoutKeyRef<'a> {
             && self.font_face == &*key.font_face
     }
 
+    pub(super) fn matches_ignoring_max_height(&self, key: &TextLayoutKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.text_align == key.text_align
+            && self.max_width_bits == key.max_width_bits
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
     pub(super) fn to_owned(&self) -> TextLayoutKey {
         TextLayoutKey {
             text: Arc::from(self.text),
@@ -303,9 +312,9 @@ impl<'a> OutlineBitmapKeyRef<'a> {
                 font_style: self.font_style,
                 text_align: self.text_align,
                 max_width_bits: self.max_width_bits,
-                max_height_bits: self.max_height_bits,
+                max_height_bits: layout_key.max_height_bits,
             }
-            .matches(layout_key)
+            .matches_ignoring_max_height(layout_key)
         );
         OutlineBitmapKey {
             text: Arc::clone(&layout_key.text),
