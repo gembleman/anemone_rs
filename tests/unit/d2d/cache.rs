@@ -77,6 +77,75 @@ fn measure_key_tracks_text_font_and_width() {
 }
 
 #[test]
+fn measure_cache_warms_up_and_hits_multi_block_sequence() {
+    let base = style();
+    let mut cache = MeasureCache::new();
+    let block_a = MeasureKeyRef::from_style("이름", &base, 100.0).to_owned();
+    let block_b = MeasureKeyRef::from_style("대사", &base, 100.0).to_owned();
+
+    cache.insert(block_a.clone(), 30.0);
+    cache.insert(block_b.clone(), 20.0);
+    assert!(cache
+        .get(&MeasureKeyRef::from_style("이름", &base, 100.0))
+        .is_some());
+
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("이름", &base, 100.0)),
+        Some(30.0)
+    );
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("대사", &base, 100.0)),
+        Some(20.0)
+    );
+
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("이름", &base, 100.0)),
+        Some(30.0)
+    );
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("대사", &base, 100.0)),
+        Some(20.0)
+    );
+}
+
+#[test]
+fn measure_cache_fifo_evicts_oldest_slot_on_fourth_key() {
+    let base = style();
+    let mut cache = MeasureCache::new();
+    let keys: Vec<MeasureKey> = (0..4)
+        .map(|i| {
+            MeasureKeyRef::from_style(&format!("block{i}"), &base, 100.0)
+                .to_owned()
+        })
+        .collect();
+
+    for key in &keys[..3] {
+        cache.insert(key.clone(), 10.0);
+    }
+    cache.insert(keys[3].clone(), 40.0);
+
+    assert_eq!(cache.get(&MeasureKeyRef::from_style("block0", &base, 100.0)), None);
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("block1", &base, 100.0)),
+        Some(10.0)
+    );
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("block2", &base, 100.0)),
+        Some(10.0)
+    );
+    assert_eq!(
+        cache.get(&MeasureKeyRef::from_style("block3", &base, 100.0)),
+        Some(40.0)
+    );
+
+    for i in 1..4 {
+        assert!(cache
+            .get(&MeasureKeyRef::from_style(&format!("block{i}"), &base, 100.0))
+            .is_some());
+    }
+}
+
+#[test]
 fn inactive_effect_values_do_not_invalidate_bitmap_key() {
     let base = style();
     let key = OutlineBitmapKeyRef::from_style("text", &base, 100.0, 50.0).to_owned();

@@ -22,7 +22,7 @@ pub struct D2DRenderer {
     pub(super) brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
     pub(super) stroke_style: Option<ID2D1StrokeStyle>,
     pub(super) text_cache: Option<TextLayoutCache>,
-    pub(super) measure_cache: Option<MeasureCache>,
+    pub(super) measure_cache: MeasureCache,
     pub(super) outline_bitmap: Option<OutlineBitmap>,
     pub(super) hit_test_cache: Option<HitTestCache>,
     pub(super) miss_tracker: MissTracker,
@@ -55,7 +55,7 @@ impl D2DRenderer {
                 brush_cache: HashMap::new(),
                 stroke_style: Some(stroke_style),
                 text_cache: None,
-                measure_cache: None,
+                measure_cache: MeasureCache::new(),
                 outline_bitmap: None,
                 hit_test_cache: None,
                 miss_tracker: MissTracker::new(),
@@ -189,7 +189,7 @@ impl D2DRenderer {
     pub fn invalidate_device_caches(&mut self) {
         self.brush_cache.clear();
         self.text_cache = None;
-        self.measure_cache = None;
+        self.measure_cache = MeasureCache::new();
         self.outline_bitmap = None;
         self.hit_test_cache = None;
         self.miss_tracker = MissTracker::new();

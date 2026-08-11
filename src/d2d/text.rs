@@ -13,8 +13,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::{
     TextBox,
     cache::{
-        EffectiveOutlineStyle, HitTestCache, HitTestKeyRef, MeasureCache, MeasureKeyRef,
-        OutlineBitmap, OutlineBitmapKey, OutlineBitmapKeyRef,
+        EffectiveOutlineStyle, HitTestCache, HitTestKeyRef, MeasureKeyRef, OutlineBitmap,
+        OutlineBitmapKey, OutlineBitmapKeyRef,
     },
     color::argb_to_color_f,
     renderer::D2DRenderer,
@@ -70,10 +70,8 @@ impl D2DRenderer {
     ) -> Result<f32> {
         const MEASURE_MAX_HEIGHT: f32 = 1_000_000.0;
         let key_ref = MeasureKeyRef::from_style(text, style, max_width);
-        if let Some(c) = &self.measure_cache
-            && key_ref.matches(&c.key)
-        {
-            return Ok(c.height);
+        if let Some(height) = self.measure_cache.get(&key_ref) {
+            return Ok(height);
         }
         let layout =
             self.create_text_layout_uncached(text, style, max_width, MEASURE_MAX_HEIGHT)?;
@@ -82,10 +80,7 @@ impl D2DRenderer {
             layout.GetMetrics(&mut metrics)?;
         }
         let height = metrics.height.max(style.font_size.max(1) as f32);
-        self.measure_cache = Some(MeasureCache {
-            key: key_ref.to_owned(),
-            height,
-        });
+        self.measure_cache.insert(key_ref.to_owned(), height);
         Ok(height)
     }
 

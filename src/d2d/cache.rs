@@ -126,9 +126,36 @@ impl<'a> MeasureKeyRef<'a> {
     }
 }
 
-pub(super) struct MeasureCache {
+pub(super) struct MeasureCacheEntry {
     pub(super) key: MeasureKey,
     pub(super) height: f32,
+}
+
+pub(super) struct MeasureCache {
+    entries: [Option<MeasureCacheEntry>; 3],
+    next_replace: usize,
+}
+
+impl MeasureCache {
+    const CAPACITY: usize = 3;
+
+    pub(super) fn new() -> Self {
+        Self {
+            entries: [const { None }, const { None }, const { None }],
+            next_replace: 0,
+        }
+    }
+
+    pub(super) fn get(&self, key: &MeasureKeyRef<'_>) -> Option<f32> {
+        self.entries
+            .iter()
+            .find_map(|entry| entry.as_ref().filter(|e| key.matches(&e.key)).map(|e| e.height))
+    }
+
+    pub(super) fn insert(&mut self, key: MeasureKey, height: f32) {
+        self.entries[self.next_replace] = Some(MeasureCacheEntry { key, height });
+        self.next_replace = (self.next_replace + 1) % Self::CAPACITY;
+    }
 }
 
 pub(super) struct TextLayoutCache {
