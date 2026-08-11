@@ -1,6 +1,12 @@
 use super::{EzTransTranslator, Language, TranslationError, TranslationResult};
 use std::path::Path;
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Mutex, OnceLock, mpsc};
+
+static EZTRANS_INITIALIZATION_GATE: OnceLock<Mutex<()>> = OnceLock::new();
+
+pub(super) fn eztrans_initialization_gate() -> &'static Mutex<()> {
+    EZTRANS_INITIALIZATION_GATE.get_or_init(|| Mutex::new(()))
+}
 
 struct EzTransState {
     engine: Option<EzTransTranslator>,
@@ -26,6 +32,9 @@ impl EzTransState {
             self.loaded_paths = None;
             self.registered_dll_dir = None;
         }
+        let _gate = eztrans_initialization_gate()
+            .lock()
+            .map_err(|_| "EzTrans 초기화 잠금이 손상되었습니다".to_string())?;
         let directory = RegisteredDllDirectory::register(dll_path)?;
         let engine = EzTransTranslator::new(dll_path, dat_path)?;
         self.registered_dll_dir = Some(directory);
