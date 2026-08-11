@@ -9,8 +9,15 @@ use windows::core::{Error, Result};
 pub enum ClipboardUpdate {
     Unchanged,
     Text(String),
+    TooLong,
     Retry(Error),
     Failed(Error),
+}
+
+pub enum TextRead {
+    None,
+    Text(String),
+    TooLong,
 }
 
 pub(crate) struct ClipboardGuard;
@@ -109,7 +116,7 @@ impl ClipboardWatcher {
         self.watching
     }
 
-    pub fn on_clipboard_update(&mut self) -> ClipboardUpdate {
+    pub fn on_clipboard_update(&mut self, max_len: usize) -> ClipboardUpdate {
         let sequence = unsafe { GetClipboardSequenceNumber() };
         if sequence != 0 && sequence == self.last_sequence {
             return ClipboardUpdate::Unchanged;
@@ -118,12 +125,24 @@ impl ClipboardWatcher {
             self.pending_sequence = sequence;
             self.read_failures = 0;
         }
-        match self.get_text() {
-            Ok(text) => {
+        match self.get_text(max_len) {
+            Ok(TextRead::None) => {
                 self.last_sequence = sequence;
                 self.pending_sequence = 0;
                 self.read_failures = 0;
-                text.map_or(ClipboardUpdate::Unchanged, ClipboardUpdate::Text)
+                ClipboardUpdate::Unchanged
+            }
+            Ok(TextRead::Text(text)) => {
+                self.last_sequence = sequence;
+                self.pending_sequence = 0;
+                self.read_failures = 0;
+                ClipboardUpdate::Text(text)
+            }
+            Ok(TextRead::TooLong) => {
+                self.last_sequence = sequence;
+                self.pending_sequence = 0;
+                self.read_failures = 0;
+                ClipboardUpdate::TooLong
             }
             Err(error) => {
                 self.read_failures = self.read_failures.saturating_add(1);
@@ -139,14 +158,14 @@ impl ClipboardWatcher {
         }
     }
 
-    pub fn get_text(&self) -> Result<Option<String>> {
+    pub fn get_text(&self, max_len: usize) -> Result<TextRead> {
         unsafe {
             let _clipboard = ClipboardGuard::open(self.hwnd)?;
 
             let format = CF_UNICODETEXT.0 as u32;
             (|| {
                 if IsClipboardFormatAvailable(format).is_err() {
-                    return Ok(None);
+                    return Ok(TextRead::None);
                 }
 
                 let handle = GetClipboardData(format)?;
@@ -179,11 +198,16 @@ impl ClipboardWatcher {
                     len += 1;
                 }
 
+                if max_len > 0 && len > max_len * 2 {
+                    let _ = GlobalUnlock(hglobal);
+                    return Ok(TextRead::TooLong);
+                }
+
                 let slice = std::slice::from_raw_parts(ptr, len);
                 let text = String::from_utf16_lossy(slice);
 
                 let _ = GlobalUnlock(hglobal);
-                Ok(Some(text))
+                Ok(TextRead::Text(text))
             })()
         }
     }
