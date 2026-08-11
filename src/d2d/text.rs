@@ -13,8 +13,8 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::{
     TextBox,
     cache::{
-        EffectiveOutlineStyle, HitTestCache, HitTestKeyRef, OutlineBitmap, OutlineBitmapKey,
-        OutlineBitmapKeyRef,
+        EffectiveOutlineStyle, HitTestCache, HitTestKeyRef, MeasureCache, MeasureKeyRef,
+        OutlineBitmap, OutlineBitmapKey, OutlineBitmapKeyRef,
     },
     color::argb_to_color_f,
     renderer::D2DRenderer,
@@ -63,19 +63,30 @@ fn compute_outline_bitmap_bounds(
 
 impl D2DRenderer {
     pub fn measure_text_height(
-        &self,
+        &mut self,
         text: &str,
         style: &TextRenderStyle,
         max_width: f32,
     ) -> Result<f32> {
         const MEASURE_MAX_HEIGHT: f32 = 1_000_000.0;
+        let key_ref = MeasureKeyRef::from_style(text, style, max_width);
+        if let Some(c) = &self.measure_cache
+            && key_ref.matches(&c.key)
+        {
+            return Ok(c.height);
+        }
         let layout =
             self.create_text_layout_uncached(text, style, max_width, MEASURE_MAX_HEIGHT)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
             layout.GetMetrics(&mut metrics)?;
         }
-        Ok(metrics.height.max(style.font_size.max(1) as f32))
+        let height = metrics.height.max(style.font_size.max(1) as f32);
+        self.measure_cache = Some(MeasureCache {
+            key: key_ref.to_owned(),
+            height,
+        });
+        Ok(height)
     }
 
     pub fn draw_text(

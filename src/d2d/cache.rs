@@ -70,6 +70,67 @@ impl<'a> LayoutKeyRef<'a> {
     }
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub(super) struct MeasureKey {
+    pub(super) text: Arc<str>,
+    pub(super) font_face: Arc<str>,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) text_align: TextAlign,
+    pub(super) max_width_bits: u32,
+}
+
+pub(super) struct MeasureKeyRef<'a> {
+    pub(super) text: &'a str,
+    pub(super) font_face: &'a str,
+    pub(super) font_size: i32,
+    pub(super) font_style: u8,
+    pub(super) text_align: TextAlign,
+    pub(super) max_width_bits: u32,
+}
+
+impl<'a> MeasureKeyRef<'a> {
+    pub(super) fn from_style(
+        text: &'a str,
+        style: &'a TextRenderStyle,
+        max_width: f32,
+    ) -> Self {
+        Self {
+            text,
+            font_face: &style.font_face,
+            font_size: style.font_size,
+            font_style: style.font_style,
+            text_align: style.text_align,
+            max_width_bits: max_width.to_bits(),
+        }
+    }
+
+    pub(super) fn matches(&self, key: &MeasureKey) -> bool {
+        self.font_size == key.font_size
+            && self.font_style == key.font_style
+            && self.text_align == key.text_align
+            && self.max_width_bits == key.max_width_bits
+            && self.text == &*key.text
+            && self.font_face == &*key.font_face
+    }
+
+    pub(super) fn to_owned(&self) -> MeasureKey {
+        MeasureKey {
+            text: Arc::from(self.text),
+            font_face: Arc::from(self.font_face),
+            font_size: self.font_size,
+            font_style: self.font_style,
+            text_align: self.text_align,
+            max_width_bits: self.max_width_bits,
+        }
+    }
+}
+
+pub(super) struct MeasureCache {
+    pub(super) key: MeasureKey,
+    pub(super) height: f32,
+}
+
 pub(super) struct TextLayoutCache {
     pub(super) key: TextLayoutKey,
     pub(super) layout: IDWriteTextLayout,
