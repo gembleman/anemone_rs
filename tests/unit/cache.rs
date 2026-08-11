@@ -234,8 +234,9 @@ fn prune_ttl_boundary_is_inclusive_of_cutoff() {
     let just_expired = sample_key("just_expired");
     store.put(&just_expired, "v");
 
+    let now = TranslationCacheStore::now_secs();
     let raw = rusqlite::Connection::open(&path).unwrap();
-    let cutoff = TranslationCacheStore::now_secs() - super::CACHE_TTL_SECS;
+    let cutoff = now - super::CACHE_TTL_SECS;
     raw.execute(
         "UPDATE translation_cache SET updated_at = ?1 WHERE original = 'at_cutoff'",
         [cutoff],
@@ -247,7 +248,7 @@ fn prune_ttl_boundary_is_inclusive_of_cutoff() {
     )
     .unwrap();
 
-    store.prune();
+    store.prune_at(now);
 
     assert!(
         store.get(&at_cutoff).is_some(),

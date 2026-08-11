@@ -59,11 +59,15 @@ impl TranslationCacheStore {
     }
 
     fn prune(&self) {
+        self.prune_at(Self::now_secs());
+    }
+
+    fn prune_at(&self, now: i64) {
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
         let conn = conn.borrow();
-        let cutoff = Self::now_secs() - CACHE_TTL_SECS;
+        let cutoff = now - CACHE_TTL_SECS;
         match conn.execute("DELETE FROM translation_cache WHERE updated_at < ?1", [cutoff]) {
             Ok(removed) if removed > 0 => {
                 tracing::debug!(removed, "translation cache TTL prune");
