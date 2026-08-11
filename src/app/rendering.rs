@@ -383,6 +383,14 @@ impl App {
         #[cfg(feature = "benchmark")]
         let _ = phase_record(PhaseField::HitRegion, t);
 
+        let mut used_slots = [false; MeasureSlot::COUNT];
+        for block in &render_blocks {
+            used_slots[block.slot as usize] = true;
+        }
+        if let Some(renderer) = self.d2d_renderer.as_mut() {
+            renderer.prune_unused_slots(used_slots);
+        }
+
         Ok(())
     }
 

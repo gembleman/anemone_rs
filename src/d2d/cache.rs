@@ -404,8 +404,8 @@ pub(super) struct OutlineBitmap {
 }
 
 pub(super) struct MissTracker {
-    pub(super) ring: u16,
-    pub(super) filled: u8,
+    rings: [u16; MeasureSlot::COUNT],
+    filled: [u8; MeasureSlot::COUNT],
     pub(super) threshold: u8,
     last_keys: [Option<OutlineBitmapKey>; MeasureSlot::COUNT],
 }
@@ -417,8 +417,8 @@ impl MissTracker {
 
     pub(super) fn new() -> Self {
         Self {
-            ring: 0,
-            filled: 0,
+            rings: [0; MeasureSlot::COUNT],
+            filled: [0; MeasureSlot::COUNT],
             threshold: Self::resolve_threshold(),
             last_keys: [const { None }; MeasureSlot::COUNT],
         }
@@ -440,15 +440,18 @@ impl MissTracker {
             .unwrap_or(Self::DEFAULT_THRESHOLD)
     }
 
-    pub(super) fn record(&mut self, miss: bool) {
-        self.ring = ((self.ring << 1) & Self::RING_MASK) | (miss as u16);
-        if self.filled < Self::WINDOW {
-            self.filled += 1;
+    pub(super) fn record(&mut self, slot: MeasureSlot, miss: bool) {
+        let ring = &mut self.rings[slot as usize];
+        *ring = ((*ring << 1) & Self::RING_MASK) | (miss as u16);
+        let filled = &mut self.filled[slot as usize];
+        if *filled < Self::WINDOW {
+            *filled += 1;
         }
     }
 
-    pub(super) fn is_overloaded(&self) -> bool {
-        self.filled >= Self::WINDOW && self.ring.count_ones() as u8 >= self.threshold
+    pub(super) fn is_overloaded(&self, slot: MeasureSlot) -> bool {
+        self.filled[slot as usize] >= Self::WINDOW
+            && self.rings[slot as usize].count_ones() as u8 >= self.threshold
     }
 }
 

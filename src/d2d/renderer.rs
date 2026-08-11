@@ -23,7 +23,7 @@ pub struct D2DRenderer {
     pub(super) stroke_style: Option<ID2D1StrokeStyle>,
     pub(super) text_cache: [Option<TextLayoutCache>; MeasureSlot::COUNT],
     pub(super) outline_bitmap: [Option<OutlineBitmap>; MeasureSlot::COUNT],
-    pub(super) hit_test_cache: Option<HitTestCache>,
+    pub(super) hit_test_cache: [Option<HitTestCache>; MeasureSlot::COUNT],
     pub(super) miss_tracker: MissTracker,
     pub(super) measure_cache: MeasureCache,
 }
@@ -57,7 +57,7 @@ impl D2DRenderer {
                 text_cache: [const { None }; MeasureSlot::COUNT],
                 measure_cache: MeasureCache::new(),
                 outline_bitmap: [const { None }; MeasureSlot::COUNT],
-                hit_test_cache: None,
+                hit_test_cache: [const { None }; MeasureSlot::COUNT],
                 miss_tracker: MissTracker::new(),
             })
         }
@@ -193,8 +193,18 @@ impl D2DRenderer {
         self.text_cache = [const { None }; MeasureSlot::COUNT];
         self.measure_cache = MeasureCache::new();
         self.outline_bitmap = [const { None }; MeasureSlot::COUNT];
-        self.hit_test_cache = None;
+        self.hit_test_cache = [const { None }; MeasureSlot::COUNT];
         self.miss_tracker = MissTracker::new();
+    }
+
+    pub fn prune_unused_slots(&mut self, used: [bool; MeasureSlot::COUNT]) {
+        for (index, is_used) in used.into_iter().enumerate() {
+            if !is_used {
+                self.outline_bitmap[index] = None;
+                self.text_cache[index] = None;
+                self.hit_test_cache[index] = None;
+            }
+        }
     }
 
     pub fn configure_frame(&mut self, target: &ID2D1RenderTarget) {
