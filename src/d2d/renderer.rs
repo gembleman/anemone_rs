@@ -10,7 +10,7 @@ use windows::{
 use windows_numerics::Matrix3x2;
 
 use super::{
-    cache::*,
+    MeasureSlot, cache::*,
     color::{argb_to_color_f, font_style_to_dwrite, text_align_to_dwrite},
     outline_text_renderer::OutlineTextRenderer,
     style::TextRenderStyle,
@@ -21,11 +21,11 @@ pub struct D2DRenderer {
     pub(super) dwrite_factory: IDWriteFactory,
     pub(super) brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
     pub(super) stroke_style: Option<ID2D1StrokeStyle>,
-    pub(super) text_cache: Option<TextLayoutCache>,
-    pub(super) measure_cache: MeasureCache,
-    pub(super) outline_bitmap: Option<OutlineBitmap>,
+    pub(super) text_cache: [Option<TextLayoutCache>; MeasureSlot::COUNT],
+    pub(super) outline_bitmap: [Option<OutlineBitmap>; MeasureSlot::COUNT],
     pub(super) hit_test_cache: Option<HitTestCache>,
     pub(super) miss_tracker: MissTracker,
+    pub(super) measure_cache: MeasureCache,
 }
 
 impl D2DRenderer {
@@ -54,9 +54,9 @@ impl D2DRenderer {
                 dwrite_factory,
                 brush_cache: HashMap::new(),
                 stroke_style: Some(stroke_style),
-                text_cache: None,
+                text_cache: [const { None }; MeasureSlot::COUNT],
                 measure_cache: MeasureCache::new(),
-                outline_bitmap: None,
+                outline_bitmap: [const { None }; MeasureSlot::COUNT],
                 hit_test_cache: None,
                 miss_tracker: MissTracker::new(),
             })
@@ -90,19 +90,20 @@ impl D2DRenderer {
 
     pub(super) fn get_or_create_layout(
         &mut self,
+        slot: MeasureSlot,
         text: &str,
         style: &TextRenderStyle,
         max_width: f32,
         max_height: f32,
     ) -> Result<IDWriteTextLayout> {
         let key_ref = LayoutKeyRef::from_style(text, style, max_width, max_height);
-        if let Some(c) = &self.text_cache
+        if let Some(c) = &self.text_cache[slot as usize]
             && key_ref.matches(&c.key)
         {
             return Ok(c.layout.clone());
         }
         let layout = self.create_text_layout_uncached(text, style, max_width, max_height)?;
-        self.text_cache = Some(TextLayoutCache {
+        self.text_cache[slot as usize] = Some(TextLayoutCache {
             key: key_ref.to_owned(),
             layout: layout.clone(),
             outline: None,
@@ -112,14 +113,15 @@ impl D2DRenderer {
 
     pub(super) fn get_or_create_outline_geometry(
         &mut self,
+        slot: MeasureSlot,
         text: &str,
         style: &TextRenderStyle,
         max_width: f32,
         max_height: f32,
     ) -> Result<ID2D1PathGeometry> {
-        let _ = self.get_or_create_layout(text, style, max_width, max_height)?;
+        let _ = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
 
-        if let Some(c) = &self.text_cache
+        if let Some(c) = &self.text_cache[slot as usize]
             && let Some(g) = &c.outline
         {
             return Ok(g.clone());
@@ -131,7 +133,7 @@ impl D2DRenderer {
             let renderer: IDWriteTextRenderer =
                 OutlineTextRenderer::new(self.d2d_factory.clone(), sink.clone()).into();
             let layout = self
-                .text_cache
+                .text_cache[slot as usize]
                 .as_ref()
                 .expect("text_cache populated by get_or_create_layout")
                 .layout
@@ -141,7 +143,7 @@ impl D2DRenderer {
             geom
         };
 
-        if let Some(c) = self.text_cache.as_mut() {
+        if let Some(c) = self.text_cache[slot as usize].as_mut() {
             c.outline = Some(path_geometry.clone());
         }
         Ok(path_geometry)
@@ -188,9 +190,9 @@ impl D2DRenderer {
 
     pub fn invalidate_device_caches(&mut self) {
         self.brush_cache.clear();
-        self.text_cache = None;
+        self.text_cache = [const { None }; MeasureSlot::COUNT];
         self.measure_cache = MeasureCache::new();
-        self.outline_bitmap = None;
+        self.outline_bitmap = [const { None }; MeasureSlot::COUNT];
         self.hit_test_cache = None;
         self.miss_tracker = MissTracker::new();
     }

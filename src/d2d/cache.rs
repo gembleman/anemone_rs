@@ -407,7 +407,7 @@ pub(super) struct MissTracker {
     pub(super) ring: u16,
     pub(super) filled: u8,
     pub(super) threshold: u8,
-    pub(super) last_key: Option<OutlineBitmapKey>,
+    last_keys: [Option<OutlineBitmapKey>; MeasureSlot::COUNT],
 }
 
 impl MissTracker {
@@ -420,8 +420,16 @@ impl MissTracker {
             ring: 0,
             filled: 0,
             threshold: Self::resolve_threshold(),
-            last_key: None,
+            last_keys: [const { None }; MeasureSlot::COUNT],
         }
+    }
+
+    pub(super) fn last_key(&self, slot: MeasureSlot) -> Option<&OutlineBitmapKey> {
+        self.last_keys[slot as usize].as_ref()
+    }
+
+    pub(super) fn set_last_key(&mut self, slot: MeasureSlot, key: Option<OutlineBitmapKey>) {
+        self.last_keys[slot as usize] = key;
     }
 
     pub(super) fn resolve_threshold() -> u8 {

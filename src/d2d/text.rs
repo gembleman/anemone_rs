@@ -89,6 +89,7 @@ impl D2DRenderer {
     pub fn draw_text(
         &mut self,
         target: &ID2D1RenderTarget,
+        slot: MeasureSlot,
         text: &str,
         bbox: TextBox,
         style: &TextRenderStyle,
@@ -104,7 +105,8 @@ impl D2DRenderer {
         let has_outline = effects.outline_total > 0;
 
         if !has_outline && !has_shadow {
-            let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+            let text_layout =
+                self.get_or_create_layout(slot, text, style, max_width, max_height)?;
             unsafe {
                 let text_brush = self.get_or_create_brush(target, style.color)?;
                 target.DrawTextLayout(
@@ -120,38 +122,39 @@ impl D2DRenderer {
         let key_ref = OutlineBitmapKeyRef::from_style(text, style, max_width, max_height);
 
         if self.miss_tracker.is_overloaded() {
-            self.outline_bitmap = None;
+            self.outline_bitmap[slot as usize] = None;
             let hit = self
                 .miss_tracker
-                .last_key
-                .as_ref()
+                .last_key(slot)
                 .is_some_and(|k| key_ref.matches(k));
             self.miss_tracker.record(!hit);
-            let result = self.draw_text_direct(target, text, bbox, style);
+            let result = self.draw_text_direct(target, slot, text, bbox, style);
             if !hit
                 && result.is_ok()
-                && let Some(layout) = self.text_cache.as_ref()
+                && let Some(layout) = self.text_cache[slot as usize].as_ref()
             {
-                self.miss_tracker.last_key = Some(key_ref.to_owned_reusing_layout(&layout.key));
+                self.miss_tracker
+                    .set_last_key(slot, Some(key_ref.to_owned_reusing_layout(&layout.key)));
             }
             return result;
         }
 
         let (hit, text_layout) = match self
-            .ensure_outline_bitmap(target, &key_ref, text, style, max_width, max_height)
+            .ensure_outline_bitmap(slot, target, &key_ref, text, style, max_width, max_height)
         {
             Ok(bitmap) => bitmap,
             Err(error) => {
                 tracing::warn!(
                     "outline bitmap build failed ({error}); falling back to direct rendering"
                 );
-                self.outline_bitmap = None;
+                self.outline_bitmap[slot as usize] = None;
                 self.miss_tracker.record(true);
-                let result = self.draw_text_direct(target, text, bbox, style);
+                let result = self.draw_text_direct(target, slot, text, bbox, style);
                 if result.is_ok()
-                    && let Some(layout) = self.text_cache.as_ref()
+                    && let Some(layout) = self.text_cache[slot as usize].as_ref()
                 {
-                    self.miss_tracker.last_key = Some(key_ref.to_owned_reusing_layout(&layout.key));
+                    self.miss_tracker
+                        .set_last_key(slot, Some(key_ref.to_owned_reusing_layout(&layout.key)));
                 }
                 return result;
             }
@@ -159,18 +162,19 @@ impl D2DRenderer {
         self.miss_tracker.record(!hit);
         let need_update_last = self
             .miss_tracker
-            .last_key
-            .as_ref()
+            .last_key(slot)
             .is_none_or(|k| !key_ref.matches(k));
         if need_update_last {
-            self.miss_tracker.last_key = self
-                .outline_bitmap
-                .as_ref()
-                .map(|bitmap| bitmap.key.clone());
+            self.miss_tracker.set_last_key(
+                slot,
+                self.outline_bitmap[slot as usize]
+                    .as_ref()
+                    .map(|bitmap| bitmap.key.clone()),
+            );
         }
 
         unsafe {
-            if let Some(bm) = &self.outline_bitmap {
+            if let Some(bm) = &self.outline_bitmap[slot as usize] {
                 let dest_left = x - bm.pad_left;
                 let dest_top = y - bm.pad_top;
                 let dest = D2D_RECT_F {
@@ -203,6 +207,7 @@ impl D2DRenderer {
     fn draw_text_direct(
         &mut self,
         target: &ID2D1RenderTarget,
+        slot: MeasureSlot,
         text: &str,
         bbox: TextBox,
         style: &TextRenderStyle,
@@ -217,8 +222,8 @@ impl D2DRenderer {
         let outline_total = effects.outline_total;
         let has_shadow = effects.has_shadow;
 
-        let _ = self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
-        let text_layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+        let _ = self.get_or_create_outline_geometry(slot, text, style, max_width, max_height)?;
+        let text_layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
 
         unsafe {
             if has_shadow {
@@ -226,7 +231,7 @@ impl D2DRenderer {
                 let sy = y + effects.shadow_offset_y as f32;
                 let shadow_brush = self.get_or_create_brush(target, effects.shadow_color)?;
                 if outline_total > 0 {
-                    self.stroke_fill_outline_at(target, sx, sy, outline_total, &shadow_brush);
+                    self.stroke_fill_outline_at(slot, target, sx, sy, outline_total, &shadow_brush);
                 }
                 target.DrawTextLayout(
                     Vector2::new(sx, sy),
@@ -238,12 +243,12 @@ impl D2DRenderer {
 
             if effects.outline2_size > 0 && outline_total > 0 {
                 let brush = self.get_or_create_brush(target, effects.outline2_color)?;
-                self.stroke_fill_outline_at(target, x, y, outline_total, &brush);
+                self.stroke_fill_outline_at(slot, target, x, y, outline_total, &brush);
             }
 
             if effects.outline1_size > 0 {
                 let brush = self.get_or_create_brush(target, effects.outline1_color)?;
-                self.stroke_fill_outline_at(target, x, y, effects.outline1_size, &brush);
+                self.stroke_fill_outline_at(slot, target, x, y, effects.outline1_size, &brush);
             }
 
             let text_brush = self.get_or_create_brush(target, style.color)?;
@@ -260,6 +265,7 @@ impl D2DRenderer {
 
     fn stroke_fill_outline_at(
         &mut self,
+        slot: MeasureSlot,
         target: &ID2D1RenderTarget,
         x: f32,
         y: f32,
@@ -267,7 +273,7 @@ impl D2DRenderer {
         brush: &ID2D1SolidColorBrush,
     ) {
         let Some(geometry) = self
-            .text_cache
+            .text_cache[slot as usize]
             .as_ref()
             .and_then(|c| c.outline.as_ref())
             .cloned()
@@ -292,8 +298,10 @@ impl D2DRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ensure_outline_bitmap(
         &mut self,
+        slot: MeasureSlot,
         target: &ID2D1RenderTarget,
         key_ref: &OutlineBitmapKeyRef<'_>,
         text: &str,
@@ -301,27 +309,28 @@ impl D2DRenderer {
         max_width: f32,
         max_height: f32,
     ) -> Result<(bool, IDWriteTextLayout)> {
-        if let Some(c) = &self.outline_bitmap
+        if let Some(c) = &self.outline_bitmap[slot as usize]
             && key_ref.matches(&c.key)
         {
-            let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+            let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
             return Ok((true, layout));
         }
-        let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+        let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
         let owned_key = key_ref.to_owned_reusing_layout(
             &self
-                .text_cache
+                .text_cache[slot as usize]
                 .as_ref()
                 .expect("layout cache populated by get_or_create_layout")
                 .key,
         );
-        let bm = self.build_outline_bitmap(target, style, owned_key, &layout)?;
-        self.outline_bitmap = Some(bm);
+        let bm = self.build_outline_bitmap(slot, target, style, owned_key, &layout)?;
+        self.outline_bitmap[slot as usize] = Some(bm);
         Ok((false, layout))
     }
 
     fn build_outline_bitmap(
         &mut self,
+        slot: MeasureSlot,
         target: &ID2D1RenderTarget,
         style: &TextRenderStyle,
         key: OutlineBitmapKey,
@@ -381,6 +390,7 @@ impl D2DRenderer {
 
                     if outline_total > 0.0 {
                         self.draw_outline_only(
+                            slot,
                             inner_rt,
                             text,
                             style,
@@ -404,6 +414,7 @@ impl D2DRenderer {
                     let brush = inner_rt
                         .CreateSolidColorBrush(&argb_to_color_f(effects.outline2_color), None)?;
                     self.draw_outline_only(
+                        slot,
                         inner_rt,
                         text,
                         style,
@@ -420,6 +431,7 @@ impl D2DRenderer {
                     let brush = inner_rt
                         .CreateSolidColorBrush(&argb_to_color_f(effects.outline1_color), None)?;
                     self.draw_outline_only(
+                        slot,
                         inner_rt,
                         text,
                         style,
@@ -453,6 +465,7 @@ impl D2DRenderer {
     #[allow(clippy::too_many_arguments)]
     fn draw_outline_only(
         &mut self,
+        slot: MeasureSlot,
         target: &ID2D1RenderTarget,
         text: &str,
         style: &TextRenderStyle,
@@ -464,7 +477,7 @@ impl D2DRenderer {
         brush: &ID2D1SolidColorBrush,
     ) -> Result<()> {
         let path_geometry =
-            self.get_or_create_outline_geometry(text, style, max_width, max_height)?;
+            self.get_or_create_outline_geometry(slot, text, style, max_width, max_height)?;
         unsafe {
             target.SetTransform(&Matrix3x2::translation(x, y));
             target.DrawGeometry(
@@ -481,6 +494,7 @@ impl D2DRenderer {
 
     pub fn compute_text_line_rects(
         &mut self,
+        slot: MeasureSlot,
         text: &str,
         style: &TextRenderStyle,
         bbox: TextBox,
@@ -512,7 +526,7 @@ impl D2DRenderer {
                 .rects);
         }
 
-        let layout = self.get_or_create_layout(text, style, max_width, max_height)?;
+        let layout = self.get_or_create_layout(slot, text, style, max_width, max_height)?;
         let text_len: u32 = text.encode_utf16().count() as u32;
         if text_len == 0 {
             self.hit_test_cache = None;
@@ -557,7 +571,7 @@ impl D2DRenderer {
             .collect();
         let key = key_ref.to_owned_reusing_layout(
             &self
-                .text_cache
+                .text_cache[slot as usize]
                 .as_ref()
                 .expect("layout cache populated by get_or_create_layout")
                 .key,
