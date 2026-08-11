@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::d2d::MeasureSlot;
+
 fn style() -> TextRenderStyle {
     TextRenderStyle {
         font_size: 22,
@@ -83,66 +85,135 @@ fn measure_cache_warms_up_and_hits_multi_block_sequence() {
     let block_a = MeasureKeyRef::from_style("이름", &base, 100.0).to_owned();
     let block_b = MeasureKeyRef::from_style("대사", &base, 100.0).to_owned();
 
-    cache.insert(block_a.clone(), 30.0);
-    cache.insert(block_b.clone(), 20.0);
+    cache.insert(MeasureSlot::Name, block_a.clone(), 30.0);
+    cache.insert(MeasureSlot::Translation, block_b.clone(), 20.0);
     assert!(cache
-        .get(&MeasureKeyRef::from_style("이름", &base, 100.0))
+        .get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0))
         .is_some());
 
     assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("이름", &base, 100.0)),
+        cache.get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0)),
         Some(30.0)
     );
     assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("대사", &base, 100.0)),
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("대사", &base, 100.0)),
         Some(20.0)
     );
 
     assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("이름", &base, 100.0)),
+        cache.get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0)),
         Some(30.0)
     );
     assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("대사", &base, 100.0)),
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("대사", &base, 100.0)),
         Some(20.0)
     );
 }
 
 #[test]
-fn measure_cache_fifo_evicts_oldest_slot_on_fourth_key() {
+fn measure_cache_slots_are_independent_by_text_type() {
     let base = style();
     let mut cache = MeasureCache::new();
-    let keys: Vec<MeasureKey> = (0..4)
-        .map(|i| {
-            MeasureKeyRef::from_style(&format!("block{i}"), &base, 100.0)
-                .to_owned()
-        })
-        .collect();
-
-    for key in &keys[..3] {
-        cache.insert(key.clone(), 10.0);
-    }
-    cache.insert(keys[3].clone(), 40.0);
-
-    assert_eq!(cache.get(&MeasureKeyRef::from_style("block0", &base, 100.0)), None);
-    assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("block1", &base, 100.0)),
-        Some(10.0)
+    cache.insert(
+        MeasureSlot::Name,
+        MeasureKeyRef::from_style("이름", &base, 100.0).to_owned(),
+        30.0,
     );
-    assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("block2", &base, 100.0)),
-        Some(10.0)
-    );
-    assert_eq!(
-        cache.get(&MeasureKeyRef::from_style("block3", &base, 100.0)),
-        Some(40.0)
+    cache.insert(
+        MeasureSlot::Translation,
+        MeasureKeyRef::from_style("대사", &base, 100.0).to_owned(),
+        20.0,
     );
 
-    for i in 1..4 {
-        assert!(cache
-            .get(&MeasureKeyRef::from_style(&format!("block{i}"), &base, 100.0))
-            .is_some());
-    }
+    assert_eq!(
+        cache.get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0)),
+        Some(30.0)
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("대사", &base, 100.0)),
+        Some(20.0)
+    );
+
+    cache.insert(
+        MeasureSlot::Translation,
+        MeasureKeyRef::from_style("새 대사", &base, 100.0).to_owned(),
+        25.0,
+    );
+    assert_eq!(
+        cache.get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0)),
+        Some(30.0)
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("새 대사", &base, 100.0)),
+        Some(25.0)
+    );
+}
+
+#[test]
+fn measure_cache_same_slot_replaces_on_key_change() {
+    let base = style();
+    let mut cache = MeasureCache::new();
+    cache.insert(
+        MeasureSlot::Name,
+        MeasureKeyRef::from_style("이름", &base, 100.0).to_owned(),
+        30.0,
+    );
+    cache.insert(
+        MeasureSlot::Translation,
+        MeasureKeyRef::from_style("대사", &base, 100.0).to_owned(),
+        20.0,
+    );
+
+    cache.insert(
+        MeasureSlot::Name,
+        MeasureKeyRef::from_style("다른 이름", &base, 100.0).to_owned(),
+        35.0,
+    );
+    assert_eq!(
+        cache.get(MeasureSlot::Name, &MeasureKeyRef::from_style("이름", &base, 100.0)),
+        None
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Name, &MeasureKeyRef::from_style("다른 이름", &base, 100.0)),
+        Some(35.0)
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("대사", &base, 100.0)),
+        Some(20.0)
+    );
+}
+
+#[test]
+fn measure_cache_notice_slot_does_not_evict_translation() {
+    let base = style();
+    let mut cache = MeasureCache::new();
+    cache.insert(
+        MeasureSlot::Translation,
+        MeasureKeyRef::from_style("대사", &base, 100.0).to_owned(),
+        20.0,
+    );
+
+    cache.insert(
+        MeasureSlot::Notice,
+        MeasureKeyRef::from_style("업데이트 확인 중...", &base, 100.0).to_owned(),
+        15.0,
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Translation, &MeasureKeyRef::from_style("대사", &base, 100.0)),
+        Some(20.0)
+    );
+    assert_eq!(
+        cache
+            .get(MeasureSlot::Notice, &MeasureKeyRef::from_style("업데이트 확인 중...", &base, 100.0)),
+        Some(15.0)
+    );
 }
 
 #[test]

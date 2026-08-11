@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::config::TextAlign;
 
+use super::MeasureSlot;
 use super::style::TextRenderStyle;
 use windows::Win32::{
     Foundation::RECT,
@@ -132,29 +133,25 @@ pub(super) struct MeasureCacheEntry {
 }
 
 pub(super) struct MeasureCache {
-    entries: [Option<MeasureCacheEntry>; 3],
-    next_replace: usize,
+    entries: [Option<MeasureCacheEntry>; MeasureSlot::COUNT],
 }
 
 impl MeasureCache {
-    const CAPACITY: usize = 3;
-
     pub(super) fn new() -> Self {
         Self {
-            entries: [const { None }, const { None }, const { None }],
-            next_replace: 0,
+            entries: [const { None }; MeasureSlot::COUNT],
         }
     }
 
-    pub(super) fn get(&self, key: &MeasureKeyRef<'_>) -> Option<f32> {
-        self.entries
-            .iter()
-            .find_map(|entry| entry.as_ref().filter(|e| key.matches(&e.key)).map(|e| e.height))
+    pub(super) fn get(&self, slot: MeasureSlot, key: &MeasureKeyRef<'_>) -> Option<f32> {
+        self.entries[slot as usize]
+            .as_ref()
+            .filter(|entry| key.matches(&entry.key))
+            .map(|entry| entry.height)
     }
 
-    pub(super) fn insert(&mut self, key: MeasureKey, height: f32) {
-        self.entries[self.next_replace] = Some(MeasureCacheEntry { key, height });
-        self.next_replace = (self.next_replace + 1) % Self::CAPACITY;
+    pub(super) fn insert(&mut self, slot: MeasureSlot, key: MeasureKey, height: f32) {
+        self.entries[slot as usize] = Some(MeasureCacheEntry { key, height });
     }
 }
 

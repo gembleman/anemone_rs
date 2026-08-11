@@ -17,3 +17,15 @@ pub struct TextBox {
     pub max_width: f32,
     pub max_height: f32,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MeasureSlot {
+    Name = 0,
+    Original = 1,
+    Translation = 2,
+    Notice = 3,
+}
+
+impl MeasureSlot {
+    pub(crate) const COUNT: usize = 4;
+}
