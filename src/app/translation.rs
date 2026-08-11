@@ -5,11 +5,15 @@ use super::{App, state};
 use crate::clipboard::ClipboardUpdate;
 use crate::translation::TranslationEngine;
 
+const PAID_ENGINE_DEBOUNCE_MS: u32 = 150;
+
 fn debounce_delay_ms(engine: TranslationEngine, configured_ms: u32) -> u32 {
-    if engine == TranslationEngine::Llm {
-        configured_ms
-    } else {
-        0
+    match engine {
+        TranslationEngine::Llm => configured_ms,
+        TranslationEngine::Google | TranslationEngine::DeepL | TranslationEngine::Papago => {
+            PAID_ENGINE_DEBOUNCE_MS
+        }
+        TranslationEngine::EzTrans | TranslationEngine::Custom => 0,
     }
 }
 
