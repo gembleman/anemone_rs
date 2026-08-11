@@ -31,6 +31,8 @@ impl TranslationCacheStore {
         let conn = Connection::open(path).map_err(CacheError::Open)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(CacheError::Query)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")
+            .map_err(CacheError::Query)?;
         conn.execute(
             "CREATE TABLE IF NOT EXISTS translation_cache (
                 engine_id TEXT NOT NULL,
