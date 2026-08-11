@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::config::{EzTransPostprocessEntry, TranslationConfig};
 use crate::translation::custom::CustomApiCallParams;
@@ -65,11 +65,21 @@ impl PreparedEngineKind {
 }
 
 #[derive(Clone)]
-pub struct PreparedEngine(Arc<PreparedEngineKind>);
+pub struct PreparedEngine {
+    kind: Arc<PreparedEngineKind>,
+    cache_engine_id: OnceLock<String>,
+}
 
 impl PreparedEngine {
+    fn new(kind: PreparedEngineKind) -> Self {
+        Self {
+            kind: Arc::new(kind),
+            cache_engine_id: OnceLock::new(),
+        }
+    }
+
     pub fn engine(&self) -> TranslationEngine {
-        self.0.engine()
+        self.kind.engine()
     }
 
     pub fn display_name(&self) -> &'static str {
@@ -81,26 +91,32 @@ impl PreparedEngine {
     }
 
     pub fn is_blocking(&self) -> bool {
-        matches!(self.0.as_ref(), PreparedEngineKind::EzTrans { .. })
+        matches!(self.kind.as_ref(), PreparedEngineKind::EzTrans { .. })
     }
 
     pub fn supports_batch(&self) -> bool {
-        matches!(self.0.as_ref(), PreparedEngineKind::EzTrans { .. })
+        matches!(self.kind.as_ref(), PreparedEngineKind::EzTrans { .. })
     }
 
     pub(crate) fn kind(&self) -> &PreparedEngineKind {
-        self.0.as_ref()
+        self.kind.as_ref()
     }
 
     pub(crate) fn eztrans_process(&self) -> Option<&EzTransProcessConfig> {
-        match self.0.as_ref() {
+        match self.kind.as_ref() {
             PreparedEngineKind::EzTrans { process, .. } => Some(process),
             _ => None,
         }
     }
 
     pub fn cache_engine_id(&self) -> String {
-        match self.0.as_ref() {
+        self.cache_engine_id
+            .get_or_init(|| Self::compute_cache_engine_id(&self.kind))
+            .clone()
+    }
+
+    fn compute_cache_engine_id(kind: &PreparedEngineKind) -> String {
+        match kind {
             PreparedEngineKind::Llm(params) => format!("llm:{}", params.model),
             PreparedEngineKind::EzTrans {
                 postprocess_dictionary,
@@ -111,7 +127,7 @@ impl PreparedEngine {
                 postprocess_dictionary.hash(&mut hasher);
                 format!("eztrans:{:016x}", hasher.finish())
             }
-            _ => self.engine().to_str().to_string(),
+            _ => kind.engine().to_str().to_string(),
         }
     }
 }
@@ -174,6 +190,20 @@ impl PreparedJob {
             .get_target_language()
             .map_err(|error| TranslationConfigError::InvalidSetting(error.to_string()))?;
         Self::with_engine_languages(config, engine, source, target)
+    }
+
+    pub fn from_config_cached(
+        config: &TranslationConfig,
+    ) -> Result<Arc<PreparedJob>, TranslationConfigError> {
+        let fingerprint = config_fingerprint(config)?;
+        let mut cache = PREPARED_JOB_CACHE.lock().expect("prepared job cache poisoned");
+        if let Some((_, job)) = cache.iter().find(|(key, _)| *key == fingerprint) {
+            return Ok(job.clone());
+        }
+        let job = Arc::new(Self::from_config(config)?);
+        cache.insert(0, (fingerprint, job.clone()));
+        cache.truncate(PREPARED_JOB_CACHE_MAX);
+        Ok(job)
     }
 
     pub fn with_engine_languages(
@@ -275,7 +305,7 @@ impl PreparedJob {
             });
         }
         Ok(Self {
-            engine: PreparedEngine(Arc::new(kind)),
+            engine: PreparedEngine::new(kind),
             languages: LanguagePair::new(source, target),
         })
     }
@@ -314,6 +344,79 @@ impl PreparedJob {
             _ => translated,
         }
     }
+}
+
+static PREPARED_JOB_CACHE: Mutex<Vec<(u64, Arc<PreparedJob>)>> = Mutex::new(Vec::new());
+const PREPARED_JOB_CACHE_MAX: usize = 4;
+
+fn config_fingerprint(config: &TranslationConfig) -> Result<u64, TranslationConfigError> {
+    use std::hash::{Hash, Hasher};
+
+    let engine = config
+        .get_engine()
+        .map_err(|error| TranslationConfigError::InvalidSetting(error.to_string()))?;
+    let source = config
+        .get_source_language()
+        .map_err(|error| TranslationConfigError::InvalidSetting(error.to_string()))?;
+    let target = config
+        .get_target_language()
+        .map_err(|error| TranslationConfigError::InvalidSetting(error.to_string()))?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    (engine as u8).hash(&mut hasher);
+    source.hash(&mut hasher);
+    target.hash(&mut hasher);
+    match engine {
+        TranslationEngine::EzTrans => {
+            config.eztrans_dll_path.hash(&mut hasher);
+            config.eztrans_dat_path.hash(&mut hasher);
+            config.eztrans_process_count.hash(&mut hasher);
+            config.eztrans_postprocess_dictionary.hash(&mut hasher);
+        }
+        TranslationEngine::Google => {}
+        TranslationEngine::DeepL => {
+            config.deepl_effective_keys().hash(&mut hasher);
+            (config.deepl_strategy() as u8).hash(&mut hasher);
+        }
+        TranslationEngine::Papago => {
+            config.papago_client_id.hash(&mut hasher);
+            config.papago_client_secret.hash(&mut hasher);
+        }
+        TranslationEngine::Llm => {
+            let params = config
+                .llm
+                .to_call_params()
+                .map_err(|error| TranslationConfigError::InvalidSetting(error.to_string()))?;
+            (params.provider as u8).hash(&mut hasher);
+            params.model.hash(&mut hasher);
+            params.api_key.hash(&mut hasher);
+            params.base_url.hash(&mut hasher);
+            params.system_prompt.hash(&mut hasher);
+            params.temperature.to_bits().hash(&mut hasher);
+            params.top_p.to_bits().hash(&mut hasher);
+            params.frequency_penalty.to_bits().hash(&mut hasher);
+            params.presence_penalty.to_bits().hash(&mut hasher);
+            params.max_tokens.hash(&mut hasher);
+            params.reasoning_effort.map(|effort| effort as u8).hash(&mut hasher);
+            for entry in &params.glossary {
+                entry.source.hash(&mut hasher);
+                entry.target.hash(&mut hasher);
+            }
+        }
+        TranslationEngine::Custom => {
+            let custom = config.active_custom_api().map_err(|error| {
+                TranslationConfigError::InvalidSetting(error.to_string())
+            })?;
+            custom.name.hash(&mut hasher);
+            custom.url.hash(&mut hasher);
+            custom.api_key.hash(&mut hasher);
+            custom.auth_header.hash(&mut hasher);
+            custom.auth_scheme.hash(&mut hasher);
+            custom.headers.hash(&mut hasher);
+            custom.request_template.hash(&mut hasher);
+            custom.response_path.hash(&mut hasher);
+        }
+    }
+    Ok(hasher.finish())
 }
 
 pub fn resolve_configured_eztrans_path(configured: &str) -> String {

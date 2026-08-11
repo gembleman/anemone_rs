@@ -145,7 +145,7 @@ impl App {
         use crate::translation::PreparedJob;
 
         let cache_enabled = self.model.config.clipboard_cache_enabled;
-        let job = match PreparedJob::from_config(&self.model.config.translation) {
+        let job = match PreparedJob::from_config_cached(&self.model.config.translation) {
             Ok(spec) => spec,
             Err(error) => {
                 tracing::warn!("자동 번역 요청을 구성할 수 없습니다: {error}");
@@ -179,7 +179,7 @@ impl App {
         let request = self
             .services
             .translation_ui
-            .request(self.hwnd, Arc::clone(&original), job);
+            .request(self.hwnd, Arc::clone(&original), (*job).clone());
 
         match request {
             Ok(req_id) => {
