@@ -306,7 +306,7 @@ fn miss_tracker_overload_state_is_independent_per_slot() {
 }
 
 #[test]
-fn unused_slot_tracker_keeps_cache_through_short_unused_span() {
+fn unused_slot_tracker_keeps_cache_within_grace_window() {
     let mut tracker = UnusedSlotTracker::new();
     let mut used = [true; MeasureSlot::COUNT];
 
@@ -321,6 +321,17 @@ fn unused_slot_tracker_keeps_cache_through_short_unused_span() {
     }
     let to_prune = tracker.record(used);
     assert!(!to_prune[MeasureSlot::Name as usize]);
+}
+
+#[test]
+fn unused_slot_tracker_survives_indefinite_alternation() {
+    let mut tracker = UnusedSlotTracker::new();
+    for _ in 0..(UnusedSlotTracker::GRACE as usize * 4) {
+        let mut narration = [true; MeasureSlot::COUNT];
+        narration[MeasureSlot::Name as usize] = false;
+        assert!(!tracker.record(narration)[MeasureSlot::Name as usize]);
+        assert!(!tracker.record([true; MeasureSlot::COUNT])[MeasureSlot::Name as usize]);
+    }
 }
 
 #[test]

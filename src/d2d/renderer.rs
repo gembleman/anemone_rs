@@ -24,7 +24,7 @@ pub struct D2DRenderer {
     pub(super) text_cache: [Option<TextLayoutCache>; MeasureSlot::COUNT],
     pub(super) outline_bitmap: [Option<OutlineBitmap>; MeasureSlot::COUNT],
     pub(super) hit_test_cache: [Option<HitTestCache>; MeasureSlot::COUNT],
-    unused_frames: UnusedSlotTracker,
+    unused_slots: UnusedSlotTracker,
     pub(super) miss_tracker: MissTracker,
     pub(super) measure_cache: MeasureCache,
 }
@@ -59,7 +59,7 @@ impl D2DRenderer {
                 measure_cache: MeasureCache::new(),
                 outline_bitmap: [const { None }; MeasureSlot::COUNT],
                 hit_test_cache: [const { None }; MeasureSlot::COUNT],
-                unused_frames: UnusedSlotTracker::new(),
+                unused_slots: UnusedSlotTracker::new(),
                 miss_tracker: MissTracker::new(),
             })
         }
@@ -196,14 +196,14 @@ impl D2DRenderer {
         self.measure_cache = MeasureCache::new();
         self.outline_bitmap = [const { None }; MeasureSlot::COUNT];
         self.hit_test_cache = [const { None }; MeasureSlot::COUNT];
-        self.unused_frames = UnusedSlotTracker::new();
+        self.unused_slots = UnusedSlotTracker::new();
         self.miss_tracker = MissTracker::new();
     }
 
     pub fn prune_unused_slots(&mut self, used: [bool; MeasureSlot::COUNT]) {
         for (slot, to_prune) in MeasureSlot::ALL
             .into_iter()
-            .zip(self.unused_frames.record(used))
+            .zip(self.unused_slots.record(used))
         {
             if to_prune {
                 self.outline_bitmap[slot as usize] = None;

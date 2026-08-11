@@ -36,3 +36,11 @@ impl MeasureSlot {
         Self::Notice,
     ];
 }
+
+const _: () = {
+    let mut index = 0;
+    while index < MeasureSlot::COUNT {
+        assert!(MeasureSlot::ALL[index] as usize == index);
+        index += 1;
+    }
+};
