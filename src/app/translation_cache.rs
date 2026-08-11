@@ -103,6 +103,10 @@ impl TranslationCacheStore {
         };
         if let Err(error) = conn.execute("DELETE FROM translation_cache", []) {
             tracing::warn!("번역 캐시 비우기 실패: {error}");
+            return;
+        }
+        if let Err(error) = conn.execute("VACUUM", []) {
+            tracing::warn!("번역 캐시 VACUUM 실패: {error}");
         }
     }
 }

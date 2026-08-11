@@ -80,6 +80,30 @@ fn clear_removes_all_entries() {
 }
 
 #[test]
+fn clear_vacuum_shrinks_the_database_file() {
+    let path = temp_db_path();
+    let store = TranslationCacheStore::open(&path);
+
+    for round in 0..4 {
+        for i in 0..200 {
+            let mut key = sample_key(&format!("エントリ {round}-{i}"));
+            key.original = format!("エントリ {round}-{i}");
+            store.put(&key, &"번역".repeat(i + 1));
+        }
+        store.clear();
+    }
+    assert!(store.get(&sample_key("エントリ 3-199")).is_none());
+
+    let page_count = rusqlite::Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
+        .unwrap();
+    assert!(page_count < 8, "VACUUM 후 페이지가 회수되어야 합니다 (page_count={page_count})");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn unwritable_path_degrades_to_disabled_cache_without_panicking() {
     let path = std::path::Path::new("Z:\\definitely\\missing\\dir\\cache.sqlite3");
     let store = TranslationCacheStore::open(path);
