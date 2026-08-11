@@ -36,6 +36,7 @@ pub(crate) enum PreparedEngineKind {
     EzTrans {
         process: EzTransProcessConfig,
         postprocess_dictionary: Vec<EzTransPostprocessEntry>,
+        postprocess_matcher: Option<super::postprocess::EzTransPostprocessMatcher>,
     },
     Google,
     DeepL {
@@ -155,6 +156,7 @@ impl PreparedJob {
                     ),
                 },
                 postprocess_dictionary: Vec::new(),
+                postprocess_matcher: None,
             },
             source,
             target,
@@ -197,6 +199,9 @@ impl PreparedJob {
                             ) as usize,
                         },
                         postprocess_dictionary: config.eztrans_postprocess_dictionary.clone(),
+                        postprocess_matcher: super::postprocess::EzTransPostprocessMatcher::new(
+                            &config.eztrans_postprocess_dictionary,
+                        ),
                     }
                 }
                 TranslationEngine::Google => PreparedEngineKind::Google,
@@ -303,9 +308,9 @@ impl PreparedJob {
     pub(crate) fn postprocess(&self, translated: String) -> String {
         match self.engine.kind() {
             PreparedEngineKind::EzTrans {
-                postprocess_dictionary,
+                postprocess_matcher: Some(matcher),
                 ..
-            } => super::postprocess::apply_eztrans_dictionary(translated, postprocess_dictionary),
+            } => matcher.apply(translated),
             _ => translated,
         }
     }
