@@ -94,11 +94,21 @@ fn clear_vacuum_shrinks_the_database_file() {
     }
     assert!(store.get(&sample_key("エントリ 3-199")).is_none());
 
-    let page_count = rusqlite::Connection::open(&path)
-        .unwrap()
-        .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
-        .unwrap();
-    assert!(page_count < 8, "VACUUM 후 페이지가 회수되어야 합니다 (page_count={page_count})");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let page_count = loop {
+        let count = rusqlite::Connection::open(&path)
+            .unwrap()
+            .pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))
+            .unwrap();
+        if count < 8 || std::time::Instant::now() > deadline {
+            break count;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(
+        page_count < 8,
+        "VACUUM 후 페이지가 회수되어야 합니다 (page_count={page_count})"
+    );
 
     let _ = std::fs::remove_file(&path);
 }

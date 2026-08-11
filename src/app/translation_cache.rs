@@ -1,5 +1,6 @@
-use std::cell::Cell;
-use std::path::Path;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -8,6 +9,7 @@ use crate::translation::CacheKey;
 const CACHE_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 const CACHE_MAX_ROWS: i64 = 10_000;
 const PUTS_PER_PRUNE: u64 = 100;
+const VACUUM_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -18,7 +20,8 @@ pub enum CacheError {
 }
 
 pub struct TranslationCacheStore {
-    conn: Option<Connection>,
+    conn: Option<RefCell<Connection>>,
+    db_path: Option<PathBuf>,
     puts_since_prune: Cell<u64>,
 }
 
@@ -27,7 +30,8 @@ impl TranslationCacheStore {
         match Self::open_inner(path) {
             Ok(conn) => {
                 let store = Self {
-                    conn: Some(conn),
+                    conn: Some(RefCell::new(conn)),
+                    db_path: Some(path.to_path_buf()),
                     puts_since_prune: Cell::new(0),
                 };
                 store.prune();
@@ -37,6 +41,7 @@ impl TranslationCacheStore {
                 tracing::warn!("번역 캐시를 열 수 없어 캐싱 없이 진행합니다: {error}");
                 Self {
                     conn: None,
+                    db_path: None,
                     puts_since_prune: Cell::new(0),
                 }
             }
@@ -51,6 +56,7 @@ impl TranslationCacheStore {
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
+        let conn = conn.borrow();
         let cutoff = Self::now_secs() - CACHE_TTL_SECS;
         match conn.execute("DELETE FROM translation_cache WHERE updated_at < ?1", [cutoff]) {
             Ok(removed) if removed > 0 => {
@@ -106,18 +112,23 @@ impl TranslationCacheStore {
 
     pub fn get(&self, key: &CacheKey) -> Option<String> {
         let conn = self.conn.as_ref()?;
+        let conn = conn.borrow();
         let result = conn
-            .query_row(
+            .prepare_cached(
                 "SELECT translation FROM translation_cache
                  WHERE engine_id = ?1 AND source_lang = ?2 AND target_lang = ?3 AND original = ?4",
-                params![
-                    key.engine_id,
-                    key.source_lang,
-                    key.target_lang,
-                    key.original
-                ],
-                |row| row.get::<_, String>(0),
             )
+            .and_then(|mut stmt| {
+                stmt.query_row(
+                    params![
+                        key.engine_id,
+                        key.source_lang,
+                        key.target_lang,
+                        key.original
+                    ],
+                    |row| row.get::<_, String>(0),
+                )
+            })
             .optional();
         match result {
             Ok(value) => value,
@@ -133,20 +144,24 @@ impl TranslationCacheStore {
             return;
         };
         let now = Self::now_secs();
-        let result = conn.execute(
-            "INSERT INTO translation_cache (engine_id, source_lang, target_lang, original, translation, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(engine_id, source_lang, target_lang, original)
-             DO UPDATE SET translation = excluded.translation, updated_at = excluded.updated_at",
-            params![
-                key.engine_id,
-                key.source_lang,
-                key.target_lang,
-                key.original,
-                translation,
-                now
-            ],
-        );
+        let result = {
+            let conn = conn.borrow();
+            conn.prepare_cached(
+                "INSERT INTO translation_cache (engine_id, source_lang, target_lang, original, translation, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(engine_id, source_lang, target_lang, original)
+                 DO UPDATE SET translation = excluded.translation, updated_at = excluded.updated_at",
+            ).and_then(|mut stmt| {
+                stmt.execute(params![
+                    key.engine_id,
+                    key.source_lang,
+                    key.target_lang,
+                    key.original,
+                    translation,
+                    now
+                ])
+            })
+        };
         if let Err(error) = result {
             tracing::warn!("번역 캐시 저장 실패: {error}");
             return;
@@ -165,13 +180,30 @@ impl TranslationCacheStore {
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
-        if let Err(error) = conn.execute("DELETE FROM translation_cache", []) {
+        if let Err(error) = conn.borrow().execute("DELETE FROM translation_cache", []) {
             tracing::warn!("번역 캐시 비우기 실패: {error}");
             return;
         }
-        if let Err(error) = conn.execute("VACUUM", []) {
-            tracing::warn!("번역 캐시 VACUUM 실패: {error}");
-        }
+        let Some(path) = self.db_path.as_ref() else {
+            return;
+        };
+        Self::vacuum_in_background(path);
+    }
+
+    fn vacuum_in_background(path: &Path) {
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            let result = Connection::open(&path)
+                .and_then(|conn| {
+                    conn.busy_timeout(VACUUM_BUSY_TIMEOUT)?;
+                    conn.execute("VACUUM", [])
+                })
+                .map(|_| ());
+            match result {
+                Ok(()) => tracing::debug!("translation cache VACUUM complete"),
+                Err(error) => tracing::warn!("번역 캐시 VACUUM 실패: {error}"),
+            }
+        });
     }
 }
 
