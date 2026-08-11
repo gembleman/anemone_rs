@@ -339,11 +339,11 @@ fn unused_slot_tracker_prunes_after_grace_period_and_restarts() {
     let mut tracker = UnusedSlotTracker::new();
     let used = [true; MeasureSlot::COUNT];
 
-    for frame in 0..UnusedSlotTracker::GRACE {
+    for paint in 0..UnusedSlotTracker::GRACE {
         let mut used = used;
         used[MeasureSlot::Translation as usize] = false;
         let to_prune = tracker.record(used);
-        if frame < UnusedSlotTracker::GRACE - 1 {
+        if paint < UnusedSlotTracker::GRACE - 1 {
             assert!(!to_prune[MeasureSlot::Translation as usize]);
         } else {
             assert!(to_prune[MeasureSlot::Translation as usize]);
@@ -359,12 +359,12 @@ fn unused_slot_tracker_slots_are_independent() {
     let mut tracker = UnusedSlotTracker::new();
     let used = [true; MeasureSlot::COUNT];
 
-    for frame in 0..UnusedSlotTracker::GRACE {
+    for paint in 0..UnusedSlotTracker::GRACE {
         let mut used = used;
         used[MeasureSlot::Notice as usize] = false;
         let to_prune = tracker.record(used);
         assert!(!to_prune[MeasureSlot::Name as usize]);
-        if frame == UnusedSlotTracker::GRACE - 1 {
+        if paint == UnusedSlotTracker::GRACE - 1 {
             assert!(to_prune[MeasureSlot::Notice as usize]);
         } else {
             assert!(!to_prune[MeasureSlot::Notice as usize]);

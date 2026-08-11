@@ -43,4 +43,12 @@ const _: () = {
         assert!(MeasureSlot::ALL[index] as usize == index);
         index += 1;
     }
+    const fn _exhaustive(slot: MeasureSlot) {
+        match slot {
+            MeasureSlot::Name
+            | MeasureSlot::Original
+            | MeasureSlot::Translation
+            | MeasureSlot::Notice => {}
+        }
+    }
 };

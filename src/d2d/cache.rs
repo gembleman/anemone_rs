@@ -133,7 +133,7 @@ pub(super) struct MeasureCacheEntry {
 }
 
 pub(super) struct UnusedSlotTracker {
-    frames: [u8; MeasureSlot::COUNT],
+    paints: [u8; MeasureSlot::COUNT],
 }
 
 impl UnusedSlotTracker {
@@ -141,7 +141,7 @@ impl UnusedSlotTracker {
 
     pub(super) fn new() -> Self {
         Self {
-            frames: [0; MeasureSlot::COUNT],
+            paints: [0; MeasureSlot::COUNT],
         }
     }
 
@@ -149,12 +149,12 @@ impl UnusedSlotTracker {
         let mut to_prune = [false; MeasureSlot::COUNT];
         for (slot, is_used) in MeasureSlot::ALL.into_iter().zip(used) {
             if is_used {
-                self.frames[slot as usize] = 0;
+                self.paints[slot as usize] = 0;
                 continue;
             }
-            self.frames[slot as usize] = self.frames[slot as usize].saturating_add(1);
-            if self.frames[slot as usize] >= Self::GRACE {
-                self.frames[slot as usize] = 0;
+            self.paints[slot as usize] = self.paints[slot as usize].saturating_add(1);
+            if self.paints[slot as usize] >= Self::GRACE {
+                self.paints[slot as usize] = 0;
                 to_prune[slot as usize] = true;
             }
         }
