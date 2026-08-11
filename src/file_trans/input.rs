@@ -8,7 +8,7 @@ use super::FileTranslationError;
 pub(super) fn open_utf8_translation_input(path: &Path) -> Result<BufReader<File>, String> {
     let file = File::open(path)
         .map_err(|e| format!("입력 파일을 열 수 없습니다: {} ({e})", path.display()))?;
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
     let prefix = reader
         .fill_buf()
         .map_err(|e| format!("입력 파일을 읽을 수 없습니다: {} ({e})", path.display()))?;
