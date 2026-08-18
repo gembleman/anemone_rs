@@ -133,7 +133,7 @@ impl HostedDialog for SettingsDialog {
             let hdc = HDC(wparam.0 as *mut _);
             let _ = SetBkMode(hdc, TRANSPARENT);
             let control_id = GetDlgCtrlID(HWND(lparam.0 as *mut _)) as u16;
-            if control_id == ctrl_id::EZTRANS_DLL_WARNING_LABEL
+            if control_id == ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL
                 || control_id == ctrl_id::EZTRANS_DAT_WARNING_LABEL
             {
                 SetTextColor(hdc, COLORREF(0x00_00_00_CC));

@@ -282,12 +282,13 @@ impl SettingsDialog {
             CLIPBOARD_CACHE_CLEAR => self.clear_translation_cache(),
             HOTKEYS_RESET => self.reset_hotkeys_to_default(),
 
-            EZTRANS_DLL_BROWSE => match self.browse_dll_file("J2KEngine.dll 선택") {
+            EZTRANS_DICTIONARY_BROWSE => match self.browse_dictionary_file("JisJK.flat.bin 선택")
+            {
                 Ok(Some(path)) => {
                     let _ = self.apply_translation_change(
-                        TranslationSettingChange::EzTransDllPath(path.clone()),
+                        TranslationSettingChange::EzTransDictionaryPath(path.clone()),
                     );
-                    self.set_control_text(EZTRANS_DLL_EDIT, &path);
+                    self.set_control_text(EZTRANS_DICTIONARY_EDIT, &path);
                     self.refresh_eztrans_path_warnings();
                 }
                 Ok(None) => {}
@@ -727,32 +728,33 @@ impl SettingsDialog {
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
     }
 
-    fn browse_dll_file(&self, title: &str) -> Result<Option<String>> {
+    fn browse_dictionary_file(&self, title: &str) -> Result<Option<String>> {
         let filters = [crate::dialogs::file_dialog::FileFilter {
-            name: "DLL 파일",
-            spec: "*.dll",
+            name: "EzTrans 평면 사전",
+            spec: "*.bin",
         }];
         crate::dialogs::file_dialog::open_file(self.hwnd, title, &filters)
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
     }
 
     pub(super) fn refresh_eztrans_path_warnings(&self) {
-        let (dll_path, dat_path) = {
+        let (dictionary_path, dat_path) = {
             let config = self.draft.borrow();
             (
-                config.translation.eztrans_dll_path.clone(),
+                config.translation.eztrans_dictionary_path.clone(),
                 config.translation.eztrans_dat_path.clone(),
             )
         };
 
-        let dll_invalid = TranslationSettingsEditor::eztrans_dll_invalid(&dll_path);
-        if dll_invalid {
-            tracing::warn!("EzTrans DLL로 쓸 수 없는 파일입니다: {dll_path}");
+        let dictionary_invalid =
+            TranslationSettingsEditor::eztrans_dictionary_invalid(&dictionary_path);
+        if dictionary_invalid {
+            tracing::warn!("EzTrans 평면 사전으로 쓸 수 없는 파일입니다: {dictionary_path}");
         }
         self.set_control_text(
-            ctrl_id::EZTRANS_DLL_WARNING_LABEL,
-            if dll_invalid {
-                "⚠ EzTrans DLL이 아닙니다. J2KEngine.dll을 선택하세요."
+            ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL,
+            if dictionary_invalid {
+                "⚠ EzTrans 평면 사전이 아닙니다. JisJK.flat.bin을 선택하세요."
             } else {
                 ""
             },

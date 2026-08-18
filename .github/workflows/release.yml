@@ -48,7 +48,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
 
       - run: cargo build --release --locked
@@ -60,7 +60,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          $built = 'target/i686-pc-windows-msvc/release/anemone_rs.exe'
+          $built = 'target/x86_64-pc-windows-msvc/release/anemone_rs.exe'
           $asset = Join-Path dist '${{ steps.names.outputs.asset }}'
           Copy-Item -LiteralPath $built -Destination $asset
 

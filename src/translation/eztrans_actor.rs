@@ -1,5 +1,4 @@
 use super::{EzTransTranslator, Language, TranslationError, TranslationResult};
-use std::path::Path;
 use std::sync::{Mutex, OnceLock, mpsc};
 
 static EZTRANS_INITIALIZATION_GATE: OnceLock<Mutex<()>> = OnceLock::new();
@@ -11,7 +10,6 @@ pub(super) fn eztrans_initialization_gate() -> &'static Mutex<()> {
 struct EzTransState {
     engine: Option<EzTransTranslator>,
     loaded_paths: Option<(String, String)>,
-    registered_dll_dir: Option<RegisteredDllDirectory>,
 }
 
 impl EzTransState {
@@ -19,89 +17,33 @@ impl EzTransState {
         Self {
             engine: None,
             loaded_paths: None,
-            registered_dll_dir: None,
         }
     }
 
-    fn init(&mut self, dll_path: &str, dat_path: &str) -> Result<(), String> {
-        if let Some((loaded_dll, loaded_dat)) = &self.loaded_paths {
-            if loaded_dll == dll_path && loaded_dat == dat_path && self.engine.is_some() {
+    fn init(&mut self, dictionary_path: &str, dat_path: &str) -> Result<(), String> {
+        if let Some((loaded_dictionary, loaded_dat)) = &self.loaded_paths {
+            if loaded_dictionary == dictionary_path
+                && loaded_dat == dat_path
+                && self.engine.is_some()
+            {
                 return Ok(());
             }
             self.engine = None;
             self.loaded_paths = None;
-            self.registered_dll_dir = None;
         }
         let _gate = eztrans_initialization_gate()
             .lock()
             .map_err(|_| "EzTrans 초기화 잠금이 손상되었습니다".to_string())?;
-        let directory = RegisteredDllDirectory::register(dll_path)?;
-        let engine = EzTransTranslator::new(dll_path, dat_path)?;
-        self.registered_dll_dir = Some(directory);
+        let engine = EzTransTranslator::new(dictionary_path, dat_path)?;
         self.engine = Some(engine);
-        self.loaded_paths = Some((dll_path.to_string(), dat_path.to_string()));
+        self.loaded_paths = Some((dictionary_path.to_string(), dat_path.to_string()));
         Ok(())
     }
 }
 
-pub(super) struct RegisteredDllDirectory {
-    path: String,
-    cookie: usize,
-}
-
-impl RegisteredDllDirectory {
-    pub(super) fn register(dll_path: &str) -> Result<Self, String> {
-        let dir = eztrans_dll_search_dir(dll_path)?;
-        let wide: Vec<u16> = dir.encode_utf16().chain(std::iter::once(0)).collect();
-        unsafe {
-            let cookie = windows::Win32::System::LibraryLoader::AddDllDirectory(
-                windows::core::PCWSTR(wide.as_ptr()),
-            );
-            if cookie.is_null() {
-                let err = windows::Win32::Foundation::GetLastError();
-                return Err(format!("EzTrans DLL 폴더 등록 실패: Win32 {}", err.0));
-            }
-            Ok(Self {
-                path: dir,
-                cookie: cookie as usize,
-            })
-        }
-    }
-}
-
-impl Drop for RegisteredDllDirectory {
-    fn drop(&mut self) {
-        unsafe {
-            if let Err(error) = windows::Win32::System::LibraryLoader::RemoveDllDirectory(
-                self.cookie as *const std::ffi::c_void,
-            ) {
-                tracing::warn!("EzTrans DLL 폴더 등록 해제 실패 ({}): {error}", self.path);
-            }
-        }
-    }
-}
-
-fn eztrans_dll_search_dir(dll_path: &str) -> Result<String, String> {
-    let path = Path::new(dll_path);
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| "EzTrans DLL 폴더를 확인할 수 없습니다.".to_string())?;
-    let dir = if parent.is_absolute() {
-        parent.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|e| format!("현재 폴더 확인 실패: {e}"))?
-            .join(parent)
-    };
-    dir.to_str()
-        .map(|s| s.to_string())
-        .ok_or_else(|| "EzTrans DLL 폴더 경로가 UTF-8 이 아닙니다.".to_string())
-}
-
 enum EzTransCommand {
     Init {
-        dll_path: String,
+        dictionary_path: String,
         dat_path: String,
         response: mpsc::Sender<Result<(), String>>,
     },
@@ -127,11 +69,11 @@ impl EzTransActor {
                 while let Ok(command) = receiver.recv() {
                     match command {
                         EzTransCommand::Init {
-                            dll_path,
+                            dictionary_path,
                             dat_path,
                             response,
                         } => {
-                            let _ = response.send(state.init(&dll_path, &dat_path));
+                            let _ = response.send(state.init(&dictionary_path, &dat_path));
                         }
                         EzTransCommand::Translate {
                             text,
@@ -141,7 +83,7 @@ impl EzTransActor {
                         } => {
                             let result = state
                                 .engine
-                                .as_ref()
+                                .as_mut()
                                 .ok_or(TranslationError::EngineNotInitialized("EzTrans"))
                                 .and_then(|engine| engine.translate(&text, source, target));
                             let _ = response.send(result);
@@ -153,11 +95,11 @@ impl EzTransActor {
         Self { sender }
     }
 
-    fn init(&self, dll_path: &str, dat_path: &str) -> Result<(), String> {
+    fn init(&self, dictionary_path: &str, dat_path: &str) -> Result<(), String> {
         let (response, receiver) = mpsc::channel();
         self.sender
             .send(EzTransCommand::Init {
-                dll_path: dll_path.to_string(),
+                dictionary_path: dictionary_path.to_string(),
                 dat_path: dat_path.to_string(),
                 response,
             })
@@ -189,8 +131,8 @@ fn eztrans_actor() -> &'static EzTransActor {
     EZTRANS_ACTOR.get_or_init(EzTransActor::spawn)
 }
 
-pub fn prepare_eztrans(dll_path: &str, dat_path: &str) -> Result<(), String> {
-    eztrans_actor().init(dll_path, dat_path)
+pub fn prepare_eztrans(dictionary_path: &str, dat_path: &str) -> Result<(), String> {
+    eztrans_actor().init(dictionary_path, dat_path)
 }
 
 pub fn translate_with_eztrans(text: &str, source: Language, target: Language) -> TranslationResult {

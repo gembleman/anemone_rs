@@ -13,7 +13,7 @@ pub enum TranslationSettingChange {
     RemoveDeepLKey(usize),
     PapagoClientId(String),
     PapagoClientSecret(String),
-    EzTransDllPath(String),
+    EzTransDictionaryPath(String),
     EzTransDatPath(String),
     LlmModel(String),
     LlmApiKey(String),
@@ -62,7 +62,7 @@ impl TranslationSettingsEditor {
         let runtime_sync_required = matches!(
             change,
             TranslationSettingChange::Engine(_)
-                | TranslationSettingChange::EzTransDllPath(_)
+                | TranslationSettingChange::EzTransDictionaryPath(_)
                 | TranslationSettingChange::EzTransDatPath(_)
         );
         let changed = match change {
@@ -194,8 +194,8 @@ impl TranslationSettingsEditor {
             TranslationSettingChange::PapagoClientSecret(value) => {
                 set_if_changed(&mut config.papago_client_secret, value)
             }
-            TranslationSettingChange::EzTransDllPath(value) => {
-                set_if_changed(&mut config.eztrans_dll_path, value)
+            TranslationSettingChange::EzTransDictionaryPath(value) => {
+                set_if_changed(&mut config.eztrans_dictionary_path, value)
             }
             TranslationSettingChange::EzTransDatPath(value) => {
                 set_if_changed(&mut config.eztrans_dat_path, value)
@@ -244,12 +244,15 @@ impl TranslationSettingsEditor {
         })
     }
 
-    pub fn eztrans_dll_invalid(configured: &str) -> bool {
+    pub fn eztrans_dictionary_invalid(configured: &str) -> bool {
         path_invalid(configured, |path| {
             path.is_file()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("J2KEngine.dll"))
+                && path.file_name().is_some_and(|name| {
+                    name.eq_ignore_ascii_case("JisJK.flat.bin")
+                        || path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+                })
         })
     }
 
@@ -261,7 +264,7 @@ impl TranslationSettingsEditor {
 
     pub fn sync_runtime(config: &TranslationConfig) -> Result<(), String> {
         if config.get_engine().map_err(|error| error.to_string())? != TranslationEngine::EzTrans
-            || config.eztrans_dll_path.trim().is_empty()
+            || config.eztrans_dictionary_path.trim().is_empty()
             || config.eztrans_dat_path.trim().is_empty()
         {
             return Ok(());

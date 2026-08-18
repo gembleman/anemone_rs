@@ -26,8 +26,8 @@ pub struct TranslationConfig {
         deserialize_with = "deserialize_language"
     )]
     pub target_lang: String,
-    #[serde(default)]
-    pub eztrans_dll_path: String,
+    #[serde(default, alias = "eztrans_dll_path")]
+    pub eztrans_dictionary_path: String,
     #[serde(default)]
     pub eztrans_dat_path: String,
     #[serde(default = "default_eztrans_process_count")]
@@ -284,7 +284,7 @@ impl Default for TranslationConfig {
             engine: "eztrans".to_string(),
             source_lang: "ja".to_string(),
             target_lang: "ko".to_string(),
-            eztrans_dll_path: default_eztrans_subpath("J2KEngine.dll"),
+            eztrans_dictionary_path: default_eztrans_subpath("JisJK.flat.bin"),
             eztrans_dat_path: default_eztrans_subpath("Dat"),
             eztrans_process_count: default_eztrans_process_count(),
             eztrans_postprocess_dictionary: Vec::new(),

@@ -6,14 +6,13 @@ use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
 
-use super::eztrans_actor::RegisteredDllDirectory;
 use super::{EzTransTranslator, Language};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EzTransProcessConfig {
-    pub dll_path: String,
+    pub dictionary_path: String,
     pub dat_path: String,
     pub process_count: usize,
 }
@@ -110,7 +109,7 @@ impl EzTransProcessPool {
     }
 
     fn matches(&self, config: &EzTransProcessConfig) -> bool {
-        self.config.dll_path == config.dll_path
+        self.config.dictionary_path == config.dictionary_path
             && self.config.dat_path == config.dat_path
             && self.config.process_count
                 == crate::config::limits::eztrans_process_count_usize(config.process_count)
@@ -324,8 +323,8 @@ impl WorkerClient {
         let mut command = Command::new(&executable);
         command
             .arg("eztrans-worker")
-            .arg("--dll")
-            .arg(&config.dll_path)
+            .arg("--dictionary")
+            .arg(&config.dictionary_path)
             .arg("--dat")
             .arg(&config.dat_path)
             .stdin(Stdio::piped())
@@ -444,19 +443,12 @@ impl EzTransProcessPoolRegistry {
     }
 }
 
-pub(crate) fn run_eztrans_worker(dll_path: &str, dat_path: &str) -> Result<(), String> {
+pub(crate) fn run_eztrans_worker(dictionary_path: &str, dat_path: &str) -> Result<(), String> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
     let mut writer = BufWriter::new(stdout.lock());
-    let _dll_directory = match RegisteredDllDirectory::register(dll_path) {
-        Ok(directory) => directory,
-        Err(error) => {
-            write_worker_response(&mut writer, Err(error.clone()))?;
-            return Err(error);
-        }
-    };
-    let translator = match EzTransTranslator::new(dll_path, dat_path) {
+    let mut translator = match EzTransTranslator::new(dictionary_path, dat_path) {
         Ok(translator) => {
             write_worker_response(&mut writer, Ok("ready".into()))?;
             translator

@@ -659,13 +659,13 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
 
     let mut config = Config::default();
     config.translation.engine = "eztrans".into();
-    config.translation.eztrans_dll_path = "C:\\없는경로\\NotJ2KEngine.dll".into();
+    config.translation.eztrans_dictionary_path = "C:\\없는경로\\NotJisJK.flat.bin".into();
     config.translation.eztrans_dat_path = "C:\\없는경로\\NotDat".into();
 
     let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
     let _dialog = DialogGuard(hwnd);
 
-    let dll_warning = control(hwnd, ctrl_id::EZTRANS_DLL_WARNING_LABEL);
+    let dll_warning = control(hwnd, ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL);
     let dat_warning = control(hwnd, ctrl_id::EZTRANS_DAT_WARNING_LABEL);
 
     super::with_settings_instance(|instance| {
@@ -673,8 +673,9 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
         instance.refresh_eztrans_path_warnings();
     });
     assert!(
-        crate::dialogs::helpers::get_window_text(dll_warning).contains("EzTrans DLL이 아닙니다"),
-        "잘못된 DLL 경로인데 경고 문구가 비어 있습니다"
+        crate::dialogs::helpers::get_window_text(dll_warning)
+            .contains("EzTrans 평면 사전이 아닙니다"),
+        "잘못된 평면 사전 경로인데 경고 문구가 비어 있습니다"
     );
     assert!(
         crate::dialogs::helpers::get_window_text(dat_warning).contains("사전 폴더가 아닙니다"),
@@ -688,7 +689,7 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
     });
     assert!(
         !unsafe { IsWindowVisible(dll_warning).as_bool() },
-        "EzTrans DLL 경고 라벨이 외관 탭 위에 남아 있습니다"
+        "EzTrans 사전 경고 라벨이 외관 탭 위에 남아 있습니다"
     );
     assert!(
         !unsafe { IsWindowVisible(dat_warning).as_bool() },
@@ -699,14 +700,14 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
         instance.switch_tab(super::TAB_TRANSLATION);
         {
             let mut draft = instance.draft.borrow_mut();
-            draft.translation.eztrans_dll_path = String::new();
+            draft.translation.eztrans_dictionary_path = String::new();
             draft.translation.eztrans_dat_path = String::new();
         }
         instance.refresh_eztrans_path_warnings();
     });
     assert!(
         crate::dialogs::helpers::get_window_text(dll_warning).is_empty(),
-        "경로가 비었는데도 DLL 경고가 남아 있습니다"
+        "경로가 비었는데도 사전 경고가 남아 있습니다"
     );
 }
 
@@ -752,8 +753,8 @@ fn win32_scrolling_moves_every_child_exactly_once() {
     let probes = [
         ctrl_id::TRANS_ENGINE,
         ctrl_id::TRANSLATION_GROUP,
-        ctrl_id::EZTRANS_DLL_EDIT,
-        ctrl_id::EZTRANS_DLL_WARNING_LABEL,
+        ctrl_id::EZTRANS_DICTIONARY_EDIT,
+        ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL,
         ctrl_id::APPLY,
     ];
 

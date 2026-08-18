@@ -30,6 +30,7 @@ features = [
     "Win32_System_Power",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Com",
+    "Win32_System_Threading",
     "Win32_Storage_FileSystem",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
@@ -49,7 +50,7 @@ serde_json = "1.0"
 toml = "1.1"
 windows-numerics = "0.3"
 windows-core = "0.62"
-eztrans-rs = "0.2"
+eztrans_core = { path = "../eztrans_scratch/eztrans64_rs/crates/eztrans_core" }
 time = { version = "0.3", default-features = false, features = [
     "local-offset",
 ] }

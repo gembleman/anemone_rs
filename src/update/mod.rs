@@ -14,9 +14,9 @@ pub use version::Version;
 pub const GITHUB_OWNER: &str = "gembleman";
 pub const GITHUB_REPO: &str = "anemone_rs";
 
-pub const UPDATE_ASSET_NAME: &str = "anemone_rs-i686-pc-windows-msvc.exe";
+pub const UPDATE_ASSET_NAME: &str = "anemone_rs-x86_64-pc-windows-msvc.exe";
 
-pub const CHECKSUM_ASSET_NAME: &str = "anemone_rs-i686-pc-windows-msvc.exe.sha256";
+pub const CHECKSUM_ASSET_NAME: &str = "anemone_rs-x86_64-pc-windows-msvc.exe.sha256";
 
 const USER_AGENT: &str = concat!("AnemoneRS/", env!("CARGO_PKG_VERSION"));
 

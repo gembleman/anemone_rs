@@ -67,8 +67,8 @@ pub(super) const ENGINE_CONTROL_IDS: &[(EngineGroup, &[u16])] = &[
     (
         EngineGroup::EzTrans,
         &[
-            ctrl_id::EZTRANS_DLL_EDIT,
-            ctrl_id::EZTRANS_DLL_BROWSE,
+            ctrl_id::EZTRANS_DICTIONARY_EDIT,
+            ctrl_id::EZTRANS_DICTIONARY_BROWSE,
             ctrl_id::EZTRANS_DAT_EDIT,
             ctrl_id::EZTRANS_DAT_BROWSE,
             ctrl_id::EZTRANS_DICTIONARY_EDIT_BTN,
@@ -316,14 +316,15 @@ impl SettingsDialog {
             );
         }
         use crate::translation::settings::TranslationSettingsEditor;
-        let dll_path = &config.translation.eztrans_dll_path;
-        let dll_display = if TranslationSettingsEditor::eztrans_dll_invalid(dll_path) {
-            ""
-        } else {
-            dll_path.as_str()
-        };
-        self.set_text(ctrl_id::EZTRANS_DLL_EDIT, dll_display)?;
-        self.set_text(ctrl_id::EZTRANS_DLL_WARNING_LABEL, "")?;
+        let dictionary_path = &config.translation.eztrans_dictionary_path;
+        let dictionary_display =
+            if TranslationSettingsEditor::eztrans_dictionary_invalid(dictionary_path) {
+                ""
+            } else {
+                dictionary_path.as_str()
+            };
+        self.set_text(ctrl_id::EZTRANS_DICTIONARY_EDIT, dictionary_display)?;
+        self.set_text(ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL, "")?;
 
         let dat_path = &config.translation.eztrans_dat_path;
         let dat_display = if TranslationSettingsEditor::eztrans_dat_invalid(dat_path) {
