@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{Language, TranslationError, TranslationResult};
 use eztrans_core::translation::{TranslateContext, TranslationSession};
@@ -9,16 +9,17 @@ pub struct EzTransTranslator {
 }
 
 impl EzTransTranslator {
-    pub fn new(dictionary_path: &str, dat_path: &str) -> Result<Self, String> {
-        let flat_bin = resolve_flat_dictionary(dictionary_path, dat_path)?;
-        let dat_dir = Path::new(dat_path);
-        let ehnd_dir = dat_dir
-            .parent()
-            .map(|parent| parent.join("Ehnd"))
-            .filter(|path| path.is_dir());
-        let session =
-            TranslationSession::load_from_paths(&flat_bin, ehnd_dir.as_ref(), Some(dat_dir))
-                .map_err(|error| format!("eztrans_core 세션 로드 실패: {error}"))?;
+    pub fn new(dictionary_path: &str, ehnd_path: &str) -> Result<Self, String> {
+        let flat_bin = resolve_flat_dictionary(dictionary_path)?;
+        let ehnd_dir = Path::new(ehnd_path);
+        if !is_named_directory(ehnd_dir, "Ehnd") {
+            return Err(format!(
+                "EzTrans Ehnd 폴더를 찾을 수 없습니다: {}",
+                ehnd_dir.display()
+            ));
+        }
+        let session = TranslationSession::load_from_paths(&flat_bin, Some(ehnd_dir), None::<&Path>)
+            .map_err(|error| format!("eztrans_core 세션 로드 실패: {error}"))?;
         let context = session.context();
         Ok(Self { session, context })
     }
@@ -38,32 +39,24 @@ impl EzTransTranslator {
     }
 }
 
-fn resolve_flat_dictionary(dictionary_path: &str, dat_path: &str) -> Result<PathBuf, String> {
+fn resolve_flat_dictionary(dictionary_path: &str) -> Result<&Path, String> {
     let configured = Path::new(dictionary_path);
-    let mut candidates = Vec::new();
-    if configured
-        .extension()
-        .is_some_and(|extension| !extension.eq_ignore_ascii_case("dll"))
+    if configured.is_file()
+        && configured
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("JisJK.flat.bin"))
     {
-        candidates.push(configured.to_path_buf());
+        return Ok(configured);
     }
-    if let Some(parent) = configured
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        candidates.push(parent.join("JisJK.flat.bin"));
-    }
-    let dat_parent = Path::new(dat_path)
-        .parent()
-        .ok_or_else(|| "EzTrans Dat 상위 디렉터리를 확인할 수 없습니다.".to_string())?;
-    candidates.push(dat_parent.join("JisJK.flat.bin"));
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            format!(
-                "eztrans_core 평면 사전(JisJK.flat.bin)을 찾을 수 없습니다 (기준: {})",
-                configured.display()
-            )
-        })
+    Err(format!(
+        "eztrans_core 평면 사전(JisJK.flat.bin)을 찾을 수 없습니다 (경로: {})",
+        configured.display()
+    ))
+}
+
+fn is_named_directory(path: &Path, expected_name: &str) -> bool {
+    path.is_dir()
+        && path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected_name))
 }

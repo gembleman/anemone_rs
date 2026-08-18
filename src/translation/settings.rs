@@ -14,7 +14,7 @@ pub enum TranslationSettingChange {
     PapagoClientId(String),
     PapagoClientSecret(String),
     EzTransDictionaryPath(String),
-    EzTransDatPath(String),
+    EzTransEhndPath(String),
     LlmModel(String),
     LlmApiKey(String),
     LlmSystemPrompt(String),
@@ -63,7 +63,7 @@ impl TranslationSettingsEditor {
             change,
             TranslationSettingChange::Engine(_)
                 | TranslationSettingChange::EzTransDictionaryPath(_)
-                | TranslationSettingChange::EzTransDatPath(_)
+                | TranslationSettingChange::EzTransEhndPath(_)
         );
         let changed = match change {
             TranslationSettingChange::Engine(value) => {
@@ -197,8 +197,8 @@ impl TranslationSettingsEditor {
             TranslationSettingChange::EzTransDictionaryPath(value) => {
                 set_if_changed(&mut config.eztrans_dictionary_path, value)
             }
-            TranslationSettingChange::EzTransDatPath(value) => {
-                set_if_changed(&mut config.eztrans_dat_path, value)
+            TranslationSettingChange::EzTransEhndPath(value) => {
+                set_if_changed(&mut config.eztrans_ehnd_path, value)
             }
             TranslationSettingChange::LlmModel(value) => {
                 set_if_changed(&mut config.llm.model, value)
@@ -247,26 +247,23 @@ impl TranslationSettingsEditor {
     pub fn eztrans_dictionary_invalid(configured: &str) -> bool {
         path_invalid(configured, |path| {
             path.is_file()
-                && path.file_name().is_some_and(|name| {
-                    name.eq_ignore_ascii_case("JisJK.flat.bin")
-                        || path
-                            .extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
-                })
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("JisJK.flat.bin"))
         })
     }
 
-    pub fn eztrans_dat_invalid(configured: &str) -> bool {
+    pub fn eztrans_ehnd_invalid(configured: &str) -> bool {
         path_invalid(configured, |path| {
-            path.is_dir() && path.join("JisJK.da").is_file()
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Ehnd"))
         })
     }
 
     pub fn sync_runtime(config: &TranslationConfig) -> Result<(), String> {
-        if config.get_engine().map_err(|error| error.to_string())? != TranslationEngine::EzTrans
-            || config.eztrans_dictionary_path.trim().is_empty()
-            || config.eztrans_dat_path.trim().is_empty()
-        {
+        if config.get_engine().map_err(|error| error.to_string())? != TranslationEngine::EzTrans {
             return Ok(());
         }
         PreparedJob::from_config(config)
@@ -278,8 +275,8 @@ impl TranslationSettingsEditor {
 
 fn path_invalid(configured: &str, valid: fn(&std::path::Path) -> bool) -> bool {
     let configured = configured.trim();
-    !configured.is_empty()
-        && !valid(std::path::Path::new(
+    configured.is_empty()
+        || !valid(std::path::Path::new(
             &crate::translation::resolve_configured_eztrans_path(configured),
         ))
 }

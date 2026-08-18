@@ -20,10 +20,10 @@ impl EzTransState {
         }
     }
 
-    fn init(&mut self, dictionary_path: &str, dat_path: &str) -> Result<(), String> {
-        if let Some((loaded_dictionary, loaded_dat)) = &self.loaded_paths {
+    fn init(&mut self, dictionary_path: &str, ehnd_path: &str) -> Result<(), String> {
+        if let Some((loaded_dictionary, loaded_ehnd)) = &self.loaded_paths {
             if loaded_dictionary == dictionary_path
-                && loaded_dat == dat_path
+                && loaded_ehnd == ehnd_path
                 && self.engine.is_some()
             {
                 return Ok(());
@@ -34,9 +34,9 @@ impl EzTransState {
         let _gate = eztrans_initialization_gate()
             .lock()
             .map_err(|_| "EzTrans 초기화 잠금이 손상되었습니다".to_string())?;
-        let engine = EzTransTranslator::new(dictionary_path, dat_path)?;
+        let engine = EzTransTranslator::new(dictionary_path, ehnd_path)?;
         self.engine = Some(engine);
-        self.loaded_paths = Some((dictionary_path.to_string(), dat_path.to_string()));
+        self.loaded_paths = Some((dictionary_path.to_string(), ehnd_path.to_string()));
         Ok(())
     }
 }
@@ -44,7 +44,7 @@ impl EzTransState {
 enum EzTransCommand {
     Init {
         dictionary_path: String,
-        dat_path: String,
+        ehnd_path: String,
         response: mpsc::Sender<Result<(), String>>,
     },
     Translate {
@@ -70,10 +70,10 @@ impl EzTransActor {
                     match command {
                         EzTransCommand::Init {
                             dictionary_path,
-                            dat_path,
+                            ehnd_path,
                             response,
                         } => {
-                            let _ = response.send(state.init(&dictionary_path, &dat_path));
+                            let _ = response.send(state.init(&dictionary_path, &ehnd_path));
                         }
                         EzTransCommand::Translate {
                             text,
@@ -95,12 +95,12 @@ impl EzTransActor {
         Self { sender }
     }
 
-    fn init(&self, dictionary_path: &str, dat_path: &str) -> Result<(), String> {
+    fn init(&self, dictionary_path: &str, ehnd_path: &str) -> Result<(), String> {
         let (response, receiver) = mpsc::channel();
         self.sender
             .send(EzTransCommand::Init {
                 dictionary_path: dictionary_path.to_string(),
-                dat_path: dat_path.to_string(),
+                ehnd_path: ehnd_path.to_string(),
                 response,
             })
             .map_err(|_| "EzTrans 전용 스레드가 종료되었습니다".to_string())?;
@@ -131,8 +131,8 @@ fn eztrans_actor() -> &'static EzTransActor {
     EZTRANS_ACTOR.get_or_init(EzTransActor::spawn)
 }
 
-pub fn prepare_eztrans(dictionary_path: &str, dat_path: &str) -> Result<(), String> {
-    eztrans_actor().init(dictionary_path, dat_path)
+pub fn prepare_eztrans(dictionary_path: &str, ehnd_path: &str) -> Result<(), String> {
+    eztrans_actor().init(dictionary_path, ehnd_path)
 }
 
 pub fn translate_with_eztrans(text: &str, source: Language, target: Language) -> TranslationResult {

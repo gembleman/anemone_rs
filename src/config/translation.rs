@@ -28,8 +28,12 @@ pub struct TranslationConfig {
     pub target_lang: String,
     #[serde(default, alias = "eztrans_dll_path")]
     pub eztrans_dictionary_path: String,
-    #[serde(default)]
-    pub eztrans_dat_path: String,
+    #[serde(
+        default,
+        alias = "eztrans_dat_path",
+        deserialize_with = "deserialize_eztrans_ehnd_path"
+    )]
+    pub eztrans_ehnd_path: String,
     #[serde(default = "default_eztrans_process_count")]
     pub eztrans_process_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -72,6 +76,26 @@ fn default_deepl_strategy() -> String {
 
 fn default_eztrans_process_count() -> u32 {
     2
+}
+
+fn deserialize_eztrans_ehnd_path<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    let path = std::path::Path::new(&value);
+    if path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("Dat"))
+    {
+        return Ok(path
+            .parent()
+            .map(|parent| parent.join("Ehnd"))
+            .unwrap_or_else(|| PathBuf::from("Ehnd"))
+            .to_string_lossy()
+            .into_owned());
+    }
+    Ok(value)
 }
 
 impl TranslationConfig {
@@ -285,7 +309,7 @@ impl Default for TranslationConfig {
             source_lang: "ja".to_string(),
             target_lang: "ko".to_string(),
             eztrans_dictionary_path: default_eztrans_subpath("JisJK.flat.bin"),
-            eztrans_dat_path: default_eztrans_subpath("Dat"),
+            eztrans_ehnd_path: default_eztrans_subpath("Ehnd"),
             eztrans_process_count: default_eztrans_process_count(),
             eztrans_postprocess_dictionary: Vec::new(),
             deepl_api_key: String::new(),

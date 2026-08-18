@@ -660,13 +660,13 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
     let mut config = Config::default();
     config.translation.engine = "eztrans".into();
     config.translation.eztrans_dictionary_path = "C:\\없는경로\\NotJisJK.flat.bin".into();
-    config.translation.eztrans_dat_path = "C:\\없는경로\\NotDat".into();
+    config.translation.eztrans_ehnd_path = "C:\\없는경로\\NotEhnd".into();
 
     let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
     let _dialog = DialogGuard(hwnd);
 
     let dll_warning = control(hwnd, ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL);
-    let dat_warning = control(hwnd, ctrl_id::EZTRANS_DAT_WARNING_LABEL);
+    let ehnd_warning = control(hwnd, ctrl_id::EZTRANS_EHND_WARNING_LABEL);
 
     super::with_settings_instance(|instance| {
         instance.switch_tab(super::TAB_TRANSLATION);
@@ -678,11 +678,11 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
         "잘못된 평면 사전 경로인데 경고 문구가 비어 있습니다"
     );
     assert!(
-        crate::dialogs::helpers::get_window_text(dat_warning).contains("사전 폴더가 아닙니다"),
-        "잘못된 Dat 경로인데 경고 문구가 비어 있습니다"
+        crate::dialogs::helpers::get_window_text(ehnd_warning).contains("필터 폴더가 아닙니다"),
+        "잘못된 Ehnd 경로인데 경고 문구가 비어 있습니다"
     );
     assert!(unsafe { IsWindowVisible(dll_warning).as_bool() });
-    assert!(unsafe { IsWindowVisible(dat_warning).as_bool() });
+    assert!(unsafe { IsWindowVisible(ehnd_warning).as_bool() });
 
     super::with_settings_instance(|instance| {
         instance.switch_tab(super::TAB_APPEARANCE);
@@ -692,8 +692,8 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
         "EzTrans 사전 경고 라벨이 외관 탭 위에 남아 있습니다"
     );
     assert!(
-        !unsafe { IsWindowVisible(dat_warning).as_bool() },
-        "EzTrans Dat 경고 라벨이 외관 탭 위에 남아 있습니다"
+        !unsafe { IsWindowVisible(ehnd_warning).as_bool() },
+        "EzTrans Ehnd 경고 라벨이 외관 탭 위에 남아 있습니다"
     );
 
     super::with_settings_instance(|instance| {
@@ -701,13 +701,18 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
         {
             let mut draft = instance.draft.borrow_mut();
             draft.translation.eztrans_dictionary_path = String::new();
-            draft.translation.eztrans_dat_path = String::new();
+            draft.translation.eztrans_ehnd_path = String::new();
         }
         instance.refresh_eztrans_path_warnings();
     });
     assert!(
-        crate::dialogs::helpers::get_window_text(dll_warning).is_empty(),
-        "경로가 비었는데도 사전 경고가 남아 있습니다"
+        crate::dialogs::helpers::get_window_text(dll_warning)
+            .contains("EzTrans 평면 사전이 아닙니다"),
+        "경로가 비었는데도 사전 경고가 표시되지 않습니다"
+    );
+    assert!(
+        crate::dialogs::helpers::get_window_text(ehnd_warning).contains("필터 폴더가 아닙니다"),
+        "Ehnd 경로가 비었는데도 필수 설정 경고가 표시되지 않습니다"
     );
 }
 
