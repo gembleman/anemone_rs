@@ -131,6 +131,9 @@ impl App {
                         }
                     } else {
                         self.sync_client_size(hwnd);
+                        if let Err(e) = self.paint() {
+                            tracing::warn!("paint failed after size-move exit: {e}");
+                        }
                     }
                     Some(LRESULT(0))
                 }
@@ -144,6 +147,9 @@ impl App {
 
                 WM_DPICHANGED => {
                     Self::apply_dpi_rect(hwnd, lparam);
+                    if self.model.runtime.resizing {
+                        return Some(LRESULT(0));
+                    }
                     if !self.sync_client_size(hwnd)
                         && let Err(e) = self.paint()
                     {
