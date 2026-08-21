@@ -28,12 +28,10 @@ pub struct TranslationConfig {
     pub target_lang: String,
     #[serde(default, alias = "eztrans_dll_path")]
     pub eztrans_dictionary_path: String,
-    #[serde(
-        default,
-        alias = "eztrans_dat_path",
-        deserialize_with = "deserialize_eztrans_ehnd_path"
-    )]
+    #[serde(default)]
     pub eztrans_ehnd_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) eztrans_dat_path: Option<String>,
     #[serde(default = "default_eztrans_process_count")]
     pub eztrans_process_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -78,24 +76,20 @@ fn default_eztrans_process_count() -> u32 {
     2
 }
 
-fn deserialize_eztrans_ehnd_path<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = String::deserialize(deserializer)?;
-    let path = std::path::Path::new(&value);
+fn dat_to_sibling_ehnd(dat_path: &str) -> String {
+    let path = std::path::Path::new(dat_path);
     if path
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("Dat"))
     {
-        return Ok(path
+        return path
             .parent()
             .map(|parent| parent.join("Ehnd"))
             .unwrap_or_else(|| PathBuf::from("Ehnd"))
             .to_string_lossy()
-            .into_owned());
+            .into_owned();
     }
-    Ok(value)
+    dat_path.to_string()
 }
 
 impl TranslationConfig {
@@ -211,6 +205,16 @@ impl TranslationConfig {
         }
     }
 
+    pub(crate) fn migrate_legacy_ehnd_path(&mut self) {
+        let Some(dat_path) = self.eztrans_dat_path.take() else {
+            return;
+        };
+        if !self.eztrans_ehnd_path.trim().is_empty() {
+            return;
+        }
+        self.eztrans_ehnd_path = dat_to_sibling_ehnd(&dat_path);
+    }
+
     pub fn set_source_language(&mut self, lang: crate::translation::Language) {
         self.source_lang = crate::translation::lang_utils::to_code(lang).to_string();
     }
@@ -310,6 +314,7 @@ impl Default for TranslationConfig {
             target_lang: "ko".to_string(),
             eztrans_dictionary_path: default_eztrans_subpath("JisJK.flat.bin"),
             eztrans_ehnd_path: default_eztrans_subpath("Ehnd"),
+            eztrans_dat_path: None,
             eztrans_process_count: default_eztrans_process_count(),
             eztrans_postprocess_dictionary: Vec::new(),
             deepl_api_key: String::new(),

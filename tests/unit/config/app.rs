@@ -95,6 +95,35 @@ eztrans_dat_path = "Dat"
 }
 
 #[test]
+fn explicit_eztrans_ehnd_key_is_never_rewritten_even_if_named_dat() {
+    let loaded = Config::from_toml_str(
+        r#"
+[translation]
+engine = "eztrans"
+eztrans_ehnd_path = 'C:\custom\tools\Dat'
+"#,
+    )
+    .expect("explicit ehnd key should load as-is");
+
+    assert_eq!(loaded.translation.eztrans_ehnd_path, r"C:\custom\tools\Dat");
+}
+
+#[test]
+fn explicit_eztrans_ehnd_key_wins_over_the_legacy_dat_key() {
+    let loaded = Config::from_toml_str(
+        r#"
+[translation]
+engine = "eztrans"
+eztrans_ehnd_path = 'C:\custom\Ehnd'
+eztrans_dat_path = 'C:\old\Dat'
+"#,
+    )
+    .expect("both keys should be readable");
+
+    assert_eq!(loaded.translation.eztrans_ehnd_path, r"C:\custom\Ehnd");
+}
+
+#[test]
 fn future_schema_version_is_rejected() {
     let error = Config::from_toml_str("schema_version = 999\n").unwrap_err();
     assert!(matches!(

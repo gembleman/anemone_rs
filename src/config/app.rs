@@ -157,6 +157,8 @@ impl Config {
             self.schema_version = 1;
         }
 
+        self.translation.migrate_legacy_ehnd_path();
+
         Ok(())
     }
 
