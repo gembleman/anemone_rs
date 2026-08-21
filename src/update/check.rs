@@ -9,7 +9,11 @@ use super::{
 pub enum UpdateCheck {
     UpToDate,
     Available(AvailableUpdate),
-    Unsupported { version: Version, reason: String },
+    Unsupported {
+        version: Version,
+        reason: String,
+        release_page_url: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +122,7 @@ fn evaluate_release(
         Ok(UpdateCheck::Unsupported {
             version: version.clone(),
             reason: reason.to_string(),
+            release_page_url: release.html_url.clone(),
         })
     };
 
