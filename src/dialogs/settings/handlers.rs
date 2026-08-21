@@ -747,27 +747,34 @@ impl SettingsDialog {
             )
         };
 
-        let dictionary_invalid =
-            TranslationSettingsEditor::eztrans_dictionary_invalid(&dictionary_path);
+        let dictionary_empty = dictionary_path.trim().is_empty();
+        let dictionary_invalid = !dictionary_empty
+            && TranslationSettingsEditor::eztrans_dictionary_invalid(&dictionary_path);
         if dictionary_invalid {
             tracing::warn!("EzTrans 평면 사전으로 쓸 수 없는 파일입니다: {dictionary_path}");
         }
         self.set_control_text(
             ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL,
-            if dictionary_invalid {
+            if dictionary_empty {
+                "⚠ EzTrans 평면 사전이 선택되지 않았습니다. JisJK.flat.bin을 선택하세요."
+            } else if dictionary_invalid {
                 "⚠ EzTrans 평면 사전이 아닙니다. JisJK.flat.bin을 선택하세요."
             } else {
                 ""
             },
         );
 
-        let ehnd_invalid = TranslationSettingsEditor::eztrans_ehnd_invalid(&ehnd_path);
+        let ehnd_empty = ehnd_path.trim().is_empty();
+        let ehnd_invalid =
+            !ehnd_empty && TranslationSettingsEditor::eztrans_ehnd_invalid(&ehnd_path);
         if ehnd_invalid {
             tracing::warn!("EzTrans Ehnd 폴더로 쓸 수 없는 경로입니다: {ehnd_path}");
         }
         self.set_control_text(
             ctrl_id::EZTRANS_EHND_WARNING_LABEL,
-            if ehnd_invalid {
+            if ehnd_empty {
+                "⚠ EzTrans 필터 폴더가 선택되지 않았습니다. Ehnd 폴더를 선택하세요."
+            } else if ehnd_invalid {
                 "⚠ EzTrans 필터 폴더가 아닙니다. Ehnd 폴더를 선택하세요."
             } else {
                 ""
