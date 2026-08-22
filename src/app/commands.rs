@@ -31,6 +31,9 @@ pub(super) fn command_from_menu_id(id: u16) -> Option<state::AppCommand> {
         menu::id::FILE_TRANS => Some(state::AppCommand::FileTrans),
         menu::id::TEXT_SIZE_UP => Some(state::AppCommand::TextSizeUp),
         menu::id::TEXT_SIZE_DOWN => Some(state::AppCommand::TextSizeDown),
+        menu::id::HOOK_SELECT => Some(state::AppCommand::HookSelectTarget),
+        menu::id::HOOK_FIND => Some(state::AppCommand::HookFind),
+        menu::id::HOOK_STOP => Some(state::AppCommand::HookStop),
         menu::id::EXIT => Some(state::AppCommand::Exit),
         _ => None,
     }
@@ -53,7 +56,8 @@ impl App {
             return Ok(());
         }
         let result = (|| {
-            self.menu.build(&self.model.config)?;
+            let hook_active = self.model.runtime.hook_session.is_some();
+            self.menu.build(&self.model.config, hook_active)?;
             if let Some(command) = self.menu.show(self.hwnd, x, y)? {
                 self.handle_menu_command(command)?;
             }
@@ -72,6 +76,40 @@ impl App {
         let effects = self.model.update(state::AppAction::Command(command));
         self.run_effects(effects);
         Ok(())
+    }
+
+    pub(super) fn open_hook_select_dialog(&mut self) {
+        let main_hwnd = self.hwnd;
+        let hook = self.services.hook.clone();
+        Self::open_dialog_generic("hook_select", || {
+            crate::dialogs::hook_select::HookSelectDialog::show(main_hwnd, hook)
+        });
+    }
+
+    pub(super) fn open_hook_find_dialog(&mut self) {
+        if self.model.runtime.hook_session.is_none() {
+            tracing::warn!("후킹 세션이 없어 후크 찾기를 열 수 없습니다");
+            return;
+        }
+        let main_hwnd = self.hwnd;
+        let hook = self.services.hook.clone();
+        Self::open_dialog_generic("hook_find", || {
+            crate::dialogs::hook_find::HookFindDialog::show(main_hwnd, hook)
+        });
+    }
+
+    pub(super) fn stop_hook_session(&mut self) {
+        let Some(session) = self.model.runtime.hook_session.take() else {
+            return;
+        };
+        tracing::info!(
+            pid = session.pid,
+            name = %session.process_name,
+            arch = %session.arch_label,
+            "후킹 중지 요청"
+        );
+        let _ = self.services.hook.request(crate::hook::HookRequest::Detach);
+        self.clear_hook_pending();
     }
 
     fn open_dialog_generic<F, E>(dialog_name: &str, create_fn: F)

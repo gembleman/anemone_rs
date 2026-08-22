@@ -116,6 +116,9 @@ pub(super) enum AppCommand {
     FileTrans,
     TextSizeUp,
     TextSizeDown,
+    HookSelectTarget,
+    HookFind,
+    HookStop,
     Exit,
 }
 
@@ -128,6 +131,15 @@ pub(super) struct AppState {
     pub overlay_notice: Option<OverlayNotice>,
     pub pending_translation: Option<PendingTranslation>,
     pub clipboard_debounce: ClipboardDebounce,
+    pub hook_session: Option<HookSessionInfo>,
+    pub hook_merger: crate::hook::text_bridge::TextMerger,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct HookSessionInfo {
+    pub pid: u32,
+    pub process_name: String,
+    pub arch_label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +196,7 @@ pub(super) enum Effect {
     Close,
     RequestUpdateCheck,
     RequestUpdateApply,
+    HookStop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +205,8 @@ pub(super) enum DialogKind {
     Translate,
     Backlog,
     FileTranslation,
+    HookSelect,
+    HookFind,
 }
 
 impl AppModel {
@@ -270,6 +285,9 @@ impl AppModel {
             AppCommand::Translate => vec![Effect::OpenDialog(DialogKind::Translate)],
             AppCommand::Backlog => vec![Effect::OpenDialog(DialogKind::Backlog)],
             AppCommand::FileTrans => vec![Effect::OpenDialog(DialogKind::FileTranslation)],
+            AppCommand::HookSelectTarget => vec![Effect::OpenDialog(DialogKind::HookSelect)],
+            AppCommand::HookFind => vec![Effect::OpenDialog(DialogKind::HookFind)],
+            AppCommand::HookStop => vec![Effect::HookStop],
             AppCommand::TextSizeUp => {
                 let new_size = (self.config.translation_style.size + 1).min(100);
                 self.set_all_text_sizes(new_size);

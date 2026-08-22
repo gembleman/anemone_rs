@@ -10,3 +10,4 @@ pub(crate) const WM_APP_ACTION: u32 = WM_APP + 5;
 pub(crate) const WM_APP_MAGNETIC_TARGET_SELECTED: u32 = WM_APP + 6;
 pub(crate) const WM_UPDATE_RESULT: u32 = WM_APP + 40;
 pub(crate) const WM_UPDATE_PROGRESS: u32 = WM_APP + 41;
+pub(crate) const WM_APP_HOOK_STATE: u32 = WM_APP + 7;

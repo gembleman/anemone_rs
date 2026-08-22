@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ColorType, HotkeyConfig, TextAlign, TextStyle, TextType, TranslationConfig};
+use super::{
+    ColorType, HookConfig, HotkeyConfig, TextAlign, TextStyle, TextType, TranslationConfig,
+};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -55,6 +57,9 @@ pub struct Config {
     #[serde(default)]
     pub hotkeys: HotkeyConfig,
 
+    #[serde(default)]
+    pub hook: HookConfig,
+
     #[serde(default = "default_update_check_enabled")]
     pub update_check_enabled: bool,
     #[serde(default)]
@@ -104,6 +109,8 @@ impl Default for Config {
             translation: TranslationConfig::default(),
 
             hotkeys: HotkeyConfig::default(),
+
+            hook: HookConfig::default(),
 
             update_check_enabled: true,
             last_update_check: 0,

@@ -142,7 +142,7 @@ impl App {
         self.services.translation_ui.cancel(self.hwnd);
     }
 
-    fn request_translation_async(&mut self, text: &str) {
+    pub(super) fn request_translation_async(&mut self, text: &str) {
         use crate::translation::PreparedJob;
 
         let cache_enabled = self.model.config.clipboard_cache_enabled;
@@ -178,10 +178,10 @@ impl App {
 
         let original: Arc<str> = Arc::from(text);
 
-        let request = self
-            .services
-            .translation_ui
-            .request(self.hwnd, Arc::clone(&original), (*job).clone());
+        let request =
+            self.services
+                .translation_ui
+                .request(self.hwnd, Arc::clone(&original), (*job).clone());
 
         match request {
             Ok(req_id) => {
