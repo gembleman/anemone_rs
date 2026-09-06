@@ -37,6 +37,14 @@ impl SettingsDialog {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
             for &hwnd in &self.tab_controls[new_tab] {
+                if new_tab == TAB_TRANSLATION
+                    && self
+                        .engine_controls
+                        .iter()
+                        .any(|group| group.contains(&hwnd))
+                {
+                    continue;
+                }
                 let _ = ShowWindow(hwnd, SW_SHOW);
             }
         }

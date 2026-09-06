@@ -8,7 +8,7 @@ use super::{SettingsDialog, ctrl_id};
 use crate::config::{ColorType, TextType};
 use crate::dialogs::color::{ColorDialog, ColorDialogConfig};
 use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
-use crate::translation::settings::{TranslationSettingChange, TranslationSettingsEditor};
+use crate::translation::settings::TranslationSettingChange;
 use crate::win32::to_wide;
 type Result<T> = windows_core::Result<T>;
 
@@ -238,50 +238,6 @@ impl SettingsDialog {
         }];
         crate::dialogs::file_dialog::open_file(self.hwnd, title, &filters)
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
-    }
-
-    pub(super) fn refresh_eztrans_path_warnings(&self) {
-        let (dictionary_path, ehnd_path) = {
-            let config = self.draft.borrow();
-            (
-                config.translation.eztrans_dictionary_path.clone(),
-                config.translation.eztrans_ehnd_path.clone(),
-            )
-        };
-
-        let dictionary_empty = dictionary_path.trim().is_empty();
-        let dictionary_invalid = !dictionary_empty
-            && TranslationSettingsEditor::eztrans_dictionary_invalid(&dictionary_path);
-        if dictionary_invalid {
-            tracing::warn!("EzTrans 평면 사전으로 쓸 수 없는 파일입니다: {dictionary_path}");
-        }
-        self.set_control_text(
-            ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL,
-            if dictionary_empty {
-                "⚠ EzTrans 평면 사전이 선택되지 않았습니다. JisJK.flat.bin을 선택하세요."
-            } else if dictionary_invalid {
-                "⚠ EzTrans 평면 사전이 아닙니다. JisJK.flat.bin을 선택하세요."
-            } else {
-                ""
-            },
-        );
-
-        let ehnd_empty = ehnd_path.trim().is_empty();
-        let ehnd_invalid =
-            !ehnd_empty && TranslationSettingsEditor::eztrans_ehnd_invalid(&ehnd_path);
-        if ehnd_invalid {
-            tracing::warn!("EzTrans Ehnd 폴더로 쓸 수 없는 경로입니다: {ehnd_path}");
-        }
-        self.set_control_text(
-            ctrl_id::EZTRANS_EHND_WARNING_LABEL,
-            if ehnd_empty {
-                "⚠ EzTrans 필터 폴더가 선택되지 않았습니다. Ehnd 폴더를 선택하세요."
-            } else if ehnd_invalid {
-                "⚠ EzTrans 필터 폴더가 아닙니다. Ehnd 폴더를 선택하세요."
-            } else {
-                ""
-            },
-        );
     }
 
     pub(super) fn show_file_dialog_error(&self, error: &windows_core::Error) {

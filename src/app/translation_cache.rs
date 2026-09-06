@@ -12,7 +12,7 @@ const CACHE_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 const CACHE_MAX_ROWS: i64 = 10_000;
 const PUTS_PER_PRUNE: u64 = 100;
 const VACUUM_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
-const UI_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const UI_BUSY_TIMEOUT: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -26,7 +26,9 @@ pub struct TranslationCacheStore {
     conn: Option<RefCell<Connection>>,
     db_path: Option<PathBuf>,
     puts_since_prune: Cell<u64>,
-    vacuum_in_progress: Arc<AtomicBool>,
+    clear_in_progress: Arc<AtomicBool>,
+    #[cfg(not(test))]
+    prune_in_progress: Arc<AtomicBool>,
 }
 
 impl TranslationCacheStore {
@@ -37,9 +39,11 @@ impl TranslationCacheStore {
                     conn: Some(RefCell::new(conn)),
                     db_path: Some(path.to_path_buf()),
                     puts_since_prune: Cell::new(0),
-                    vacuum_in_progress: Arc::new(AtomicBool::new(false)),
+                    clear_in_progress: Arc::new(AtomicBool::new(false)),
+                    #[cfg(not(test))]
+                    prune_in_progress: Arc::new(AtomicBool::new(false)),
                 };
-                store.prune();
+                store.schedule_prune();
                 store
             }
             Err(error) => {
@@ -48,7 +52,9 @@ impl TranslationCacheStore {
                     conn: None,
                     db_path: None,
                     puts_since_prune: Cell::new(0),
-                    vacuum_in_progress: Arc::new(AtomicBool::new(false)),
+                    clear_in_progress: Arc::new(AtomicBool::new(false)),
+                    #[cfg(not(test))]
+                    prune_in_progress: Arc::new(AtomicBool::new(false)),
                 }
             }
         }
@@ -58,10 +64,12 @@ impl TranslationCacheStore {
         time::OffsetDateTime::now_utc().unix_timestamp()
     }
 
+    #[cfg(test)]
     fn prune(&self) {
         self.prune_at(Self::now_secs());
     }
 
+    #[cfg(test)]
     fn prune_at(&self, now: i64) {
         let Some(conn) = self.conn.as_ref() else {
             return;
@@ -133,6 +141,9 @@ impl TranslationCacheStore {
     }
 
     pub fn get(&self, key: &CacheKey) -> Option<String> {
+        if self.clear_in_progress.load(Ordering::Acquire) {
+            return None;
+        }
         let conn = self.conn.as_ref()?;
         let conn = conn.borrow();
         let result = conn
@@ -162,6 +173,13 @@ impl TranslationCacheStore {
     }
 
     pub fn put(&self, key: &CacheKey, translation: &str) {
+        if self.clear_in_progress.load(Ordering::Acquire) {
+            return;
+        }
+        #[cfg(not(test))]
+        if self.prune_in_progress.load(Ordering::Acquire) {
+            return;
+        }
         let Some(conn) = self.conn.as_ref() else {
             return;
         };
@@ -191,7 +209,7 @@ impl TranslationCacheStore {
         let puts = self.puts_since_prune.get() + 1;
         if puts >= PUTS_PER_PRUNE {
             self.puts_since_prune.set(0);
-            self.prune();
+            self.schedule_prune();
         } else {
             self.puts_since_prune.set(puts);
         }
@@ -199,49 +217,106 @@ impl TranslationCacheStore {
 
     pub fn clear(&self) {
         self.puts_since_prune.set(0);
-        let Some(conn) = self.conn.as_ref() else {
-            return;
-        };
-        if let Err(error) = conn.borrow().execute("DELETE FROM translation_cache", []) {
-            tracing::warn!("번역 캐시 비우기 실패: {error}");
-            return;
-        }
         let Some(path) = self.db_path.as_ref() else {
             return;
         };
-        Self::vacuum_in_background(path, Arc::clone(&self.vacuum_in_progress));
-    }
-
-    fn vacuum_in_background(path: &Path, in_progress: Arc<AtomicBool>) {
-        if in_progress
+        if self
+            .clear_in_progress
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            tracing::debug!("translation cache VACUUM already running; skipping");
             return;
         }
+        let path = path.to_path_buf();
+        let in_progress = Arc::clone(&self.clear_in_progress);
+        let spawn = std::thread::Builder::new()
+            .name("anemone-cache-clear".to_string())
+            .spawn(move || {
+                let result = Connection::open(&path).and_then(|conn| {
+                    conn.busy_timeout(VACUUM_BUSY_TIMEOUT)?;
+                    conn.execute("DELETE FROM translation_cache", [])?;
+                    conn.execute("VACUUM", [])?;
+                    Ok(())
+                });
+                in_progress.store(false, Ordering::Release);
+                match result {
+                    Ok(()) => tracing::debug!("translation cache clear complete"),
+                    Err(error) => tracing::warn!("번역 캐시 비우기 실패: {error}"),
+                }
+            });
+        if let Err(error) = spawn {
+            self.clear_in_progress.store(false, Ordering::Release);
+            tracing::warn!("번역 캐시 정리 스레드를 시작하지 못했습니다: {error}");
+        }
+    }
 
-        struct ResetOnDrop(Arc<AtomicBool>);
-        impl Drop for ResetOnDrop {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
+    #[cfg(not(test))]
+    fn prune_in_background(&self) {
+        let Some(path) = self.db_path.as_ref() else {
+            return;
+        };
+        if self
+            .prune_in_progress
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let path = path.to_path_buf();
+        let in_progress = Arc::clone(&self.prune_in_progress);
+        let now = Self::now_secs();
+        let spawn = std::thread::Builder::new()
+            .name("anemone-cache-prune".to_string())
+            .spawn(move || {
+                let result = Connection::open(&path).and_then(|conn| {
+                    conn.busy_timeout(VACUUM_BUSY_TIMEOUT)?;
+                    Self::prune_connection(&conn, now);
+                    Ok(())
+                });
+                in_progress.store(false, Ordering::Release);
+                if let Err(error) = result {
+                    tracing::warn!("번역 캐시 백그라운드 정리 실패: {error}");
+                }
+            });
+        if let Err(error) = spawn {
+            self.prune_in_progress.store(false, Ordering::Release);
+            tracing::warn!("번역 캐시 정리 스레드를 시작하지 못했습니다: {error}");
+        }
+    }
+
+    fn schedule_prune(&self) {
+        #[cfg(test)]
+        self.prune();
+        #[cfg(not(test))]
+        self.prune_in_background();
+    }
+
+    #[cfg(not(test))]
+    fn prune_connection(conn: &Connection, now: i64) {
+        let cutoff = now - CACHE_TTL_SECS;
+        match conn.execute(
+            "DELETE FROM translation_cache WHERE updated_at < ?1",
+            [cutoff],
+        ) {
+            Ok(removed) if removed > 0 => tracing::debug!(removed, "translation cache TTL prune"),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("번역 캐시 TTL 정리 실패: {error}");
+                return;
             }
         }
-
-        let path = path.to_path_buf();
-        std::thread::spawn(move || {
-            let _guard = ResetOnDrop(in_progress);
-            let result = Connection::open(&path)
-                .and_then(|conn| {
-                    conn.busy_timeout(VACUUM_BUSY_TIMEOUT)?;
-                    conn.execute("VACUUM", [])
-                })
-                .map(|_| ());
-            match result {
-                Ok(()) => tracing::debug!("translation cache VACUUM complete"),
-                Err(error) => tracing::warn!("번역 캐시 VACUUM 실패: {error}"),
-            }
-        });
+        match conn.execute(
+            "DELETE FROM translation_cache
+             WHERE rowid NOT IN (
+                 SELECT rowid FROM translation_cache
+                 ORDER BY updated_at DESC LIMIT ?1
+             )",
+            [CACHE_MAX_ROWS],
+        ) {
+            Ok(removed) if removed > 0 => tracing::debug!(removed, "translation cache cap prune"),
+            Ok(_) => {}
+            Err(error) => tracing::warn!("번역 캐시 상한 정리 실패: {error}"),
+        }
     }
 }
 

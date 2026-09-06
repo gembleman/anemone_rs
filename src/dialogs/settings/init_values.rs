@@ -1,6 +1,5 @@
 use super::*;
 use crate::config::TextAlign;
-use crate::translation::settings::TranslationSettingsEditor;
 use secret_format::format_deepl_key;
 use windows_core::{Error, HRESULT};
 
@@ -116,23 +115,15 @@ impl SettingsDialog {
     }
 
     fn initialize_eztrans_values(&self, config: &Config) -> Result<()> {
-        let dictionary_path = &config.translation.eztrans_dictionary_path;
-        let dictionary_display =
-            if TranslationSettingsEditor::eztrans_dictionary_invalid(dictionary_path) {
-                ""
-            } else {
-                dictionary_path.as_str()
-            };
-        self.set_text(ctrl_id::EZTRANS_DICTIONARY_EDIT, dictionary_display)?;
+        self.set_text(
+            ctrl_id::EZTRANS_DICTIONARY_EDIT,
+            &config.translation.eztrans_dictionary_path,
+        )?;
         self.set_text(ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL, "")?;
-
-        let ehnd_path = &config.translation.eztrans_ehnd_path;
-        let ehnd_display = if TranslationSettingsEditor::eztrans_ehnd_invalid(ehnd_path) {
-            ""
-        } else {
-            ehnd_path.as_str()
-        };
-        self.set_text(ctrl_id::EZTRANS_EHND_EDIT, ehnd_display)?;
+        self.set_text(
+            ctrl_id::EZTRANS_EHND_EDIT,
+            &config.translation.eztrans_ehnd_path,
+        )?;
         self.set_text(ctrl_id::EZTRANS_EHND_WARNING_LABEL, "")?;
         self.set_text(
             ctrl_id::EZTRANS_DICTIONARY_COUNT_LABEL,
@@ -177,7 +168,6 @@ impl SettingsDialog {
 
     fn initialize_mys_translater_values(&self, _config: &Config) -> Result<()> {
         self.refresh_mys_token_status();
-        self.refresh_mys_usage();
         Ok(())
     }
 
