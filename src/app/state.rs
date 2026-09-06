@@ -196,6 +196,10 @@ pub(super) enum AppAction {
     CommitSettings(SettingsDraft),
     ClearBacklog,
     ClearTranslationCache,
+    SetTranslationRoute {
+        route: crate::config::TranslationRoute,
+        config: crate::config::TranslationRouteConfig,
+    },
     SaveHookProfile {
         hook_name: String,
         hook_code: Option<String>,
@@ -273,11 +277,15 @@ impl AppModel {
                 let last_update_check = self.config.last_update_check;
                 let hotkeys = self.config.hotkeys.clone();
                 let hook = self.config.hook.clone();
+                let manual = self.config.translation.manual.clone();
+                let file = self.config.translation.file.clone();
                 let placement = WindowPlacement::capture(&self.config);
                 self.config = draft.into_config();
                 self.config.last_update_check = last_update_check;
                 self.config.hotkeys = hotkeys;
                 self.config.hook = hook;
+                self.config.translation.manual = manual;
+                self.config.translation.file = file;
                 placement.restore(&mut self.config);
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
@@ -285,10 +293,14 @@ impl AppModel {
                 let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
                 let last_update_check = self.config.last_update_check;
                 let hook = self.config.hook.clone();
+                let manual = self.config.translation.manual.clone();
+                let file = self.config.translation.file.clone();
                 let placement = WindowPlacement::capture(&self.config);
                 self.config = draft.into_config();
                 self.config.last_update_check = last_update_check;
                 self.config.hook = hook;
+                self.config.translation.manual = manual;
+                self.config.translation.file = file;
                 placement.restore(&mut self.config);
                 let mut effects =
                     vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
@@ -302,6 +314,12 @@ impl AppModel {
                 Vec::new()
             }
             AppAction::ClearTranslationCache => vec![Effect::ClearTranslationCache],
+            AppAction::SetTranslationRoute { route, config } => {
+                if !self.config.translation.set_route_config(route, config) {
+                    return Vec::new();
+                }
+                vec![Effect::SaveConfig]
+            }
             AppAction::SaveHookProfile {
                 hook_name,
                 hook_code,

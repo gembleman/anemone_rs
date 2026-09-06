@@ -43,7 +43,10 @@ pub(super) fn run(args: Args) -> Result<(), String> {
     run_with_config(args, Config::load_or_default())
 }
 
-pub(super) fn run_with_config(args: Args, config: Config) -> Result<(), String> {
+pub(super) fn run_with_config(args: Args, mut config: Config) -> Result<(), String> {
+    config
+        .translation
+        .activate_route(crate::config::TranslationRoute::File);
     let Args {
         input,
         output,

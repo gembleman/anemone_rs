@@ -12,6 +12,35 @@ pub struct EzTransPostprocessEntry {
     pub target: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranslationRoute {
+    Manual,
+    File,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranslationRouteConfig {
+    #[serde(deserialize_with = "deserialize_engine")]
+    pub engine: String,
+    #[serde(deserialize_with = "deserialize_language")]
+    pub source_lang: String,
+    #[serde(deserialize_with = "deserialize_language")]
+    pub target_lang: String,
+    pub custom_api: String,
+}
+
+impl Default for TranslationRouteConfig {
+    fn default() -> Self {
+        Self {
+            engine: default_engine(),
+            source_lang: default_source_lang(),
+            target_lang: default_target_lang(),
+            custom_api: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TranslationConfig {
     #[serde(default = "default_engine", deserialize_with = "deserialize_engine")]
@@ -26,6 +55,10 @@ pub struct TranslationConfig {
         deserialize_with = "deserialize_language"
     )]
     pub target_lang: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual: Option<TranslationRouteConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<TranslationRouteConfig>,
     #[serde(default, alias = "eztrans_dll_path")]
     pub eztrans_dictionary_path: String,
     #[serde(default)]
@@ -122,6 +155,53 @@ impl TranslationConfig {
 
     pub fn set_engine(&mut self, engine: crate::translation::TranslationEngine) {
         self.engine = engine.to_str().to_string();
+    }
+
+    pub fn activate_route(&mut self, route: TranslationRoute) {
+        let selection = match route {
+            TranslationRoute::Manual => self.manual.clone(),
+            TranslationRoute::File => self.file.clone(),
+        };
+        let Some(selection) = selection else {
+            return;
+        };
+        self.engine = selection.engine;
+        self.source_lang = selection.source_lang;
+        self.target_lang = selection.target_lang;
+        self.custom_api = selection.custom_api;
+        if !self.custom_apis.is_empty() && self.active_custom_api_index().is_err() {
+            self.custom_api = self.custom_apis[0].name.clone();
+        }
+    }
+
+    pub fn store_active_route(&mut self, route: TranslationRoute) -> TranslationRouteConfig {
+        let selection = TranslationRouteConfig {
+            engine: self.engine.clone(),
+            source_lang: self.source_lang.clone(),
+            target_lang: self.target_lang.clone(),
+            custom_api: self.custom_api.clone(),
+        };
+        match route {
+            TranslationRoute::Manual => self.manual = Some(selection.clone()),
+            TranslationRoute::File => self.file = Some(selection.clone()),
+        }
+        selection
+    }
+
+    pub fn set_route_config(
+        &mut self,
+        route: TranslationRoute,
+        selection: TranslationRouteConfig,
+    ) -> bool {
+        let slot = match route {
+            TranslationRoute::Manual => &mut self.manual,
+            TranslationRoute::File => &mut self.file,
+        };
+        if slot.as_ref() == Some(&selection) {
+            return false;
+        }
+        *slot = Some(selection);
+        true
     }
 
     pub fn active_custom_api(&self) -> Result<&CustomApiConfig, CustomApiSelectionError> {
@@ -326,6 +406,8 @@ impl Default for TranslationConfig {
             engine: "eztrans".to_string(),
             source_lang: "ja".to_string(),
             target_lang: "ko".to_string(),
+            manual: None,
+            file: None,
             eztrans_dictionary_path: default_eztrans_subpath("JisJK.flat.bin"),
             eztrans_ehnd_path: default_eztrans_subpath("Ehnd"),
             eztrans_dat_path: None,
