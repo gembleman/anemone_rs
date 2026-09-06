@@ -38,6 +38,8 @@ mod ctrl_id {
     pub const ENGINE_LABEL: u16 = 4040;
 }
 
+const UNSUPPORTED_ENGINE_NOTICE: &str = "현재 번역 엔진은 파일 번역을 지원하지 않습니다.\r\n\"번역\" 또는 \"설정\" 다이얼로그에서 다른 엔진을 선택해 주세요.";
+
 pub struct FileTransDialog {
     hwnd: HWND,
     config: Config,
@@ -215,9 +217,15 @@ impl FileTransDialog {
                 Ok(engine) => engine,
                 Err(error) => {
                     let _ = set_window_text(self.engine_label, &format!("번역 설정 오류: {error}"));
+                    self.set_translate_enabled(false);
                     return;
                 }
             };
+            if !engine.supports_file_translation() {
+                let _ = set_window_text(self.engine_label, UNSUPPORTED_ENGINE_NOTICE);
+                self.set_translate_enabled(false);
+                return;
+            }
             let engine_name: String = match engine {
                 TranslationEngine::EzTrans => "EzTrans64".into(),
                 TranslationEngine::Google => "Google".into(),
@@ -227,7 +235,7 @@ impl FileTransDialog {
                     Ok(provider) => format!("LLM: {}", provider.display_name()),
                     Err(error) => format!("LLM 설정 오류: {error}"),
                 },
-                TranslationEngine::MysTranslater => "MyS Translater".into(),
+                TranslationEngine::MysTranslater => unreachable!(),
                 TranslationEngine::Custom => match config.translation.active_custom_api() {
                     Ok(api) => format!("Custom API: {}", api.name),
                     Err(error) => format!("Custom API 설정 오류: {error}"),
@@ -253,6 +261,16 @@ impl FileTransDialog {
             "현재 번역 엔진: {engine_name} ({source} → {target})\r\n엔진/언어는 \"번역\" 또는 \"설정\" 다이얼로그에서 변경할 수 있습니다.",
         );
         let _ = set_window_text(self.engine_label, &text);
+        self.set_translate_enabled(true);
+    }
+
+    fn set_translate_enabled(&self, enabled: bool) {
+        let button = unsafe { GetDlgItem(self.hwnd, ctrl_id::BTN_TRANSLATE as i32) };
+        if !button.is_null() {
+            unsafe {
+                let _ = EnableWindow(button, i32::from(enabled));
+            }
+        }
     }
 
     fn browse_input_files(&mut self) {
@@ -377,6 +395,23 @@ impl FileTransDialog {
             return;
         }
         self.update_engine_label();
+
+        if !self
+            .config
+            .translation
+            .get_engine()
+            .is_ok_and(TranslationEngine::supports_file_translation)
+        {
+            unsafe {
+                let _ = MessageBoxW(
+                    self.hwnd,
+                    crate::win32::to_wide(UNSUPPORTED_ENGINE_NOTICE).as_ptr(),
+                    crate::win32::to_wide("번역 엔진 오류").as_ptr(),
+                    MB_ICONERROR,
+                );
+            }
+            return;
+        }
 
         if self.input_files.is_empty() {
             unsafe {

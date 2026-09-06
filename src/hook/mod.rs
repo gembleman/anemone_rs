@@ -52,7 +52,7 @@ pub(crate) fn set_session_identity(identity: Option<ProcessIdentity>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = identity;
 }
 
-#[cfg_attr(not(mys_private), allow(dead_code))]
+#[allow(dead_code)]
 pub fn session_identity() -> Option<ProcessIdentity> {
     SESSION_IDENTITY
         .lock()
@@ -65,17 +65,17 @@ fn compute_exe_digest(pid: u32) -> Option<String> {
 
     let path = process_list::process_image_full_path(pid)?;
     let file = std::fs::File::open(&path).ok()?;
-    let mut hasher = crate::update::sha256::Hasher::new().ok()?;
+    let mut hasher = crate::update::sha256::Hasher::new();
     let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
     let mut chunk = vec![0u8; 256 * 1024];
     loop {
         match reader.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => hasher.update(&chunk[..read]).ok()?,
+            Ok(read) => hasher.update(&chunk[..read]),
             Err(_) => return None,
         }
     }
-    Some(hasher.finish().ok()?.to_string())
+    Some(hasher.finish().to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

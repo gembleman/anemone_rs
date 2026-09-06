@@ -290,7 +290,7 @@ where
         return Ok(value);
     }
     Ok(super::secret::open(&value).unwrap_or_else(|error| {
-        tracing::warn!("저장된 번역 서버 토큰을 복호화할 수 없습니다: {error}");
+        tracing::warn!("저장된 토큰을 복호화할 수 없습니다: {error}");
         String::new()
     }))
 }

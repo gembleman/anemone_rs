@@ -133,7 +133,7 @@ async fn stream_to_file(
     max_bytes: u64,
     on_progress: &mut impl FnMut(DownloadProgress),
 ) -> Result<Digest, UpdateError> {
-    let mut hasher = Hasher::new()?;
+    let mut hasher = Hasher::new();
     let mut written: u64 = 0;
 
     on_progress(DownloadProgress { received: 0, total });
@@ -147,7 +147,7 @@ async fn stream_to_file(
         if written > max_bytes {
             return Err(UpdateError::TooLarge { limit: max_bytes });
         }
-        hasher.update(&chunk)?;
+        hasher.update(&chunk);
         file.write_all(&chunk)?;
         on_progress(DownloadProgress {
             received: written,
@@ -159,7 +159,7 @@ async fn stream_to_file(
     file.sync_all()?;
     drop(file);
 
-    Ok(hasher.finish()?)
+    Ok(hasher.finish())
 }
 
 async fn fetch_expected_digest(url: &str, asset_name: &str) -> Result<Digest, UpdateError> {

@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(mys_private)]
+#[path = "persistence_mys.rs"]
+mod mys;
+
 #[test]
 fn save_replaces_the_previous_generation_without_leaving_extra_files() {
     let root = unique_test_dir("save");
@@ -43,84 +47,6 @@ fn credentials_are_saved_in_the_plaintext_config_without_a_secret_store() {
         "test-credential-value"
     );
     assert!(!root.join("secrets.dat").exists());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn the_mys_translater_token_is_never_written_in_plaintext() {
-    let root = unique_test_dir("mys-token-encrypted");
-    let path = root.join("config.toml");
-    let mut config = Config::default();
-    config.translation.mys_translater_api_key = "mys-secret-token-value".to_string();
-
-    config.save_to_file(&path).unwrap();
-
-    let persisted = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        !persisted.contains("mys-secret-token-value"),
-        "설정 파일에 토큰이 평문으로 남았습니다"
-    );
-    assert!(persisted.contains(crate::config::secret::PREFIX));
-    assert_eq!(
-        Config::load_from_file(&path)
-            .unwrap()
-            .translation
-            .mys_translater_api_key,
-        "mys-secret-token-value"
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_legacy_plaintext_token_is_loaded_and_re_saved_encrypted() {
-    let root = unique_test_dir("mys-token-legacy");
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    std::fs::write(
-        &path,
-        "[translation]\nmys_translater_api_key = \"legacy-plain-token\"\n",
-    )
-    .unwrap();
-
-    let loaded = Config::load_from_file(&path).unwrap();
-    assert_eq!(
-        loaded.translation.mys_translater_api_key,
-        "legacy-plain-token"
-    );
-
-    loaded.save_to_file(&path).unwrap();
-    let persisted = std::fs::read_to_string(&path).unwrap();
-    assert!(!persisted.contains("legacy-plain-token"));
-    assert_eq!(
-        Config::load_from_file(&path)
-            .unwrap()
-            .translation
-            .mys_translater_api_key,
-        "legacy-plain-token"
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn an_undecryptable_token_empties_only_that_field() {
-    let root = unique_test_dir("mys-token-foreign");
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("config.toml");
-    let sealed = format!("{}00112233445566778899aabb", crate::config::secret::PREFIX);
-    std::fs::write(
-        &path,
-        format!(
-            "[translation]\nengine = \"papago\"\nmys_translater_api_key = \"{sealed}\"\n\
-             papago_client_id = \"keep-me\"\n"
-        ),
-    )
-    .unwrap();
-
-    let loaded = Config::load_from_file(&path).unwrap();
-
-    assert_eq!(loaded.translation.mys_translater_api_key, "");
-    assert_eq!(loaded.translation.papago_client_id, "keep-me");
-    assert_eq!(loaded.translation.engine, "papago");
     std::fs::remove_dir_all(root).unwrap();
 }
 

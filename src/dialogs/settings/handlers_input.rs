@@ -66,7 +66,7 @@ impl SettingsDialog {
             return;
         }
         self.apply_engine_state(engine);
-        if engine == TranslationEngine::MysTranslater && !crate::hook::session_active() {
+        if engine.requires_hook_session() && !crate::hook::session_active() {
             self.show_mys_translater_hook_notice();
         }
     }

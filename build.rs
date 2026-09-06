@@ -46,11 +46,13 @@ fn main() {
 fn detect_mys_private() {
     println!("cargo::rustc-check-cfg=cfg(mys_private)");
 
-    const PRIVATE_SOURCES: [&str; 5] = [
+    const PRIVATE_SOURCES: [&str; 7] = [
         "src/translation/mys_translater.rs",
         "src/translation/mys_usage.rs",
         "src/translation/mys_signup.rs",
+        "src/translation/tls_pin.rs",
         "src/dialogs/settings/mys_signup.rs",
+        "src/config/secret.rs",
         "src/config/secret_key.rs",
     ];
 

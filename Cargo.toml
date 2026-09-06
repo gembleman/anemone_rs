@@ -53,7 +53,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_Security",
     "Win32_Security_Authorization",
-    "Win32_Security_Cryptography",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
@@ -95,6 +94,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "tls12",
 ] }
 rustls-platform-verifier = "0.7"
+ring = "0.17"
 httpdate = "1.0"
 quick_cache = { version = "0.7", default-features = false }
 rusqlite = { version = "0.40", features = ["bundled"] }

@@ -138,6 +138,14 @@ impl TranslationEngine {
         }
     }
 
+    pub const fn requires_hook_session(self) -> bool {
+        matches!(self, Self::MysTranslater)
+    }
+
+    pub const fn supports_file_translation(self) -> bool {
+        !self.requires_hook_session()
+    }
+
     pub fn max_input_chars(self) -> usize {
         match self {
             Self::Google | Self::Papago => 5_000,

@@ -4,8 +4,9 @@ mod hook;
 pub mod hotkey;
 pub(crate) mod limits;
 mod llm;
+#[cfg_attr(not(mys_private), path = "secret_stub.rs")]
 pub(crate) mod secret;
-#[cfg_attr(not(mys_private), path = "secret_key_stub.rs")]
+#[cfg(mys_private)]
 mod secret_key;
 mod text;
 mod translation;
