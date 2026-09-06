@@ -118,8 +118,8 @@ impl Default for Config {
             text_margin_y: 10,
             name_margin: 5,
 
-            shadow_offset_x: 2,
-            shadow_offset_y: 2,
+            shadow_offset_x: 0,
+            shadow_offset_y: 0,
 
             separate_name: true,
 
