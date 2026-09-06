@@ -188,7 +188,10 @@ fn llm_provider_change_restores_each_providers_settings() {
     assert!(result.changed);
     assert_eq!(config.llm.model, "");
     assert_eq!(config.llm.api_key, "");
-    assert_eq!(config.llm.temperature, 0.3);
+    assert_eq!(
+        config.llm.temperature,
+        crate::config::limits::LLM_TEMPERATURE_DEFAULT
+    );
 
     config.llm.model = "anthropic-model".into();
     config.llm.api_key = "anthropic-key".into();

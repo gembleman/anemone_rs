@@ -1,14 +1,18 @@
 use std::mem::zeroed;
-use std::ptr::{addr_of_mut, write_unaligned};
+use std::ptr::write_unaligned;
 
 use crate::app::messages::WM_TRAY_ICON;
 use crate::win32::to_wide;
-use windows::{
-    Win32::{
-        Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::Shell::*,
-        UI::WindowsAndMessaging::*,
+use std::io;
+use windows_sys::Win32::{
+    Foundation::{HINSTANCE, HWND},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::{
+            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+        },
+        WindowsAndMessaging::{IDI_APPLICATION, LoadIconW, RegisterWindowMessageW},
     },
-    core::*,
 };
 
 pub struct TrayIcon {
@@ -24,25 +28,28 @@ impl TrayIcon {
         }
     }
 
-    pub fn create(&mut self, hwnd: HWND, icon_id: u32) -> Result<()> {
+    pub fn create(&mut self, hwnd: HWND, icon_id: u32) -> io::Result<()> {
         unsafe {
-            let hinstance = GetModuleHandleW(None)?;
+            let hinstance = GetModuleHandleW(std::ptr::null());
 
-            self.nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            self.nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
             self.nid.hWnd = hwnd;
             self.nid.uID = 1;
             self.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             self.nid.uCallbackMessage = WM_TRAY_ICON;
 
-            let icon = LoadIconW(Some(hinstance.into()), PCWSTR(icon_id as *const u16));
-            self.nid.hIcon =
-                icon.unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
+            let icon = LoadIconW(hinstance as HINSTANCE, icon_id as *const u16);
+            self.nid.hIcon = if icon.is_null() {
+                LoadIconW(std::ptr::null_mut(), IDI_APPLICATION)
+            } else {
+                icon
+            };
 
-            set_sz_tip(addr_of_mut!(self.nid.szTip), "아네모네");
+            set_sz_tip(&raw mut self.nid.szTip, "아네모네");
 
-            if !Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() {
+            if Shell_NotifyIconW(NIM_ADD, &self.nid) == 0 {
                 self.registered = false;
-                return Err(Error::from_thread());
+                return Err(io::Error::last_os_error());
             }
             self.registered = true;
 
@@ -62,7 +69,7 @@ impl TrayIcon {
     pub fn restore(&mut self) {
         if self.registered {
             unsafe {
-                if !Shell_NotifyIconW(NIM_ADD, &self.nid).as_bool() {
+                if Shell_NotifyIconW(NIM_ADD, &self.nid) == 0 {
                     tracing::warn!("Shell_NotifyIconW(NIM_ADD) failed during restore");
                 }
             }
@@ -72,7 +79,7 @@ impl TrayIcon {
 
 unsafe fn set_sz_tip(ptr: *mut [u16; 128], tip: &str) {
     const CAP: usize = 128;
-    let base = ptr as *mut u16;
+    let base = ptr.cast::<u16>();
     let tip_wide = to_wide(tip);
     let copy_len = tip_wide.len().min(CAP - 1);
     for (i, &c) in tip_wide.iter().take(copy_len).enumerate() {
@@ -90,5 +97,6 @@ impl Drop for TrayIcon {
 }
 
 pub fn register_taskbar_created_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+    let message = crate::win32::to_wide("TaskbarCreated");
+    unsafe { RegisterWindowMessageW(message.as_ptr()) }
 }

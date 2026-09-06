@@ -87,7 +87,7 @@ BEGIN
     CONTROL         "중앙", 1221, "BUTTON", BS_AUTORADIOBUTTON | WS_TABSTOP, 114, 50, 31, 11
     CONTROL         "오른쪽", 1222, "BUTTON", BS_AUTORADIOBUTTON | WS_TABSTOP, 151, 50, 37, 11
 
-    GROUPBOX        "윈도우 옵션", 2101, 9, 77, 263, 56
+    GROUPBOX        "윈도우 옵션", 2101, 9, 77, 263, 71
     CONTROL         "항상 위", 1210, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 17, 91, 46, 11
     CONTROL         "자석", 1211, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 71, 91, 40, 11
     CONTROL         "자석 최소화", 1212, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 120, 91, 63, 11
@@ -95,6 +95,7 @@ BEGIN
     CONTROL         "클릭 통과", 1215, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 126, 104, 51, 11
     CONTROL         "캐시 사용", 1216, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 17, 117, 55, 11
     PUSHBUTTON      "캐시 비우기", 1217, 178, 115, 85, 14
+    CONTROL         "소스 언어가 아닌 텍스트는 번역 생략", 1218, "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 17, 131, 210, 11
 
     GROUPBOX        "번역 설정", 2200, 9, 19, 263, 69
     LTEXT           "엔진:", 2201, 17, 32, 23, 10
@@ -103,14 +104,14 @@ BEGIN
     COMBOBOX        1261, 123, 31, 46, 107, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     LTEXT           "타겟:", 2203, 177, 32, 23, 10
     COMBOBOX        1262, 200, 31, 46, 107, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "EzTrans Dictionary:", 2204, 17, 51, 70, 10
-    EDITTEXT        1264, 63, 50, 160, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
+    LTEXT           "Dict:", 2204, 17, 51, 24, 10
+    EDITTEXT        1264, 44, 50, 179, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
     PUSHBUTTON      "찾아보기", 1265, 226, 50, 40, 12
-    LTEXT           "", 2207, 63, 63, 203, 9
-    LTEXT           "EzTrans Ehnd:", 2205, 17, 78, 46, 10
-    EDITTEXT        1266, 63, 77, 160, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
+    LTEXT           "", 2207, 44, 63, 222, 9
+    LTEXT           "Ehnd:", 2205, 17, 78, 24, 10
+    EDITTEXT        1266, 44, 77, 179, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
     PUSHBUTTON      "찾아보기", 1267, 226, 77, 40, 12
-    LTEXT           "", 2208, 63, 90, 203, 9
+    LTEXT           "", 2208, 44, 90, 222, 9
     LTEXT           "후처리 사전: 0", 2206, 17, 105, 69, 10
     PUSHBUTTON      "사전 편집...", 1268, 91, 104, 71, 12
 
@@ -153,6 +154,12 @@ BEGIN
     LTEXT           "등록 이름:", 2241, 17, 51, 46, 10
     COMBOBOX        1310, 66, 50, 197, 80, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
     LTEXT           "상세 설정은 config.toml에서 관리합니다.", 2242, 17, 66, 246, 9
+
+    LTEXT           "API 토큰:", 2252, 17, 52, 46, 10
+    LTEXT           "", 1327, 63, 52, 203, 10
+    PUSHBUTTON      "무료 토큰 받기", 1322, 63, 68, 110, 14
+    PUSHBUTTON      "사용량 새로고침", 1325, 178, 68, 88, 14
+    LTEXT           "이 기기 이번 달 사용량: 아직 없음", 1324, 63, 86, 203, 22
 
     LTEXT           "바꿀 항목을 클릭한 뒤 원하는 단축키를 누르세요.", 2304, 14, 27, 249, 10
     CONTROL         "", 1400, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 14, 42, 249, 93

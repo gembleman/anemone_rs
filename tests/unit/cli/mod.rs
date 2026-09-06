@@ -1,6 +1,75 @@
 use clap::{CommandFactory, Parser};
+use std::ffi::OsString;
 
-use super::Cli;
+use super::{Cli, CliOutcome, run_with_argv};
+
+#[cfg(mys_private)]
+#[path = "mod_mys.rs"]
+mod mys;
+
+fn argv(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+#[test]
+fn run_with_argv_enters_gui_mode_when_no_arguments_are_given() {
+    assert!(matches!(
+        run_with_argv(argv(&["anemone_rs"])),
+        CliOutcome::Gui
+    ));
+    assert!(matches!(run_with_argv(Vec::new()), CliOutcome::Gui));
+}
+
+#[test]
+fn run_with_argv_reports_the_clap_usage_error_exit_code_for_an_unknown_subcommand() {
+    let outcome = run_with_argv(argv(&["anemone_rs", "이런-명령은-없습니다"]));
+    assert_eq!(outcome, CliOutcome::Done(2));
+}
+
+#[test]
+fn run_with_argv_reports_success_exit_code_for_help() {
+    let outcome = run_with_argv(argv(&["anemone_rs", "--help"]));
+    assert_eq!(outcome, CliOutcome::Done(0));
+}
+
+#[test]
+fn run_with_argv_rejects_removed_config_subcommand_before_dispatch() {
+    let outcome = run_with_argv(argv(&["anemone_rs", "config", "show"]));
+    assert_eq!(outcome, CliOutcome::Done(2));
+}
+
+#[test]
+fn run_with_argv_dispatches_list_engines_without_touching_config_or_the_network() {
+    let outcome = run_with_argv(argv(&["anemone_rs", "list-engines"]));
+    assert_eq!(outcome, CliOutcome::Done(0));
+}
+
+#[test]
+fn run_with_argv_dispatches_list_langs_without_touching_config_or_the_network() {
+    let outcome = run_with_argv(argv(&["anemone_rs", "list-langs", "--engine", "deepl"]));
+    assert_eq!(outcome, CliOutcome::Done(0));
+}
+
+#[test]
+fn every_cli_engine_variant_maps_to_the_matching_translation_engine() {
+    use crate::translation::TranslationEngine;
+
+    let cases = [
+        (super::Engine::EzTrans, TranslationEngine::EzTrans),
+        (super::Engine::Google, TranslationEngine::Google),
+        (super::Engine::DeepL, TranslationEngine::DeepL),
+        (super::Engine::Papago, TranslationEngine::Papago),
+        (super::Engine::Llm, TranslationEngine::Llm),
+        (
+            super::Engine::MysTranslater,
+            TranslationEngine::MysTranslater,
+        ),
+        (super::Engine::Custom, TranslationEngine::Custom),
+    ];
+    for (cli_engine, expected) in cases {
+        assert_eq!(TranslationEngine::from(cli_engine), expected);
+    }
+}
 
 #[test]
 fn command_definition_is_valid() {

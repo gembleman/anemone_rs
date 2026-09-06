@@ -18,10 +18,22 @@ pub struct Config {
     pub window_topmost: bool,
     pub click_through: bool,
 
+    #[serde(default)]
+    pub window_x: Option<i32>,
+    #[serde(default)]
+    pub window_y: Option<i32>,
+
+    #[serde(default)]
+    pub window_width: Option<i32>,
+    #[serde(default)]
+    pub window_height: Option<i32>,
+
     pub clipboard_watch: bool,
     pub clipboard_max_length: u32,
     #[serde(default = "default_clipboard_cache_enabled")]
     pub clipboard_cache_enabled: bool,
+    #[serde(default = "default_clipboard_source_language_guard")]
+    pub clipboard_source_language_guard: bool,
 
     pub background_visible: bool,
     pub background_color: u32,
@@ -73,10 +85,15 @@ impl Default for Config {
             window_visible: true,
             window_topmost: true,
             click_through: false,
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
 
             clipboard_watch: true,
             clipboard_max_length: 300,
             clipboard_cache_enabled: true,
+            clipboard_source_language_guard: true,
 
             background_visible: true,
             background_color: 0xC8282828,
@@ -122,6 +139,10 @@ fn default_clipboard_cache_enabled() -> bool {
     true
 }
 
+fn default_clipboard_source_language_guard() -> bool {
+    true
+}
+
 fn default_update_check_enabled() -> bool {
     true
 }
@@ -149,6 +170,7 @@ impl Config {
         }
 
         self.translation.llm.normalize();
+        self.hook.normalize();
     }
 
     fn migrate(&mut self) -> Result<(), ConfigDecodeError> {
@@ -224,25 +246,12 @@ impl Config {
     }
 
     pub fn save_to_file(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-        self.save_to_file_impl(path, true)
-    }
-
-    fn save_to_file_impl(
-        &self,
-        path: &std::path::Path,
-        preserve_previous: bool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut normalized = self.clone();
         normalized.migrate()?;
         normalized.normalize();
         let content = toml::to_string_pretty(&normalized)?;
         let _: Config = Self::from_toml_str(&content)?;
 
-        if preserve_previous && path.is_file() && Self::load_from_file(path).is_ok() {
-            let backup_path = path.with_extension("toml.backup");
-            let previous = std::fs::read(path)?;
-            crate::fs_util::atomic_write(&backup_path, &previous)?;
-        }
         crate::fs_util::atomic_write(path, content.as_bytes())?;
         Ok(())
     }
@@ -251,6 +260,18 @@ impl Config {
         use std::sync::OnceLock;
         static CONFIG_PATH: OnceLock<PathBuf> = OnceLock::new();
         CONFIG_PATH.get_or_init(|| crate::runtime::paths().config_file())
+    }
+
+    pub fn peek_hook_debug_log() -> bool {
+        Self::peek_hook_debug_log_from(Self::default_config_path())
+    }
+
+    fn peek_hook_debug_log_from(path: &std::path::Path) -> bool {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|content| content.parse::<toml::Table>().ok())
+            .and_then(|table| table.get("hook")?.as_table()?.get("debug_log")?.as_bool())
+            .unwrap_or(false)
     }
 
     pub(crate) fn load_or_default() -> Self {
@@ -403,5 +424,17 @@ fn quarantine_corrupt_file(path: &std::path::Path) -> std::io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/config/app.rs"]
-mod tests;
+#[path = "../../tests/unit/config/app/defaults.rs"]
+mod defaults_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/app/migration.rs"]
+mod migration_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/app/translation.rs"]
+mod translation_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/app/persistence.rs"]
+mod persistence_tests;

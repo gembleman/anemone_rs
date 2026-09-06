@@ -19,6 +19,7 @@ pub enum FileTranslationProgress {
 }
 
 impl FileTranslationProgress {
+    #[cfg(any(test, feature = "benchmark"))]
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Finished(_))
     }

@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::ptr::null_mut;
 use std::rc::Rc;
 
-use windows::Win32::{
+use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
     UI::WindowsAndMessaging::{
-        DefWindowProcW, GetClientRect, HTCAPTION, HTTRANSPARENT, KillTimer, MINMAXINFO,
+        DefWindowProcW, GetClientRect, GetWindowRect, HTCAPTION, HTTRANSPARENT, MINMAXINFO,
         PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_CLIPBOARDUPDATE, WM_CLOSE,
         WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
         WM_GETMINMAXINFO, WM_HOTKEY, WM_NCHITTEST, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SIZE,
@@ -19,13 +20,10 @@ use super::messages::{
     WM_APP_SET_MAGNETIC, WM_DEFERRED_PAINT, WM_DEFERRED_RESIZE, WM_TRANSLATION_COMPLETE,
     WM_TRAY_ICON, WM_UPDATE_PROGRESS, WM_UPDATE_RESULT,
 };
-use super::{
-    APP, App, CLIPBOARD_DEBOUNCE_TIMER, CLIPBOARD_READ_RETRY_TIMER, COMPOSITION_RETRY_TIMER,
-    HOOK_MERGE_TIMER, MAGNETIC_NOTICE_TIMER,
-};
+use super::{APP, App};
 use crate::window;
 
-const MIN_WINDOW_SIZE: i32 = 100;
+pub(super) const MIN_WINDOW_SIZE: i32 = 100;
 const RESIZE_BORDER_WIDTH: i32 = 8;
 
 #[derive(Clone, Copy)]
@@ -92,213 +90,48 @@ impl App {
         lparam: LPARAM,
     ) -> Option<LRESULT> {
         unsafe {
-            match msg {
-                _ if self.taskbar_created_msg != 0 && msg == self.taskbar_created_msg => {
-                    self.tray.restore();
-                    Some(LRESULT(0))
-                }
-                WM_DESTROY => {
-                    DEFERRED_MESSAGES.with(|queue| queue.borrow_mut().clear());
-                    self.services.translation_ui.unregister(hwnd);
-                    if let Err(error) = self.clipboard.stop_for_window_destroy() {
-                        tracing::warn!(
-                            "Failed to stop clipboard listener during window destruction: {error}"
-                        );
-                    }
-                    PostQuitMessage(0);
-                    Some(LRESULT(0))
-                }
-
-                WM_SIZE => {
-                    let width = (lparam.0 & 0xFFFF) as i32;
-                    let height = ((lparam.0 >> 16) & 0xFFFF) as i32;
-                    if let Err(e) = self.resize(width, height) {
-                        tracing::warn!("resize failed: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_ENTERSIZEMOVE => {
-                    self.model.runtime.resizing = true;
-                    Some(LRESULT(0))
-                }
-
-                WM_EXITSIZEMOVE => {
-                    self.model.runtime.resizing = false;
-                    if let Some(size) = self.model.runtime.pending_resize.take() {
-                        if let Err(e) = self.resize(size.width, size.height) {
-                            tracing::warn!("exit-resize failed: {e}");
-                            self.sync_client_size(hwnd);
-                        }
-                    } else {
-                        self.sync_client_size(hwnd);
-                        if let Err(e) = self.paint() {
-                            tracing::warn!("paint failed after size-move exit: {e}");
-                        }
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_DISPLAYCHANGE => {
-                    if let Err(e) = self.paint() {
-                        tracing::warn!("paint failed on display change: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_DPICHANGED => {
-                    Self::apply_dpi_rect(hwnd, lparam);
-                    if self.model.runtime.resizing {
-                        return Some(LRESULT(0));
-                    }
-                    if !self.sync_client_size(hwnd)
-                        && let Err(e) = self.paint()
-                    {
-                        tracing::warn!("paint failed on DPI change: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_RBUTTONUP | WM_NCRBUTTONUP => {
-                    self.handle_right_click(hwnd, msg, lparam);
-                    Some(LRESULT(0))
-                }
-
-                WM_COMMAND => {
-                    let cmd = (wparam.0 & 0xFFFF) as u16;
-                    if let Err(e) = self.handle_menu_command(cmd) {
-                        tracing::warn!("handle_menu_command failed: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_HOTKEY => {
-                    let id = wparam.0 as i32;
-                    if let Err(e) = self.handle_hotkey(id) {
-                        tracing::warn!("handle_hotkey failed: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_TRAY_ICON => {
-                    self.handle_tray_event(lparam);
-                    Some(LRESULT(0))
-                }
-
-                WM_PAINT => {
-                    let mut ps = PAINTSTRUCT::default();
-                    let _ = BeginPaint(hwnd, &mut ps);
-                    if let Err(e) = self.paint() {
-                        tracing::warn!("paint failed on WM_PAINT: {e}");
-                    }
-                    let _ = EndPaint(hwnd, &ps);
-                    Some(LRESULT(0))
-                }
-
-                WM_TIMER if wparam.0 == COMPOSITION_RETRY_TIMER => {
-                    let _ = KillTimer(Some(hwnd), COMPOSITION_RETRY_TIMER);
-                    self.composition_retry_scheduled = false;
-                    if let Err(e) = self.paint() {
-                        tracing::warn!("composition retry paint failed: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                WM_TIMER if wparam.0 == CLIPBOARD_DEBOUNCE_TIMER => {
-                    self.handle_clipboard_debounce_timer();
-                    Some(LRESULT(0))
-                }
-
-                WM_TIMER if wparam.0 == CLIPBOARD_READ_RETRY_TIMER => {
-                    let _ = KillTimer(Some(hwnd), CLIPBOARD_READ_RETRY_TIMER);
-                    self.handle_clipboard_change();
-                    Some(LRESULT(0))
-                }
-
-                WM_TIMER if wparam.0 == MAGNETIC_NOTICE_TIMER => {
-                    self.handle_magnetic_notice_timer();
-                    Some(LRESULT(0))
-                }
-
-                WM_TIMER if wparam.0 == HOOK_MERGE_TIMER => {
-                    self.handle_hook_merge_timer();
-                    Some(LRESULT(0))
-                }
-
-                WM_CLIPBOARDUPDATE => {
-                    self.handle_clipboard_change();
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_APP_REFRESH => {
-                    self.sync_window_state();
-                    if let Err(e) = self.paint() {
-                        tracing::warn!("paint failed on refresh: {e}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_APP_ACTION => {
-                    self.process_actions();
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_APP_SET_MAGNETIC => {
-                    self.apply_magnetic_request(wparam.0 != 0);
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_APP_MAGNETIC_TARGET_SELECTED => {
-                    self.handle_magnetic_target_selected(HWND(wparam.0 as _));
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_DEFERRED_RESIZE => {
-                    self.sync_client_size(hwnd);
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_DEFERRED_PAINT => {
-                    if let Err(error) = self.paint() {
-                        tracing::warn!("deferred paint failed: {error}");
-                    }
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_TRANSLATION_COMPLETE => {
-                    self.handle_translation_complete();
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_UPDATE_RESULT => {
-                    self.handle_update_result();
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_UPDATE_PROGRESS => {
-                    self.handle_update_progress();
-                    Some(LRESULT(0))
-                }
-
-                _ if msg == WM_APP_HOOK_STATE => {
-                    self.handle_hook_state();
-                    Some(LRESULT(0))
-                }
-
-                _ => None,
+            if self.taskbar_created_msg != 0 && msg == self.taskbar_created_msg {
+                self.tray.restore();
+                return Some(0);
             }
+            if msg == WM_DESTROY {
+                return Some(self.handle_wm_destroy(hwnd));
+            }
+
+            if let Some(result) = self.dispatch_size_message(hwnd, msg, wparam, lparam) {
+                return Some(result);
+            }
+            if let Some(result) = self.dispatch_input_message(hwnd, msg, wparam, lparam) {
+                return Some(result);
+            }
+            if let Some(result) = self.dispatch_timer_message(hwnd, msg, wparam, lparam) {
+                return Some(result);
+            }
+            self.dispatch_app_message(hwnd, msg, wparam, lparam)
         }
     }
 
-    unsafe fn apply_dpi_rect(hwnd: HWND, lparam: LPARAM) {
-        if lparam.0 == 0 {
+    fn handle_wm_destroy(&mut self, hwnd: HWND) -> LRESULT {
+        DEFERRED_MESSAGES.with(|queue| queue.borrow_mut().clear());
+        self.services.translation_ui.unregister(hwnd);
+        if let Err(error) = self.clipboard.stop_for_window_destroy() {
+            tracing::warn!("Failed to stop clipboard listener during window destruction: {error}");
+        }
+        unsafe {
+            PostQuitMessage(0);
+        }
+        0
+    }
+
+    pub(super) unsafe fn apply_dpi_rect(hwnd: HWND, lparam: LPARAM) {
+        if lparam == 0 {
             return;
         }
-        let rect = unsafe { *(lparam.0 as *const RECT) };
+        let rect = unsafe { *(lparam as *const RECT) };
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
-                None,
+                null_mut(),
                 rect.left,
                 rect.top,
                 rect.right - rect.left,
@@ -308,20 +141,29 @@ impl App {
         }
     }
 
-    fn sync_client_size(&mut self, hwnd: HWND) -> bool {
+    pub(super) fn remember_window_placement(&mut self, hwnd: HWND) {
         let mut rect = RECT::default();
-        match unsafe { GetClientRect(hwnd, &mut rect) } {
-            Ok(()) => {
-                let previous = self.model.runtime.client_size;
-                if let Err(error) = self.resize(rect.right - rect.left, rect.bottom - rect.top) {
-                    tracing::warn!("client-size synchronization failed: {error}");
-                }
-                self.model.runtime.client_size != previous
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            tracing::warn!("GetWindowRect failed while recording window placement");
+            return;
+        }
+        self.model.config.window_x = Some(rect.left);
+        self.model.config.window_y = Some(rect.top);
+        self.model.config.window_width = Some(rect.right - rect.left);
+        self.model.config.window_height = Some(rect.bottom - rect.top);
+    }
+
+    pub(super) fn sync_client_size(&mut self, hwnd: HWND) -> bool {
+        let mut rect = RECT::default();
+        if unsafe { GetClientRect(hwnd, &mut rect) } != 0 {
+            let previous = self.model.runtime.client_size;
+            if let Err(error) = self.resize(rect.right - rect.left, rect.bottom - rect.top) {
+                tracing::warn!("client-size synchronization failed: {error}");
             }
-            Err(error) => {
-                tracing::warn!("GetClientRect failed after window resize: {error}");
-                false
-            }
+            self.model.runtime.client_size != previous
+        } else {
+            tracing::warn!("GetClientRect failed after window resize");
+            false
         }
     }
 
@@ -372,17 +214,17 @@ impl App {
                     wparam,
                     lparam,
                 });
-                LRESULT(0)
+                0
             }
             ReentryPolicy::ApplyDpiThenResize => {
                 unsafe { Self::apply_dpi_rect(hwnd, lparam) };
                 Self::enqueue_deferred(DeferredMessage {
                     hwnd,
                     msg: WM_DEFERRED_RESIZE,
-                    wparam: WPARAM(0),
-                    lparam: LPARAM(0),
+                    wparam: 0,
+                    lparam: 0,
                 });
-                LRESULT(0)
+                0
             }
             ReentryPolicy::ValidatePaintThenRepaint => {
                 let mut ps = PAINTSTRUCT::default();
@@ -393,16 +235,16 @@ impl App {
                 Self::enqueue_deferred(DeferredMessage {
                     hwnd,
                     msg: WM_DEFERRED_PAINT,
-                    wparam: WPARAM(0),
-                    lparam: LPARAM(0),
+                    wparam: 0,
+                    lparam: 0,
                 });
-                LRESULT(0)
+                0
             }
             ReentryPolicy::Quit => {
                 tracing::warn!("WM_DESTROY arrived during wndproc reentry; quitting safely");
                 DEFERRED_MESSAGES.with(|queue| queue.borrow_mut().clear());
                 unsafe { PostQuitMessage(0) };
-                LRESULT(0)
+                0
             }
             ReentryPolicy::Default => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
@@ -422,32 +264,32 @@ impl App {
         unsafe {
             match msg {
                 WM_NCHITTEST => {
-                    let x = (lparam.0 & 0xFFFF) as i16 as i32;
-                    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                    let x = (lparam & 0xFFFF) as i16 as i32;
+                    let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
                     if let Ok(app_ref) = app.try_borrow() {
                         if app_ref.model.config.click_through {
-                            return LRESULT(HTTRANSPARENT as isize);
+                            return HTTRANSPARENT as isize;
                         }
                         if !app_ref.full_hit_region
                             && !window::point_in_any_rect(hwnd, x, y, &app_ref.hit_region)
                         {
-                            return LRESULT(HTTRANSPARENT as isize);
+                            return HTTRANSPARENT as isize;
                         }
                     }
                     let dpi = crate::dpi::dpi_for_window(hwnd);
                     let resize_border = crate::dpi::scale(RESIZE_BORDER_WIDTH, dpi).max(1);
                     if let Some(hit) = window::hit_test_resize_border(hwnd, x, y, resize_border) {
-                        return LRESULT(hit as isize);
+                        return hit as isize;
                     }
-                    return LRESULT(HTCAPTION as isize);
+                    return HTCAPTION as isize;
                 }
 
                 WM_GETMINMAXINFO => {
-                    let mm = &mut *(lparam.0 as *mut MINMAXINFO);
+                    let mm = &mut *(lparam as *mut MINMAXINFO);
                     let dpi = crate::dpi::dpi_for_window(hwnd);
                     let min_size = crate::dpi::scale(MIN_WINDOW_SIZE, dpi).max(1);
                     window::set_min_track_size(mm, min_size, min_size);
-                    return LRESULT(0);
+                    return 0;
                 }
                 _ => {}
             }

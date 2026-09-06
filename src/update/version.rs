@@ -2,6 +2,29 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
+const CURRENT_MAJOR: u32 = parse_version_component(env!("CARGO_PKG_VERSION_MAJOR"));
+const CURRENT_MINOR: u32 = parse_version_component(env!("CARGO_PKG_VERSION_MINOR"));
+const CURRENT_PATCH: u32 = parse_version_component(env!("CARGO_PKG_VERSION_PATCH"));
+const CURRENT_PRE: &str = env!("CARGO_PKG_VERSION_PRE");
+
+const fn parse_version_component(text: &str) -> u32 {
+    let bytes = text.as_bytes();
+    assert!(!bytes.is_empty(), "버전 구성요소가 비어 있습니다");
+
+    let mut value: u32 = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        let digit = bytes[index];
+        assert!(
+            digit >= b'0' && digit <= b'9',
+            "버전 구성요소가 십진수가 아닙니다"
+        );
+        value = value * 10 + (digit - b'0') as u32;
+        index += 1;
+    }
+    value
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     major: u32,
@@ -12,9 +35,12 @@ pub struct Version {
 
 impl Version {
     pub fn current() -> Self {
-        env!("CARGO_PKG_VERSION")
-            .parse()
-            .expect("CARGO_PKG_VERSION은 항상 유효한 버전이어야 한다")
+        Self {
+            major: CURRENT_MAJOR,
+            minor: CURRENT_MINOR,
+            patch: CURRENT_PATCH,
+            pre: (!CURRENT_PRE.is_empty()).then(|| CURRENT_PRE.to_string()),
+        }
     }
 
     pub fn is_prerelease(&self) -> bool {

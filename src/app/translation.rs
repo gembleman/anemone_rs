@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::backlog::LogEntry;
 use super::{App, state};
 use crate::clipboard::ClipboardUpdate;
-use crate::translation::TranslationEngine;
+use crate::translation::{Language, TranslationEngine};
 
 const PAID_ENGINE_DEBOUNCE_MS: u32 = 150;
 
@@ -13,9 +13,14 @@ fn debounce_delay_ms(engine: TranslationEngine, configured_ms: u32) -> u32 {
         TranslationEngine::Google
         | TranslationEngine::DeepL
         | TranslationEngine::Papago
+        | TranslationEngine::MysTranslater
         | TranslationEngine::Custom => PAID_ENGINE_DEBOUNCE_MS,
         TranslationEngine::EzTrans => 0,
     }
+}
+
+fn bypasses_translation(guard_enabled: bool, source_lang: Language, text: &str) -> bool {
+    guard_enabled && !crate::translation::lang_utils::text_matches_script(source_lang, text)
 }
 
 fn log_clipboard_metadata(text: &str) {
@@ -38,6 +43,9 @@ impl App {
         if !self.model.config.clipboard_watch || !self.clipboard.is_watching() {
             return;
         }
+        if self.clipboard_capture_paused() {
+            return;
+        }
         let max_len = self.model.config.clipboard_max_length as usize;
         match self.clipboard.on_clipboard_update(max_len) {
             ClipboardUpdate::Unchanged => {}
@@ -47,8 +55,8 @@ impl App {
             ClipboardUpdate::Retry(error) => {
                 tracing::debug!("clipboard read failed temporarily; retrying: {error}");
                 let timer = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::SetTimer(
-                        Some(self.hwnd),
+                    windows_sys::Win32::UI::WindowsAndMessaging::SetTimer(
+                        self.hwnd,
                         super::CLIPBOARD_READ_RETRY_TIMER,
                         50,
                         None,
@@ -76,6 +84,14 @@ impl App {
 
                 log_clipboard_metadata(&text);
 
+                if self.clipboard_text_bypasses_translation(&text) {
+                    tracing::debug!(
+                        "clipboard text skipped: 소스 언어의 문자가 없어 원문을 그대로 표시합니다"
+                    );
+                    self.show_untranslated(text);
+                    return;
+                }
+
                 let delay_ms = {
                     let config = &self.model.config;
                     match config.translation.get_engine() {
@@ -91,13 +107,31 @@ impl App {
         }
     }
 
+    fn clipboard_text_bypasses_translation(&self, text: &str) -> bool {
+        let config = &self.model.config;
+        let Ok(source_lang) = config.translation.get_source_language() else {
+            return false;
+        };
+        bypasses_translation(config.clipboard_source_language_guard, source_lang, text)
+    }
+
+    fn show_untranslated(&mut self, text: String) {
+        self.cancel_clipboard_translation();
+        self.model.runtime.original_text.clone_from(&text);
+        self.model.runtime.translated_text.clone_from(&text);
+        self.push_backlog(LogEntry::new(text.clone()).with_translation(text));
+        if let Err(e) = self.paint() {
+            tracing::warn!("paint failed during untranslated passthrough: {e}");
+        }
+    }
+
     fn schedule_clipboard_translation(&mut self, text: String, debounce_ms: u32) {
-        use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
         self.model.runtime.clipboard_debounce.submit(text);
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_DEBOUNCE_TIMER);
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_READ_RETRY_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_DEBOUNCE_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_READ_RETRY_TIMER);
         }
         if debounce_ms == 0 {
             self.handle_clipboard_debounce_timer();
@@ -106,7 +140,7 @@ impl App {
 
         let timer = unsafe {
             SetTimer(
-                Some(self.hwnd),
+                self.hwnd,
                 super::CLIPBOARD_DEBOUNCE_TIMER,
                 debounce_ms,
                 None,
@@ -121,10 +155,10 @@ impl App {
     }
 
     pub(super) fn handle_clipboard_debounce_timer(&mut self) {
-        use windows::Win32::UI::WindowsAndMessaging::KillTimer;
+        use windows_sys::Win32::UI::WindowsAndMessaging::KillTimer;
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_DEBOUNCE_TIMER);
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_READ_RETRY_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_DEBOUNCE_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_READ_RETRY_TIMER);
         }
         if let Some(text) = self.model.runtime.clipboard_debounce.take() {
             self.request_translation_async(&text);
@@ -132,10 +166,10 @@ impl App {
     }
 
     pub(super) fn cancel_clipboard_translation(&mut self) {
-        use windows::Win32::UI::WindowsAndMessaging::KillTimer;
+        use windows_sys::Win32::UI::WindowsAndMessaging::KillTimer;
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_DEBOUNCE_TIMER);
-            let _ = KillTimer(Some(self.hwnd), super::CLIPBOARD_READ_RETRY_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_DEBOUNCE_TIMER);
+            let _ = KillTimer(self.hwnd, super::CLIPBOARD_READ_RETRY_TIMER);
         }
         self.model.runtime.clipboard_debounce.clear();
         self.model.runtime.pending_translation = None;
@@ -159,10 +193,16 @@ impl App {
 
         if cache_enabled && let Some(cached) = self.services.translation_cache.get(&cache_key) {
             tracing::debug!("clipboard translation cache hit");
+            tracing::info!(
+                target: crate::logging::LUNAHOOK_TARGET,
+                "[translate-cache-hit original={:?}]{}",
+                text,
+                cached
+            );
             self.services.translation_ui.cancel(self.hwnd);
             self.model.runtime.pending_translation = None;
             self.model.runtime.original_text = text.to_string();
-            self.model.runtime.translated_text = cached.clone();
+            self.model.runtime.translated_text.clone_from(&cached);
             self.push_backlog(LogEntry::new(text.to_string()).with_translation(cached));
             if let Err(e) = self.paint() {
                 tracing::warn!("paint failed during cached translation: {e}");
@@ -231,8 +271,14 @@ impl App {
         let original = completion.original;
         let translation = match completion.result {
             Ok(translated) => {
+                tracing::info!(
+                    target: crate::logging::LUNAHOOK_TARGET,
+                    "[translate-complete req_id={req_id} original={:?}]{}",
+                    original,
+                    translated
+                );
                 self.model.runtime.original_text = original.to_string();
-                self.model.runtime.translated_text = translated.clone();
+                self.model.runtime.translated_text.clone_from(&translated);
                 if self.model.config.clipboard_cache_enabled {
                     self.services
                         .translation_cache
@@ -257,6 +303,8 @@ impl App {
         if let Err(e) = self.paint() {
             tracing::warn!("paint failed after translation complete: {e}");
         }
+
+        self.pump_hook_translation();
     }
 
     fn push_backlog(&mut self, entry: LogEntry) {

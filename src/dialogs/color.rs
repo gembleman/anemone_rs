@@ -1,12 +1,9 @@
 use std::cell::RefCell;
 use std::mem::zeroed;
 
-use windows::{
-    Win32::{
-        Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
-        UI::Controls::Dialogs::*, UI::Controls::*, UI::WindowsAndMessaging::*,
-    },
-    core::*,
+use windows_sys::Win32::{
+    Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
+    UI::Controls::Dialogs::*, UI::Controls::*, UI::WindowsAndMessaging::*,
 };
 
 use super::TBM_GETPOS;
@@ -63,7 +60,7 @@ struct HookContext {
 
 thread_local! {
     static HOOK_CONTEXT: RefCell<Option<HookContext>> = const { RefCell::new(None) };
-    static CUSTOM_COLORS: RefCell<[COLORREF; 16]> = const { RefCell::new([COLORREF(0xFFFFFF); 16]) };
+    static CUSTOM_COLORS: RefCell<[COLORREF; 16]> = const { RefCell::new([0xFFFFFF; 16]) };
 }
 
 pub struct ColorDialog;
@@ -92,18 +89,15 @@ impl ColorDialog {
                 }
             });
 
-            let mut custom_colors = CUSTOM_COLORS.with(|c| {
-                c.try_borrow()
-                    .map(|g| *g)
-                    .unwrap_or([COLORREF(0xFFFFFF); 16])
-            });
+            let mut custom_colors =
+                CUSTOM_COLORS.with(|c| c.try_borrow().map_or([0xFFFFFF; 16], |g| *g));
 
             let mut cc: CHOOSECOLORW = zeroed();
-            cc.lStructSize = std::mem::size_of::<CHOOSECOLORW>() as u32;
+            cc.lStructSize = size_of::<CHOOSECOLORW>() as u32;
             cc.hwndOwner = hwnd;
             cc.lpCustColors = custom_colors.as_mut_ptr();
-            cc.rgbResult = COLORREF(initial_colorref);
-            cc.lCustData = LPARAM(alpha as isize);
+            cc.rgbResult = initial_colorref;
+            cc.lCustData = alpha as isize;
             cc.Flags = CC_FULLOPEN | CC_RGBINIT | CC_ENABLEHOOK;
             cc.lpfnHook = Some(Self::hook_proc);
 
@@ -128,8 +122,8 @@ impl ColorDialog {
                 }
             });
 
-            if result.as_bool() {
-                Some(ColorResult::from_colorref(cc.rgbResult.0, final_alpha))
+            if result != 0 {
+                Some(ColorResult::from_colorref(cc.rgbResult, final_alpha))
             } else {
                 None
             }
@@ -151,15 +145,30 @@ impl ColorDialog {
                     .unwrap_or(255)
             });
 
-            GetDlgItemTextW(hdlg, COLOR_RED_EDIT as i32, &mut buf);
+            GetDlgItemTextW(
+                hdlg,
+                COLOR_RED_EDIT as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            );
             let r_str = String::from_utf16_lossy(&buf);
             let r: u32 = r_str.trim_end_matches('\0').parse().unwrap_or(0);
 
-            GetDlgItemTextW(hdlg, COLOR_GREEN_EDIT as i32, &mut buf);
+            GetDlgItemTextW(
+                hdlg,
+                COLOR_GREEN_EDIT as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            );
             let g_str = String::from_utf16_lossy(&buf);
             let g: u32 = g_str.trim_end_matches('\0').parse().unwrap_or(0);
 
-            GetDlgItemTextW(hdlg, COLOR_BLUE_EDIT as i32, &mut buf);
+            GetDlgItemTextW(
+                hdlg,
+                COLOR_BLUE_EDIT as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            );
             let b_str = String::from_utf16_lossy(&buf);
             let b: u32 = b_str.trim_end_matches('\0').parse().unwrap_or(0);
 
@@ -179,6 +188,223 @@ impl ColorDialog {
         });
     }
 
+    unsafe fn handle_init_dialog(hdlg: HWND) -> usize {
+        unsafe {
+            let (no_activate, show_alpha) = HOOK_CONTEXT.with(|ctx| {
+                ctx.try_borrow()
+                    .ok()
+                    .and_then(|guard| {
+                        guard
+                            .as_ref()
+                            .map(|context| (context.no_activate, context.show_alpha))
+                    })
+                    .unwrap_or((true, true))
+            });
+
+            if no_activate {
+                let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
+                SetWindowLongW(hdlg, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE as i32);
+            }
+
+            if !show_alpha {
+                return 1;
+            }
+
+            let mut rect: RECT = zeroed();
+            let _ = GetWindowRect(hdlg, &mut rect);
+            let extra_width = Self::scale_for_dpi(60, hdlg);
+            let _ = SetWindowPos(
+                hdlg,
+                std::ptr::null_mut(),
+                rect.left,
+                rect.top,
+                rect.right - rect.left + extra_width,
+                rect.bottom - rect.top,
+                SWP_NOZORDER,
+            );
+
+            let hfont = GetStockObject(DEFAULT_GUI_FONT);
+            let hinst = GetModuleHandleW(std::ptr::null());
+
+            let trackbar = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                crate::win32::to_wide("msctls_trackbar32").as_ptr(),
+                crate::win32::to_wide("").as_ptr(),
+                TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_CHILD | WS_VISIBLE,
+                Self::scale_for_dpi(540, hdlg),
+                Self::scale_for_dpi(2, hdlg),
+                Self::scale_for_dpi(25, hdlg),
+                Self::scale_for_dpi(225, hdlg),
+                hdlg,
+                IDC_ALPHA_TRACKBAR as usize as *mut _,
+                hinst,
+                std::ptr::null(),
+            );
+
+            let label = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                crate::win32::to_wide("STATIC").as_ptr(),
+                crate::win32::to_wide("불투명도").as_ptr(),
+                WS_CHILD | WS_VISIBLE | 0x1,
+                Self::scale_for_dpi(522, hdlg),
+                Self::scale_for_dpi(256, hdlg),
+                Self::scale_for_dpi(60, hdlg),
+                Self::scale_for_dpi(15, hdlg),
+                hdlg,
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            );
+
+            let edit = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                crate::win32::to_wide("EDIT").as_ptr(),
+                crate::win32::to_wide("").as_ptr(),
+                ES_CENTER as u32 | ES_AUTOHSCROLL as u32 | WS_CHILD | WS_VISIBLE | WS_BORDER,
+                Self::scale_for_dpi(540, hdlg),
+                Self::scale_for_dpi(230, hdlg),
+                Self::scale_for_dpi(25, hdlg),
+                Self::scale_for_dpi(18, hdlg),
+                hdlg,
+                IDC_ALPHA_EDIT as usize as *mut _,
+                hinst,
+                std::ptr::null(),
+            );
+
+            let initial_alpha = HOOK_CONTEXT.with(|ctx| {
+                ctx.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|c| c.alpha))
+                    .unwrap_or(255)
+            });
+
+            let _ = SendDlgItemMessageW(
+                hdlg,
+                IDC_ALPHA_TRACKBAR as i32,
+                TBM_SETRANGE,
+                1,
+                (255 << 16) as isize,
+            );
+
+            let _ = SendDlgItemMessageW(
+                hdlg,
+                IDC_ALPHA_TRACKBAR as i32,
+                TBM_SETPOS,
+                1,
+                initial_alpha as isize,
+            );
+
+            let alpha = crate::win32::to_wide(&initial_alpha.to_string());
+            let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, alpha.as_ptr());
+
+            if !trackbar.is_null() {
+                let _ = SendMessageW(trackbar, WM_SETFONT, hfont as usize, 0);
+            }
+            if !label.is_null() {
+                let _ = SendMessageW(label, WM_SETFONT, hfont as usize, 0);
+            }
+            if !edit.is_null() {
+                let _ = SendMessageW(edit, WM_SETFONT, hfont as usize, 0);
+            }
+
+            1
+        }
+    }
+
+    unsafe fn handle_alpha_scroll(hdlg: HWND, wparam: WPARAM) -> usize {
+        unsafe {
+            let code = (wparam & 0xFFFF) as u32;
+            let alpha = match super::trackbar_thumb_position(code, wparam) {
+                Some(alpha) => alpha,
+                None => match code {
+                    TB_LINEUP | TB_LINEDOWN | TB_PAGEUP | TB_PAGEDOWN | TB_TOP | TB_BOTTOM
+                    | TB_ENDTRACK => {
+                        SendDlgItemMessageW(hdlg, IDC_ALPHA_TRACKBAR as i32, TBM_GETPOS, 0, 0)
+                            as i32
+                    }
+                    _ => return 0,
+                },
+            };
+
+            let alpha_text = crate::win32::to_wide(&alpha.to_string());
+            let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, alpha_text.as_ptr());
+
+            HOOK_CONTEXT.with(|ctx| {
+                if let Ok(mut guard) = ctx.try_borrow_mut()
+                    && let Some(ref mut c) = *guard
+                {
+                    c.alpha = alpha;
+                }
+            });
+
+            Self::notify_color_change(hdlg);
+            0
+        }
+    }
+
+    unsafe fn handle_command(hdlg: HWND, wparam: WPARAM) -> usize {
+        unsafe {
+            let id = (wparam & 0xFFFF) as u16;
+            let notification = ((wparam >> 16) & 0xFFFF) as u32;
+            if id == IDC_ALPHA_EDIT && matches!(notification, EN_CHANGE | EN_KILLFOCUS) {
+                let mut buffer = [0u16; 16];
+                GetDlgItemTextW(
+                    hdlg,
+                    IDC_ALPHA_EDIT as i32,
+                    buffer.as_mut_ptr(),
+                    buffer.len() as i32,
+                );
+                let text = String::from_utf16_lossy(&buffer);
+                if let Ok(value) = text.trim_end_matches('\0').parse::<i32>() {
+                    let alpha = value.clamp(0, 255);
+                    let _ = SendDlgItemMessageW(
+                        hdlg,
+                        IDC_ALPHA_TRACKBAR as i32,
+                        TBM_SETPOS,
+                        1,
+                        alpha as isize,
+                    );
+                    HOOK_CONTEXT.with(|ctx| {
+                        if let Ok(mut guard) = ctx.try_borrow_mut()
+                            && let Some(ref mut context) = *guard
+                        {
+                            context.alpha = alpha;
+                        }
+                    });
+                    if notification == EN_KILLFOCUS && value != alpha {
+                        let value = crate::win32::to_wide(&alpha.to_string());
+                        let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, value.as_ptr());
+                    }
+                    Self::notify_color_change(hdlg);
+                }
+            } else if matches!(id, COLOR_RED_EDIT | COLOR_GREEN_EDIT | COLOR_BLUE_EDIT)
+                && notification == EN_CHANGE
+            {
+                Self::notify_color_change(hdlg);
+            }
+            0
+        }
+    }
+
+    unsafe fn handle_moving_or_sizing(hdlg: HWND, lparam: LPARAM) -> usize {
+        unsafe {
+            let prc = lparam as *mut RECT;
+            if !prc.is_null() {
+                let rc = &*prc;
+                let _ = SetWindowPos(
+                    hdlg,
+                    std::ptr::null_mut(),
+                    rc.left,
+                    rc.top,
+                    rc.right - rc.left,
+                    rc.bottom - rc.top,
+                    SWP_NOZORDER,
+                );
+            }
+            0
+        }
+    }
+
     unsafe extern "system" fn hook_proc(
         hdlg: HWND,
         msg: u32,
@@ -187,240 +413,12 @@ impl ColorDialog {
     ) -> usize {
         unsafe {
             match msg {
-                WM_INITDIALOG => {
-                    let (no_activate, show_alpha) = HOOK_CONTEXT.with(|ctx| {
-                        ctx.try_borrow()
-                            .ok()
-                            .and_then(|guard| {
-                                guard
-                                    .as_ref()
-                                    .map(|context| (context.no_activate, context.show_alpha))
-                            })
-                            .unwrap_or((true, true))
-                    });
-
-                    if no_activate {
-                        let ex_style = GetWindowLongW(hdlg, GWL_EXSTYLE);
-                        SetWindowLongW(hdlg, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE.0 as i32);
-                    }
-
-                    if !show_alpha {
-                        return 1;
-                    }
-
-                    let mut rect: RECT = zeroed();
-                    let _ = GetWindowRect(hdlg, &mut rect);
-                    let extra_width = Self::scale_for_dpi(60, hdlg);
-                    let _ = SetWindowPos(
-                        hdlg,
-                        None,
-                        rect.left,
-                        rect.top,
-                        rect.right - rect.left + extra_width,
-                        rect.bottom - rect.top,
-                        SWP_NOZORDER,
-                    );
-
-                    let hfont = GetStockObject(DEFAULT_GUI_FONT);
-                    let hinst = GetModuleHandleW(None).unwrap_or_default();
-
-                    let trackbar = CreateWindowExW(
-                        WINDOW_EX_STYLE::default(),
-                        w!("msctls_trackbar32"),
-                        w!(""),
-                        WINDOW_STYLE(TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_CHILD.0 | WS_VISIBLE.0),
-                        Self::scale_for_dpi(540, hdlg),
-                        Self::scale_for_dpi(2, hdlg),
-                        Self::scale_for_dpi(25, hdlg),
-                        Self::scale_for_dpi(225, hdlg),
-                        Some(hdlg),
-                        Some(HMENU(IDC_ALPHA_TRACKBAR as isize as *mut _)),
-                        Some(hinst.into()),
-                        None,
-                    );
-
-                    let label = CreateWindowExW(
-                        WINDOW_EX_STYLE::default(),
-                        w!("STATIC"),
-                        w!("불투명도"),
-                        WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | 0x1),
-                        Self::scale_for_dpi(522, hdlg),
-                        Self::scale_for_dpi(256, hdlg),
-                        Self::scale_for_dpi(60, hdlg),
-                        Self::scale_for_dpi(15, hdlg),
-                        Some(hdlg),
-                        None,
-                        Some(hinst.into()),
-                        None,
-                    );
-
-                    let edit = CreateWindowExW(
-                        WS_EX_CLIENTEDGE,
-                        w!("EDIT"),
-                        w!(""),
-                        WINDOW_STYLE(
-                            ES_CENTER as u32
-                                | ES_AUTOHSCROLL as u32
-                                | WS_CHILD.0
-                                | WS_VISIBLE.0
-                                | WS_BORDER.0,
-                        ),
-                        Self::scale_for_dpi(540, hdlg),
-                        Self::scale_for_dpi(230, hdlg),
-                        Self::scale_for_dpi(25, hdlg),
-                        Self::scale_for_dpi(18, hdlg),
-                        Some(hdlg),
-                        Some(HMENU(IDC_ALPHA_EDIT as isize as *mut _)),
-                        Some(hinst.into()),
-                        None,
-                    );
-
-                    let initial_alpha = HOOK_CONTEXT.with(|ctx| {
-                        ctx.try_borrow()
-                            .ok()
-                            .and_then(|g| g.as_ref().map(|c| c.alpha))
-                            .unwrap_or(255)
-                    });
-
-                    let _ = SendDlgItemMessageW(
-                        hdlg,
-                        IDC_ALPHA_TRACKBAR as i32,
-                        TBM_SETRANGE,
-                        WPARAM(1),
-                        LPARAM((255 << 16) as isize),
-                    );
-
-                    let _ = SendDlgItemMessageW(
-                        hdlg,
-                        IDC_ALPHA_TRACKBAR as i32,
-                        TBM_SETPOS,
-                        WPARAM(1),
-                        LPARAM(initial_alpha as isize),
-                    );
-
-                    let alpha = HSTRING::from(initial_alpha.to_string());
-                    if let Err(e) = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &alpha) {
-                        tracing::warn!("SetDlgItemTextW failed: {e}");
-                    }
-
-                    if let Ok(trackbar) = trackbar {
-                        let _ = SendMessageW(
-                            trackbar,
-                            WM_SETFONT,
-                            Some(WPARAM(hfont.0 as usize)),
-                            Some(LPARAM(0)),
-                        );
-                    }
-                    if let Ok(label) = label {
-                        let _ = SendMessageW(
-                            label,
-                            WM_SETFONT,
-                            Some(WPARAM(hfont.0 as usize)),
-                            Some(LPARAM(0)),
-                        );
-                    }
-                    if let Ok(edit) = edit {
-                        let _ = SendMessageW(
-                            edit,
-                            WM_SETFONT,
-                            Some(WPARAM(hfont.0 as usize)),
-                            Some(LPARAM(0)),
-                        );
-                    }
-
-                    return 1;
-                }
-
-                WM_HSCROLL | WM_VSCROLL => {
-                    let code = (wparam.0 & 0xFFFF) as u32;
-                    let alpha = match super::trackbar_thumb_position(code, wparam.0) {
-                        Some(alpha) => alpha,
-                        None => match code {
-                            TB_LINEUP | TB_LINEDOWN | TB_PAGEUP | TB_PAGEDOWN | TB_TOP
-                            | TB_BOTTOM | TB_ENDTRACK => {
-                                SendDlgItemMessageW(
-                                    hdlg,
-                                    IDC_ALPHA_TRACKBAR as i32,
-                                    TBM_GETPOS,
-                                    WPARAM(0),
-                                    LPARAM(0),
-                                )
-                                .0 as i32
-                            }
-                            _ => return 0,
-                        },
-                    };
-
-                    let alpha_text = HSTRING::from(alpha.to_string());
-                    let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &alpha_text);
-
-                    HOOK_CONTEXT.with(|ctx| {
-                        if let Ok(mut guard) = ctx.try_borrow_mut()
-                            && let Some(ref mut c) = *guard
-                        {
-                            c.alpha = alpha;
-                        }
-                    });
-
-                    Self::notify_color_change(hdlg);
-                }
-
-                WM_COMMAND => {
-                    let id = (wparam.0 & 0xFFFF) as u16;
-                    let notification = ((wparam.0 >> 16) & 0xFFFF) as u32;
-                    if id == IDC_ALPHA_EDIT && matches!(notification, EN_CHANGE | EN_KILLFOCUS) {
-                        let mut buffer = [0u16; 16];
-                        GetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &mut buffer);
-                        let text = String::from_utf16_lossy(&buffer);
-                        if let Ok(value) = text.trim_end_matches('\0').parse::<i32>() {
-                            let alpha = value.clamp(0, 255);
-                            let _ = SendDlgItemMessageW(
-                                hdlg,
-                                IDC_ALPHA_TRACKBAR as i32,
-                                TBM_SETPOS,
-                                WPARAM(1),
-                                LPARAM(alpha as isize),
-                            );
-                            HOOK_CONTEXT.with(|ctx| {
-                                if let Ok(mut guard) = ctx.try_borrow_mut()
-                                    && let Some(ref mut context) = *guard
-                                {
-                                    context.alpha = alpha;
-                                }
-                            });
-                            if notification == EN_KILLFOCUS && value != alpha {
-                                let value = HSTRING::from(alpha.to_string());
-                                let _ = SetDlgItemTextW(hdlg, IDC_ALPHA_EDIT as i32, &value);
-                            }
-                            Self::notify_color_change(hdlg);
-                        }
-                    } else if matches!(id, COLOR_RED_EDIT | COLOR_GREEN_EDIT | COLOR_BLUE_EDIT)
-                        && notification == EN_CHANGE
-                    {
-                        Self::notify_color_change(hdlg);
-                    }
-                }
-
-                WM_MOVING | WM_SIZING => {
-                    let prc = lparam.0 as *mut RECT;
-                    if !prc.is_null() {
-                        let rc = &*prc;
-                        let _ = SetWindowPos(
-                            hdlg,
-                            None,
-                            rc.left,
-                            rc.top,
-                            rc.right - rc.left,
-                            rc.bottom - rc.top,
-                            SWP_NOZORDER,
-                        );
-                    }
-                }
-
-                _ => {}
+                WM_INITDIALOG => Self::handle_init_dialog(hdlg),
+                WM_HSCROLL | WM_VSCROLL => Self::handle_alpha_scroll(hdlg, wparam),
+                WM_COMMAND => Self::handle_command(hdlg, wparam),
+                WM_MOVING | WM_SIZING => Self::handle_moving_or_sizing(hdlg, lparam),
+                _ => 0,
             }
-
-            0
         }
     }
 }

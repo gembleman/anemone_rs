@@ -1,20 +1,13 @@
-use windows::{
-    Win32::{
-        Foundation::*,
-        System::Com::{CLSCTX_ALL, CoCreateInstance},
-        UI::Controls::*,
-        UI::Input::KeyboardAndMouse::EnableWindow,
-        UI::Shell::{
-            ITaskbarList3, TBPF_ERROR, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
-        },
-        UI::WindowsAndMessaging::*,
-    },
-    core::*,
+use windows_core::{Error, HRESULT};
+use windows_sys::Win32::{
+    Foundation::*, UI::Controls::*, UI::Input::KeyboardAndMouse::EnableWindow,
+    UI::WindowsAndMessaging::*,
 };
 
 use super::helpers::set_window_text;
 use super::host::{DialogHost, DialogPlacement, DialogResult, HostedDialog, ReopenPolicy};
-use crate::file_trans::{FileTransTask, ProgressEvent};
+use crate::file_trans::{FileTranslationProgress, FileTranslationTask};
+type Result<T> = windows_core::Result<T>;
 
 mod ctrl_id {
     pub const DIALOG: u16 = 103;
@@ -40,29 +33,28 @@ const PROGRESS_POLL_TIMER: usize = 1;
 const WM_PROGRESS_FINISH: u32 = WM_APP + 30;
 
 impl ProgressState {
-    fn apply(&mut self, event: &ProgressEvent) {
+    fn apply(&mut self, event: &FileTranslationProgress) {
         if self.terminal {
             return;
         }
         match event {
-            ProgressEvent::TotalFiles(value) => self.total_files = *value,
-            ProgressEvent::TotalLines(value) => self.total_lines = *value,
-            ProgressEvent::FileIndex(value) => self.current_file_index = *value,
-            ProgressEvent::FileLines(value) => self.list_size = *value,
-            ProgressEvent::FileProgress(_) => {}
-            ProgressEvent::TotalProgress(value) => self.current_line = *value,
-            ProgressEvent::Finished(_) => {
+            FileTranslationProgress::TotalFiles(value) => self.total_files = *value,
+            FileTranslationProgress::TotalLines(value) => self.total_lines = *value,
+            FileTranslationProgress::FileIndex(value) => self.current_file_index = *value,
+            FileTranslationProgress::FileLines(value) => self.list_size = *value,
+            FileTranslationProgress::FileProgress(_) => {}
+            FileTranslationProgress::TotalProgress(value) => self.current_line = *value,
+            FileTranslationProgress::Finished(_) => {
                 self.terminal = true;
             }
-            ProgressEvent::FileName(_) => {}
+            FileTranslationProgress::FileName(_) => {}
         }
     }
 }
 
 pub struct FileTransProgressDialog {
     hwnd: HWND,
-    parent_hwnd: HWND,
-    task: FileTransTask,
+    task: FileTranslationTask,
     applied_dpi: u32,
     name_text: HWND,
     progress_bar: HWND,
@@ -71,12 +63,10 @@ pub struct FileTransProgressDialog {
     total_text: HWND,
     cancel_btn: HWND,
     state: ProgressState,
-    taskbar: Option<ITaskbarList3>,
 }
 
 pub(crate) struct ProgressInit {
-    parent: HWND,
-    task: FileTransTask,
+    task: FileTranslationTask,
 }
 
 impl HostedDialog for FileTransProgressDialog {
@@ -87,7 +77,7 @@ impl HostedDialog for FileTransProgressDialog {
     const REOPEN: ReopenPolicy = ReopenPolicy::Reject("파일 번역 진행률 창이 이미 열려 있습니다");
 
     fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
-        let mut dialog = Self::new(hwnd, init.parent, init.task);
+        let mut dialog = Self::new(hwnd, init.task);
         if let Err(error) = dialog.initialize_controls() {
             dialog.clear_taskbar_progress();
             return Err(error);
@@ -97,22 +87,22 @@ impl HostedDialog for FileTransProgressDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, _lparam: LPARAM) -> DialogResult {
         match msg {
-            WM_TIMER if wparam.0 == PROGRESS_POLL_TIMER => {
+            WM_TIMER if wparam == PROGRESS_POLL_TIMER => {
                 self.drain_progress_events();
-                DialogResult::Handled(LRESULT(1))
+                DialogResult::Handled(1)
             }
             WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as u16;
-                if id == ctrl_id::BTN_CANCEL || id == IDCANCEL.0 as u16 {
+                let id = (wparam & 0xFFFF) as u16;
+                if id == ctrl_id::BTN_CANCEL || id == IDCANCEL as u16 {
                     self.handle_cancel();
                 }
-                DialogResult::Handled(LRESULT(1))
+                DialogResult::Handled(1)
             }
             WM_CLOSE => {
                 self.handle_cancel();
-                DialogResult::Handled(LRESULT(1))
+                DialogResult::Handled(1)
             }
-            WM_PROGRESS_FINISH => DialogResult::Close(LRESULT(1)),
+            WM_PROGRESS_FINISH => DialogResult::Close(1),
             _ => DialogResult::Unhandled,
         }
     }
@@ -124,7 +114,7 @@ impl HostedDialog for FileTransProgressDialog {
     fn destroy(&mut self) {
         self.clear_taskbar_progress();
         unsafe {
-            let _ = KillTimer(Some(self.hwnd), PROGRESS_POLL_TIMER);
+            let _ = KillTimer(self.hwnd, PROGRESS_POLL_TIMER);
         }
     }
 
@@ -134,44 +124,23 @@ impl HostedDialog for FileTransProgressDialog {
 }
 
 impl FileTransProgressDialog {
-    fn new(hwnd: HWND, parent: HWND, task: FileTransTask) -> Self {
-        let taskbar = unsafe {
-            match CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL) {
-                Ok(taskbar) => match taskbar.HrInit() {
-                    Ok(()) => {
-                        let _ = taskbar.SetProgressState(parent, TBPF_NORMAL);
-                        Some(taskbar)
-                    }
-                    Err(error) => {
-                        tracing::warn!("ITaskbarList3::HrInit failed: {error}");
-                        None
-                    }
-                },
-                Err(error) => {
-                    tracing::warn!("CoCreateInstance(TaskbarList) failed: {error}");
-                    None
-                }
-            }
-        };
-
+    fn new(hwnd: HWND, task: FileTranslationTask) -> Self {
         Self {
             hwnd,
-            parent_hwnd: parent,
             task,
             applied_dpi: crate::dpi::dpi_for_window(hwnd),
-            name_text: HWND::default(),
-            progress_bar: HWND::default(),
-            progress_text: HWND::default(),
-            index_text: HWND::default(),
-            total_text: HWND::default(),
-            cancel_btn: HWND::default(),
+            name_text: std::ptr::null_mut(),
+            progress_bar: std::ptr::null_mut(),
+            progress_text: std::ptr::null_mut(),
+            index_text: std::ptr::null_mut(),
+            total_text: std::ptr::null_mut(),
+            cancel_btn: std::ptr::null_mut(),
             state: ProgressState::default(),
-            taskbar,
         }
     }
 
-    pub(crate) fn show(parent: HWND, task: FileTransTask) -> Result<HWND> {
-        DialogHost::<Self>::show(parent, ProgressInit { parent, task })
+    pub(crate) fn show(parent: HWND, task: FileTranslationTask) -> Result<HWND> {
+        DialogHost::<Self>::show(parent, ProgressInit { task })
     }
 
     pub(crate) fn is_running() -> bool {
@@ -190,12 +159,15 @@ impl FileTransProgressDialog {
 
     fn initialize_controls(&mut self) -> Result<()> {
         let get_control = |id| {
-            unsafe { GetDlgItem(Some(self.hwnd), id) }.map_err(|_| {
-                Error::new(
-                    E_FAIL,
+            let handle = unsafe { GetDlgItem(self.hwnd, id) };
+            if handle.is_null() {
+                Err(Error::new(
+                    HRESULT(0x80004005u32 as i32),
                     format!("파일 번역 진행률 컨트롤 ID {id}를 찾을 수 없습니다"),
-                )
-            })
+                ))
+            } else {
+                Ok(handle)
+            }
         };
 
         self.name_text = get_control(ctrl_id::NAME_TEXT as i32)?;
@@ -204,23 +176,17 @@ impl FileTransProgressDialog {
         self.index_text = get_control(ctrl_id::INDEX_TEXT as i32)?;
         self.total_text = get_control(ctrl_id::TOTAL_TEXT as i32)?;
         self.cancel_btn = get_control(ctrl_id::BTN_CANCEL as i32)?;
-        let timer = unsafe { SetTimer(Some(self.hwnd), PROGRESS_POLL_TIMER, 50, None) };
+        let timer = unsafe { SetTimer(self.hwnd, PROGRESS_POLL_TIMER, 50, None) };
         if timer == 0 {
             return Err(Error::new(
-                E_FAIL,
+                HRESULT(0x80004005u32 as i32),
                 "파일 번역 진행률 timer를 만들 수 없습니다",
             ));
         }
         Ok(())
     }
 
-    fn clear_taskbar_progress(&self) {
-        if let Some(taskbar) = &self.taskbar {
-            unsafe {
-                let _ = taskbar.SetProgressState(self.parent_hwnd, TBPF_NOPROGRESS);
-            }
-        }
-    }
+    fn clear_taskbar_progress(&self) {}
 
     fn drain_progress_events(&mut self) {
         let events = self.task.drain_events();
@@ -229,119 +195,91 @@ impl FileTransProgressDialog {
         }
     }
 
-    fn handle_progress_event(&mut self, event: ProgressEvent) {
+    fn handle_progress_event(&mut self, event: FileTranslationProgress) {
         self.state.apply(&event);
         unsafe {
             match event {
-                ProgressEvent::TotalLines(_) => {
+                FileTranslationProgress::TotalLines(_) => {
                     let text = format!("전체: 0/{}", self.state.total_lines);
                     let _ = set_window_text(self.total_text, &text);
                 }
-                ProgressEvent::TotalFiles(_) => {
+                FileTranslationProgress::TotalFiles(_) => {
                     let text = format!("파일: 0/{}", self.state.total_files);
                     let _ = set_window_text(self.index_text, &text);
                 }
-                ProgressEvent::FileIndex(_) => {
+                FileTranslationProgress::FileIndex(_) => {
                     let text = format!(
                         "파일: {}/{}",
                         self.state.current_file_index, self.state.total_files
                     );
                     let _ = set_window_text(self.index_text, &text);
                 }
-                ProgressEvent::FileName(filename) => {
+                FileTranslationProgress::FileName(filename) => {
                     let text = format!(
                         "{} ({}/{})",
                         filename, self.state.current_file_index, self.state.total_files
                     );
                     let _ = set_window_text(self.name_text, &text);
-                    let _ = SendMessageW(
-                        self.progress_bar,
-                        PBM_SETPOS,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    );
+                    let _ = SendMessageW(self.progress_bar, PBM_SETPOS, 0, 0);
                 }
-                ProgressEvent::FileLines(_) => {
+                FileTranslationProgress::FileLines(_) => {
                     let _ = SendMessageW(
                         self.progress_bar,
                         PBM_SETRANGE32,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(self.state.list_size as isize)),
+                        0,
+                        self.state.list_size as isize,
                     );
-                    let _ = SendMessageW(
-                        self.progress_bar,
-                        PBM_SETSTEP,
-                        Some(WPARAM(1)),
-                        Some(LPARAM(0)),
-                    );
+                    let _ = SendMessageW(self.progress_bar, PBM_SETSTEP, 1, 0);
                 }
-                ProgressEvent::FileProgress(current) => {
-                    let _ = SendMessageW(
-                        self.progress_bar,
-                        PBM_SETPOS,
-                        Some(WPARAM(current as usize)),
-                        Some(LPARAM(0)),
-                    );
+                FileTranslationProgress::FileProgress(current) => {
+                    let _ = SendMessageW(self.progress_bar, PBM_SETPOS, current as usize, 0);
                     let text = format!("{}/{}", current, self.state.list_size);
                     let _ = set_window_text(self.progress_text, &text);
                 }
-                ProgressEvent::TotalProgress(_) => {
+                FileTranslationProgress::TotalProgress(_) => {
                     let text = format!(
                         "전체: {}/{}",
                         self.state.current_line, self.state.total_lines
                     );
                     let _ = set_window_text(self.total_text, &text);
-
-                    if let Some(ref tb) = self.taskbar
-                        && self.state.total_lines > 0
-                    {
-                        let _ = tb.SetProgressValue(
-                            self.parent_hwnd,
-                            self.state.current_line.max(0) as u64,
-                            self.state.total_lines as u64,
-                        );
-                    }
                 }
-                ProgressEvent::Finished(Ok(_)) => {
+                FileTranslationProgress::Finished(Ok(_)) => {
                     let _ = set_window_text(self.name_text, "완료!");
                     let _ = set_window_text(self.progress_text, "번역 완료");
-                    let _ = EnableWindow(self.cancel_btn, false);
-
-                    if let Some(ref tb) = self.taskbar {
-                        let _ = tb.SetProgressState(self.parent_hwnd, TBPF_NOPROGRESS);
-                    }
+                    let _ = EnableWindow(self.cancel_btn, 0);
 
                     let _ = MessageBoxW(
-                        Some(self.hwnd),
-                        w!("번역을 완료했습니다."),
-                        w!("알림"),
+                        self.hwnd,
+                        crate::win32::to_wide("번역을 완료했습니다.").as_ptr(),
+                        crate::win32::to_wide("알림").as_ptr(),
                         MB_ICONINFORMATION,
                     );
 
-                    let _ = PostMessageW(Some(self.hwnd), WM_PROGRESS_FINISH, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(self.hwnd, WM_PROGRESS_FINISH, 0, 0);
                 }
-                ProgressEvent::Finished(Err(
+                FileTranslationProgress::Finished(Err(
                     crate::file_trans::FileTranslationError::Cancelled,
                 )) => {
                     let _ = set_window_text(self.name_text, "취소됨");
                     let _ = set_window_text(self.progress_text, "번역을 취소했습니다");
-                    let _ = EnableWindow(self.cancel_btn, false);
+                    let _ = EnableWindow(self.cancel_btn, 0);
                     self.clear_taskbar_progress();
-                    let _ = PostMessageW(Some(self.hwnd), WM_PROGRESS_FINISH, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(self.hwnd, WM_PROGRESS_FINISH, 0, 0);
                 }
-                ProgressEvent::Finished(Err(error_msg)) => {
+                FileTranslationProgress::Finished(Err(error_msg)) => {
                     let _ = set_window_text(self.name_text, "오류 발생");
-                    let _ = EnableWindow(self.cancel_btn, false);
+                    let _ = EnableWindow(self.cancel_btn, 0);
 
-                    if let Some(ref tb) = self.taskbar {
-                        let _ = tb.SetProgressState(self.parent_hwnd, TBPF_ERROR);
-                    }
-
-                    let message = HSTRING::from(error_msg.to_string());
-                    let _ = MessageBoxW(Some(self.hwnd), &message, w!("오류"), MB_ICONERROR);
+                    let message = crate::win32::to_wide(&error_msg.to_string());
+                    let _ = MessageBoxW(
+                        self.hwnd,
+                        message.as_ptr(),
+                        crate::win32::to_wide("오류").as_ptr(),
+                        MB_ICONERROR,
+                    );
 
                     self.clear_taskbar_progress();
-                    let _ = PostMessageW(Some(self.hwnd), WM_PROGRESS_FINISH, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(self.hwnd, WM_PROGRESS_FINISH, 0, 0);
                 }
             }
         }
@@ -350,11 +288,8 @@ impl FileTransProgressDialog {
     fn handle_cancel(&mut self) {
         self.task.cancel();
         unsafe {
-            let _ = EnableWindow(self.cancel_btn, false);
+            let _ = EnableWindow(self.cancel_btn, 0);
             let _ = set_window_text(self.progress_text, "취소 중...");
-            if let Some(ref tb) = self.taskbar {
-                let _ = tb.SetProgressState(self.parent_hwnd, TBPF_PAUSED);
-            }
         }
     }
 }

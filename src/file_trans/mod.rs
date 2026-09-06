@@ -19,12 +19,7 @@ pub(crate) use eztrans::split_eztrans_batch;
 pub(crate) use input::read_utf8_preview;
 pub(crate) use pipeline::run;
 pub use progress::{FileTranslationProgress, FileTranslationSummary};
-pub use supervisor::{
-    CancelHandle, FileTranslationSupervisor, FileTranslationTask, ShutdownReport,
-};
-
-pub(crate) type ProgressEvent = FileTranslationProgress;
-pub(crate) type FileTransTask = FileTranslationTask;
+pub use supervisor::{FileTranslationSupervisor, FileTranslationTask};
 
 #[cfg(feature = "benchmark")]
 pub mod benchmark_support {
@@ -33,6 +28,7 @@ pub mod benchmark_support {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(test, derive(Debug))]
 pub enum WriteType {
     #[default]
     TranslationOnly,
@@ -48,8 +44,6 @@ pub struct FileTranslationRequest {
     pub cancel_token: Arc<AtomicBool>,
     pub translation: PreparedJob,
 }
-
-pub(crate) type FileTransJobData = FileTranslationRequest;
 
 fn normalized_path_key(path: &Path) -> Result<String, FileTranslationError> {
     let absolute = std::path::absolute(path).map_err(|e| {

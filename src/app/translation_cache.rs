@@ -68,7 +68,10 @@ impl TranslationCacheStore {
         };
         let conn = conn.borrow();
         let cutoff = now - CACHE_TTL_SECS;
-        match conn.execute("DELETE FROM translation_cache WHERE updated_at < ?1", [cutoff]) {
+        match conn.execute(
+            "DELETE FROM translation_cache WHERE updated_at < ?1",
+            [cutoff],
+        ) {
             Ok(removed) if removed > 0 => {
                 tracing::debug!(removed, "translation cache TTL prune");
             }
@@ -100,7 +103,8 @@ impl TranslationCacheStore {
 
     fn open_inner(path: &Path) -> Result<Connection, CacheError> {
         let conn = Connection::open(path).map_err(CacheError::Open)?;
-        conn.busy_timeout(UI_BUSY_TIMEOUT).map_err(CacheError::Query)?;
+        conn.busy_timeout(UI_BUSY_TIMEOUT)
+            .map_err(CacheError::Query)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(CacheError::Query)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
@@ -124,6 +128,7 @@ impl TranslationCacheStore {
             [],
         )
         .map_err(CacheError::Query)?;
+        crate::translation::mys_usage::initialize_schema(&conn).map_err(CacheError::Query)?;
         Ok(conn)
     }
 

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+#[cfg(any(test, feature = "benchmark"))]
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ impl CancelHandle {
         self.0.store(true, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
@@ -36,6 +39,7 @@ impl FileTranslationTask {
         self.events.try_iter().collect()
     }
 
+    #[cfg(any(test, feature = "benchmark"))]
     pub fn recv_event_timeout(
         &self,
         timeout: Duration,
@@ -43,6 +47,7 @@ impl FileTranslationTask {
         self.events.recv_timeout(timeout)
     }
 
+    #[cfg(test)]
     pub fn cancel_handle(&self) -> CancelHandle {
         self.cancel.clone()
     }
@@ -57,6 +62,14 @@ impl Drop for FileTranslationTask {
 struct WorkerEntry {
     cancel: CancelHandle,
     handle: JoinHandle<()>,
+}
+
+fn lock_workers(
+    workers: &Mutex<HashMap<u64, WorkerEntry>>,
+) -> std::sync::MutexGuard<'_, HashMap<u64, WorkerEntry>> {
+    workers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,7 +113,7 @@ impl FileTranslationSupervisor {
         mut job: FileTranslationRequest,
     ) -> Result<FileTranslationTask, FileTranslationError> {
         self.reap_finished();
-        let mut workers = self.workers.lock().expect("file supervisor poisoned");
+        let mut workers = lock_workers(&self.workers);
         if !self.accepting.load(Ordering::Acquire) {
             return Err(FileTranslationError::Runtime(
                 "파일 번역 서비스가 종료 중입니다".into(),
@@ -130,6 +143,7 @@ impl FileTranslationSupervisor {
         Ok(FileTranslationTask { cancel, events })
     }
 
+    #[cfg(test)]
     pub fn active_tasks(&self) -> usize {
         self.reap_finished()
     }
@@ -141,7 +155,7 @@ impl FileTranslationSupervisor {
 
         loop {
             let finished = {
-                let mut workers = self.workers.lock().expect("file supervisor poisoned");
+                let mut workers = lock_workers(&self.workers);
                 for entry in workers.values() {
                     entry.cancel.cancel();
                 }
@@ -158,12 +172,12 @@ impl FileTranslationSupervisor {
                 report.joined += 1;
             }
 
-            let remaining = self.workers.lock().expect("file supervisor poisoned").len();
+            let remaining = lock_workers(&self.workers).len();
             if remaining == 0 {
                 return report;
             }
             if Instant::now() >= deadline {
-                let mut workers = self.workers.lock().expect("file supervisor poisoned");
+                let mut workers = lock_workers(&self.workers);
                 report.detached += workers.len();
                 workers.clear();
                 return report;
@@ -174,7 +188,7 @@ impl FileTranslationSupervisor {
 
     fn reap_finished(&self) -> usize {
         let finished = {
-            let mut workers = self.workers.lock().expect("file supervisor poisoned");
+            let mut workers = lock_workers(&self.workers);
             let ids = workers
                 .iter()
                 .filter_map(|(&id, entry)| entry.handle.is_finished().then_some(id))
@@ -186,7 +200,7 @@ impl FileTranslationSupervisor {
         for entry in finished {
             let _ = entry.handle.join();
         }
-        self.workers.lock().expect("file supervisor poisoned").len()
+        lock_workers(&self.workers).len()
     }
 }
 

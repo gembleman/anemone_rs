@@ -9,6 +9,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
+const USER_AGENT: &str = concat!("AnemoneRS/", env!("CARGO_PKG_VERSION"));
+
 const SUCCESS_BODY_LIMIT: usize = 8 * 1024 * 1024;
 const ERROR_BODY_LIMIT: usize = 64 * 1024;
 
@@ -16,14 +18,20 @@ pub fn create_client() -> reqwest::Client {
     INSTALL_RUSTLS_PROVIDER.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
         .timeout(REQUEST_TIMEOUT)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .build()
-        .unwrap_or_else(|error| {
-            tracing::warn!("reqwest 클라이언트 빌드 실패, 기본값 사용: {error}");
-            reqwest::Client::new()
-        })
+        .connect_timeout(CONNECT_TIMEOUT);
+    match super::tls_pin::client_config() {
+        Ok(config) => builder = builder.tls_backend_preconfigured(config),
+        Err(error) => {
+            tracing::error!("TLS 공개키 핀 설정 실패, 기본 인증서 검증만 사용합니다: {error}");
+        }
+    }
+    builder.build().unwrap_or_else(|error| {
+        tracing::warn!("reqwest 클라이언트 빌드 실패, 기본값 사용: {error}");
+        reqwest::Client::new()
+    })
 }
 
 pub async fn send_and_read_body(

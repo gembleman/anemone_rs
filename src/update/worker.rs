@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::check::UpdateCheck;
 use super::download::{DownloadProgress, StagedUpdate};
@@ -84,6 +84,12 @@ pub(crate) enum UpdateRequestError {
     WorkerUnavailable,
 }
 
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(crate) struct UpdateWorker {
     sender: Mutex<Option<Sender<UpdateRequest>>>,
     handle: Mutex<Option<JoinHandle<()>>>,
@@ -98,7 +104,7 @@ impl UpdateWorker {
         let worker_results = results.clone();
         let progress = Arc::new(ProgressSlot::new());
         let worker_progress = progress.clone();
-        let hwnd_raw = hwnd.0 as usize;
+        let hwnd_raw = hwnd as usize;
 
         let handle = thread::Builder::new()
             .name("anemone-update".to_string())
@@ -130,7 +136,7 @@ impl UpdateWorker {
     }
 
     pub(crate) fn request(&self, request: UpdateRequest) -> Result<(), UpdateRequestError> {
-        let sender = self.sender.lock().expect("update sender poisoned");
+        let sender = lock_or_recover(&self.sender);
         match sender.as_ref() {
             Some(tx) => tx
                 .send(request)
@@ -140,17 +146,17 @@ impl UpdateWorker {
     }
 
     pub(crate) fn drain_results(&self) -> Vec<UpdateOutcome> {
-        let mut results = self.results.lock().expect("update results poisoned");
+        let mut results = lock_or_recover(&self.results);
         std::mem::take(&mut *results)
     }
 
     pub(crate) fn shutdown(&self) {
         {
-            let mut sender = self.sender.lock().expect("update sender poisoned");
+            let mut sender = lock_or_recover(&self.sender);
             *sender = None;
         }
         let handle = {
-            let mut handle = self.handle.lock().expect("update worker handle poisoned");
+            let mut handle = lock_or_recover(&self.handle);
             handle.take()
         };
         if let Some(handle) = handle {
@@ -194,7 +200,7 @@ impl UpdateWorker {
                 progress_message,
             ));
             {
-                let mut results = results.lock().expect("update results poisoned");
+                let mut results = lock_or_recover(&results);
                 results.push(outcome);
             }
             Self::notify(hwnd_raw, message);
@@ -238,10 +244,9 @@ impl UpdateWorker {
     }
 
     fn notify(hwnd_raw: usize, message: u32) {
-        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-        let result = unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) };
-        if let Err(error) = result {
-            tracing::warn!("업데이트 결과 알림을 게시하지 못했습니다: {error}");
+        let result = unsafe { PostMessageW(hwnd_raw as HWND, message, 0, 0) };
+        if result == 0 {
+            tracing::warn!("업데이트 결과 알림을 게시하지 못했습니다");
         }
     }
 }

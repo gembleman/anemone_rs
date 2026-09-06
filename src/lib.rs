@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn)]
+
 mod app;
 #[cfg(feature = "benchmark")]
 #[path = "../benchmark/mem.rs"]
@@ -18,7 +20,10 @@ pub use config::EzTransPostprocessEntry as BenchmarkEzTransPostprocessEntry;
 mod d2d;
 mod dialogs;
 mod dpi;
+#[cfg(feature = "benchmark")]
 pub mod file_trans;
+#[cfg(not(feature = "benchmark"))]
+pub(crate) mod file_trans;
 mod fs_util;
 mod hook;
 mod hotkey;
@@ -26,7 +31,10 @@ mod logging;
 mod magnetic;
 mod menu;
 mod runtime;
+#[cfg(feature = "benchmark")]
 pub mod translation;
+#[cfg(not(feature = "benchmark"))]
+pub(crate) mod translation;
 mod tray;
 mod update;
 mod win32;
@@ -35,26 +43,29 @@ mod window;
 use app::App;
 
 fn harden_dll_search_path() {
-    use windows::Win32::System::LibraryLoader::{
+    use windows_sys::Win32::System::LibraryLoader::{
         LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS, SetDefaultDllDirectories,
     };
     unsafe {
-        if let Err(e) =
-            SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)
+            == 0
         {
-            eprintln!("SetDefaultDllDirectories failed: {e}");
+            eprintln!("SetDefaultDllDirectories failed");
         }
     }
 }
 
 fn init_com_sta() {
-    use windows::Win32::System::Com::{
+    use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
     };
     unsafe {
-        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        if hr.is_err() {
-            tracing::warn!("CoInitializeEx returned {hr:?}");
+        let hr = CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        );
+        if hr < 0 {
+            tracing::warn!("CoInitializeEx returned HRESULT 0x{hr:08X}");
         }
     }
 }
@@ -74,7 +85,7 @@ pub fn run() {
         cli::CliOutcome::Gui => {}
     }
 
-    if let Err(error) = logging::init() {
+    if let Err(error) = logging::init(config::Config::peek_hook_debug_log()) {
         logging::report_init_failure(error.as_ref());
     }
 
@@ -84,18 +95,24 @@ pub fn run() {
 
     if let Err(e) = App::run() {
         tracing::error!("Error: {e}");
-        let message =
-            windows::core::HSTRING::from(format!("아네모네를 시작할 수 없습니다.\n\n{e}"));
+        let message: Vec<u16> = format!("아네모네를 시작할 수 없습니다.\n\n{e}")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let caption: Vec<u16> = "아네모네 오류".encode_utf16().chain([0]).collect();
         unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                None,
-                &message,
-                windows::core::w!("아네모네 오류"),
-                windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+            let _ = windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                std::ptr::null_mut(),
+                message.as_ptr(),
+                caption.as_ptr(),
+                windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
             );
         }
+        logging::flush_and_stop();
         std::process::exit(1);
     }
 
     app::restart_after_update_if_requested();
+
+    logging::flush_and_stop();
 }

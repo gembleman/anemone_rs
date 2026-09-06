@@ -1,16 +1,20 @@
 use std::collections::HashMap;
 
 use windows::{
-    Win32::Graphics::{
-        Direct2D::{Common::*, *},
-        DirectWrite::*,
+    Win32::{
+        Foundation::E_UNEXPECTED,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+        },
     },
     core::*,
 };
 use windows_numerics::Matrix3x2;
 
 use super::{
-    MeasureSlot, cache::*,
+    MeasureSlot,
+    cache::*,
     color::{argb_to_color_f, font_style_to_dwrite, text_align_to_dwrite},
     outline_text_renderer::OutlineTextRenderer,
     style::TextRenderStyle,
@@ -129,17 +133,19 @@ impl D2DRenderer {
             return Ok(g.clone());
         }
 
+        let Some(cached) = self.text_cache[slot as usize].as_ref() else {
+            return Err(Error::new(
+                E_UNEXPECTED,
+                "text_cache not populated by get_or_create_layout",
+            ));
+        };
+        let layout = cached.layout.clone();
+
         let path_geometry: ID2D1PathGeometry = unsafe {
             let geom: ID2D1PathGeometry = self.d2d_factory.CreatePathGeometry()?.into();
             let sink = geom.Open()?;
             let renderer: IDWriteTextRenderer =
                 OutlineTextRenderer::new(self.d2d_factory.clone(), sink.clone()).into();
-            let layout = self
-                .text_cache[slot as usize]
-                .as_ref()
-                .expect("text_cache populated by get_or_create_layout")
-                .layout
-                .clone();
             layout.Draw(None, &renderer, 0.0, 0.0)?;
             sink.Close()?;
             geom

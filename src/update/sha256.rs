@@ -1,6 +1,6 @@
 use std::fmt;
 
-use windows::Win32::Security::Cryptography::{
+use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider,
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
     BCryptOpenAlgorithmProvider,
@@ -18,11 +18,15 @@ impl Digest {
             return Err(HashError::InvalidHex);
         }
         let mut bytes = [0u8; DIGEST_LEN];
-        for (index, chunk) in text.as_bytes().chunks_exact(2).enumerate() {
+        for (index, chunk) in text.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             let pair = std::str::from_utf8(chunk).map_err(|_| HashError::InvalidHex)?;
             bytes[index] = u8::from_str_radix(pair, 16).map_err(|_| HashError::InvalidHex)?;
         }
         Ok(Self(bytes))
+    }
+
+    pub fn as_bytes(&self) -> &[u8; DIGEST_LEN] {
+        &self.0
     }
 }
 
@@ -50,22 +54,34 @@ impl Hasher {
     pub fn new() -> Result<Self, HashError> {
         let algorithm = unsafe {
             let mut handle = BCRYPT_ALG_HANDLE::default();
-            BCryptOpenAlgorithmProvider(
+            let status = BCryptOpenAlgorithmProvider(
                 &mut handle,
                 BCRYPT_SHA256_ALGORITHM,
-                None,
-                Default::default(),
-            )
-            .ok()
-            .map_err(|error| HashError::Cng(error.to_string()))?;
+                std::ptr::null(),
+                0,
+            );
+            if status != 0 {
+                return Err(HashError::Cng(format!(
+                    "BCryptOpenAlgorithmProvider: 0x{status:08X}"
+                )));
+            }
             AlgorithmHandle(handle)
         };
 
         let hash = unsafe {
             let mut handle = BCRYPT_HASH_HANDLE::default();
-            BCryptCreateHash(algorithm.0, &mut handle, None, None, 0)
-                .ok()
-                .map_err(|error| HashError::Cng(error.to_string()))?;
+            let status = BCryptCreateHash(
+                algorithm.0,
+                &mut handle,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                0,
+                0,
+            );
+            if status != 0 {
+                return Err(HashError::Cng(format!("BCryptCreateHash: 0x{status:08X}")));
+            }
             HashHandle(handle)
         };
 
@@ -79,25 +95,29 @@ impl Hasher {
         if data.is_empty() {
             return Ok(());
         }
-        unsafe {
-            BCryptHashData(self.hash.0, data, 0)
-                .ok()
-                .map_err(|error| HashError::Cng(error.to_string()))
+        for chunk in data.chunks(u32::MAX as usize) {
+            unsafe {
+                let status = BCryptHashData(self.hash.0, chunk.as_ptr(), chunk.len() as u32, 0);
+                if status != 0 {
+                    return Err(HashError::Cng(format!("BCryptHashData: 0x{status:08X}")));
+                }
+            }
         }
+        Ok(())
     }
 
     pub fn finish(self) -> Result<Digest, HashError> {
         let mut digest = [0u8; DIGEST_LEN];
         unsafe {
-            BCryptFinishHash(self.hash.0, &mut digest, 0)
-                .ok()
-                .map_err(|error| HashError::Cng(error.to_string()))?;
+            let status = BCryptFinishHash(self.hash.0, digest.as_mut_ptr(), digest.len() as u32, 0);
+            if status != 0 {
+                return Err(HashError::Cng(format!("BCryptFinishHash: 0x{status:08X}")));
+            }
         }
         Ok(Digest(digest))
     }
 }
 
-#[allow(dead_code)]
 pub fn digest(data: &[u8]) -> Result<Digest, HashError> {
     let mut hasher = Hasher::new()?;
     hasher.update(data)?;

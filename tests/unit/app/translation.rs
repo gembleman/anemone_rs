@@ -23,7 +23,26 @@ fn debounce_covers_paid_engines_and_llm() {
         debounce_delay_ms(TranslationEngine::Custom, 300),
         PAID_ENGINE_DEBOUNCE_MS
     );
+    assert_eq!(
+        debounce_delay_ms(TranslationEngine::MysTranslater, 300),
+        PAID_ENGINE_DEBOUNCE_MS
+    );
     assert_eq!(debounce_delay_ms(TranslationEngine::EzTrans, 300), 0);
+}
+
+#[test]
+fn source_language_guard_only_skips_text_without_the_source_script() {
+    use crate::translation::Language;
+
+    assert!(bypasses_translation(true, Language::Jpn, "안녕하세요"));
+    assert!(bypasses_translation(true, Language::Jpn, "Save / Load"));
+    assert!(!bypasses_translation(true, Language::Jpn, "こんにちは"));
+    assert!(!bypasses_translation(true, Language::Jpn, "選択肢"));
+
+    assert!(!bypasses_translation(false, Language::Jpn, "안녕하세요"));
+
+    assert!(bypasses_translation(true, Language::Eng, "こんにちは"));
+    assert!(!bypasses_translation(true, Language::Eng, "Save / Load"));
 }
 
 #[derive(Clone)]

@@ -1,4 +1,4 @@
-use windows::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
+use windows_sys::Win32::UI::WindowsAndMessaging::{WM_APP, WM_USER};
 
 pub(crate) const WM_TRAY_ICON: u32 = WM_USER + 1;
 pub(crate) const WM_TRANSLATION_COMPLETE: u32 = WM_USER + 100;

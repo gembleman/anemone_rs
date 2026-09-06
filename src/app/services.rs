@@ -2,8 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 
 use crate::file_trans::FileTranslationSupervisor;
 use crate::hook::HookWorker;
@@ -108,14 +107,18 @@ struct WindowMessageNotifier;
 
 impl CompletionNotifier for WindowMessageNotifier {
     fn notify(&self, target: TargetId, _request_id: u64) -> Result<(), String> {
-        let hwnd = HWND(target.get() as *mut std::ffi::c_void);
-        unsafe { PostMessageW(Some(hwnd), WM_TRANSLATION_COMPLETE, WPARAM(0), LPARAM(0)) }
-            .map_err(|error| error.to_string())
+        let hwnd = target.get() as *mut std::ffi::c_void;
+        unsafe {
+            if PostMessageW(hwnd, WM_TRANSLATION_COMPLETE, 0, 0) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        Ok(())
     }
 }
 
 fn target(hwnd: HWND) -> TargetId {
-    TargetId::new(hwnd.0 as usize)
+    TargetId::new(hwnd as usize)
 }
 
 pub(crate) struct GuiTranslationHost {

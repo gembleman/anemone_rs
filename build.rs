@@ -25,9 +25,6 @@ fn main() {
     let backlog_rc =
         fs::read_to_string("resources/backlog.rc").expect("Failed to read backlog dialog resource");
     res.append_rc_content(&backlog_rc);
-    let hook_select_rc = fs::read_to_string("resources/hook_select.rc")
-        .expect("Failed to read hook select dialog resource");
-    res.append_rc_content(&hook_select_rc);
     let hook_find_rc = fs::read_to_string("resources/hook_find.rc")
         .expect("Failed to read hook find dialog resource");
     res.append_rc_content(&hook_find_rc);
@@ -40,10 +37,42 @@ fn main() {
     println!("cargo:rerun-if-changed=resources/file_trans.rc");
     println!("cargo:rerun-if-changed=resources/translate.rc");
     println!("cargo:rerun-if-changed=resources/backlog.rc");
-    println!("cargo:rerun-if-changed=resources/hook_select.rc");
     println!("cargo:rerun-if-changed=resources/hook_find.rc");
 
+    detect_mys_private();
     copy_eztrans_assets();
+}
+
+fn detect_mys_private() {
+    println!("cargo::rustc-check-cfg=cfg(mys_private)");
+
+    const PRIVATE_SOURCES: [&str; 5] = [
+        "src/translation/mys_translater.rs",
+        "src/translation/mys_usage.rs",
+        "src/translation/mys_signup.rs",
+        "src/dialogs/settings/mys_signup.rs",
+        "src/config/secret_key.rs",
+    ];
+
+    for path in PRIVATE_SOURCES {
+        println!("cargo:rerun-if-changed={path}");
+    }
+
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let missing: Vec<&str> = PRIVATE_SOURCES
+        .into_iter()
+        .filter(|path| !manifest_dir.join(path).exists())
+        .collect();
+
+    match missing.len() {
+        0 => println!("cargo::rustc-cfg=mys_private"),
+        n if n < PRIVATE_SOURCES.len() => panic!(
+            "MyS Translater 모듈이 일부만 있습니다. 누락: {}. \
+             전부 채우거나 전부 지워 주세요.",
+            missing.join(", ")
+        ),
+        _ => {}
+    }
 }
 
 fn copy_eztrans_assets() {

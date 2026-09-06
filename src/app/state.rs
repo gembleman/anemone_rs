@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::dialogs::models::SettingsDraft;
@@ -26,6 +28,7 @@ pub(super) struct PendingTranslation {
     pub req_id: u64,
     pub original: Arc<str>,
     pub cache_key: crate::translation::CacheKey,
+    requested_at: Instant,
 }
 
 impl PendingTranslation {
@@ -38,8 +41,27 @@ impl PendingTranslation {
             req_id,
             original: original.into(),
             cache_key,
+            requested_at: Instant::now(),
         }
     }
+
+    pub(super) fn age(&self) -> Duration {
+        self.requested_at.elapsed()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct QueuedHookText {
+    pub text: String,
+    pub full_string: bool,
+}
+
+pub(super) const MAX_QUEUED_HOOK_TEXTS: usize = 8;
+
+const HOOK_PENDING_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) fn waits_for_pending_translation(pending_age: Option<Duration>) -> bool {
+    matches!(pending_age, Some(age) if age < HOOK_PENDING_TIMEOUT)
 }
 
 #[derive(Debug)]
@@ -58,7 +80,7 @@ pub(super) fn correlate_translation<T, E>(
         return None;
     }
 
-    let request = pending.take().expect("matching pending translation exists");
+    let request = pending.take()?;
     Some(TranslationCompletion {
         original: request.original,
         cache_key: request.cache_key,
@@ -79,12 +101,14 @@ pub(super) const fn clipboard_capture_is_paused(
     settings_dialog: bool,
     context_menu: bool,
     overlay_notice: bool,
+    hook_session: bool,
 ) -> bool {
     translation_dialog
         || file_translation_dialog
         || settings_dialog
         || context_menu
         || overlay_notice
+        || hook_session
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +140,6 @@ pub(super) enum AppCommand {
     FileTrans,
     TextSizeUp,
     TextSizeDown,
-    HookSelectTarget,
     HookFind,
     HookStop,
     Exit,
@@ -133,13 +156,16 @@ pub(super) struct AppState {
     pub clipboard_debounce: ClipboardDebounce,
     pub hook_session: Option<HookSessionInfo>,
     pub hook_merger: crate::hook::text_bridge::TextMerger,
+    pub hook_text_queue: VecDeque<QueuedHookText>,
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct HookSessionInfo {
     pub pid: u32,
     pub process_name: String,
+    pub exe_sha256: Option<String>,
     pub arch_label: String,
+    pub detected_engines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +196,11 @@ pub(super) enum AppAction {
     CommitSettings(SettingsDraft),
     ClearBacklog,
     ClearTranslationCache,
+    SaveHookProfile {
+        hook_name: String,
+        hook_code: Option<String>,
+    },
+    SetHookMergeWindow(u32),
     SettingsDialogClosed,
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
@@ -199,13 +230,38 @@ pub(super) enum Effect {
     HookStop,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct WindowPlacement {
+    x: Option<i32>,
+    y: Option<i32>,
+    width: Option<i32>,
+    height: Option<i32>,
+}
+
+impl WindowPlacement {
+    fn capture(config: &Config) -> Self {
+        Self {
+            x: config.window_x,
+            y: config.window_y,
+            width: config.window_width,
+            height: config.window_height,
+        }
+    }
+
+    fn restore(self, config: &mut Config) {
+        config.window_x = self.x;
+        config.window_y = self.y;
+        config.window_width = self.width;
+        config.window_height = self.height;
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DialogKind {
     Settings,
     Translate,
     Backlog,
     FileTranslation,
-    HookSelect,
     HookFind,
 }
 
@@ -215,15 +271,25 @@ impl AppModel {
             AppAction::Command(command) => self.update_command(command),
             AppAction::PreviewSettings(draft) => {
                 let last_update_check = self.config.last_update_check;
+                let hotkeys = self.config.hotkeys.clone();
+                let hook = self.config.hook.clone();
+                let placement = WindowPlacement::capture(&self.config);
                 self.config = draft.into_config();
                 self.config.last_update_check = last_update_check;
+                self.config.hotkeys = hotkeys;
+                self.config.hook = hook;
+                placement.restore(&mut self.config);
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
             AppAction::CommitSettings(draft) => {
                 let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
                 let last_update_check = self.config.last_update_check;
+                let hook = self.config.hook.clone();
+                let placement = WindowPlacement::capture(&self.config);
                 self.config = draft.into_config();
                 self.config.last_update_check = last_update_check;
+                self.config.hook = hook;
+                placement.restore(&mut self.config);
                 let mut effects =
                     vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
                 if hotkeys_changed {
@@ -236,6 +302,35 @@ impl AppModel {
                 Vec::new()
             }
             AppAction::ClearTranslationCache => vec![Effect::ClearTranslationCache],
+            AppAction::SaveHookProfile {
+                hook_name,
+                hook_code,
+            } => {
+                let Some(session) = self.runtime.hook_session.as_ref() else {
+                    return Vec::new();
+                };
+                self.config
+                    .hook
+                    .save_profile(crate::config::SavedHookProfile {
+                        process_name: session.process_name.clone(),
+                        exe_sha256: session.exe_sha256.clone(),
+                        hook_name,
+                        hook_code,
+                    });
+                vec![Effect::SaveConfig]
+            }
+            AppAction::SetHookMergeWindow(window_ms) => {
+                let window_ms = window_ms.clamp(
+                    crate::config::MIN_MERGE_WINDOW_MS,
+                    crate::config::MAX_MERGE_WINDOW_MS,
+                );
+                if self.config.hook.merge_window_ms == window_ms {
+                    return Vec::new();
+                }
+                self.config.hook.merge_window_ms = window_ms;
+                self.runtime.hook_merger.set_window_ms(u64::from(window_ms));
+                vec![Effect::SaveConfig]
+            }
             AppAction::SettingsDialogClosed => vec![Effect::SettingsDialogClosed],
             AppAction::TranslateDialogClosed(session) => {
                 vec![Effect::TranslateDialogClosed(session)]
@@ -265,6 +360,7 @@ impl AppModel {
                 self.config.toggle_click_through();
                 vec![Effect::SetClickThrough(self.config.click_through)]
             }
+            AppCommand::ClipboardWatch if self.runtime.hook_session.is_some() => Vec::new(),
             AppCommand::ClipboardWatch => {
                 self.config.clipboard_watch = !self.config.clipboard_watch;
                 vec![Effect::SetClipboardWatch(self.config.clipboard_watch)]
@@ -285,7 +381,6 @@ impl AppModel {
             AppCommand::Translate => vec![Effect::OpenDialog(DialogKind::Translate)],
             AppCommand::Backlog => vec![Effect::OpenDialog(DialogKind::Backlog)],
             AppCommand::FileTrans => vec![Effect::OpenDialog(DialogKind::FileTranslation)],
-            AppCommand::HookSelectTarget => vec![Effect::OpenDialog(DialogKind::HookSelect)],
             AppCommand::HookFind => vec![Effect::OpenDialog(DialogKind::HookFind)],
             AppCommand::HookStop => vec![Effect::HookStop],
             AppCommand::TextSizeUp => {

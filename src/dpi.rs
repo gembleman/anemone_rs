@@ -1,14 +1,13 @@
-use windows::Win32::{
+use windows_sys::Win32::{
     Foundation::HWND,
     UI::HiDpi::{GetDpiForSystem, GetDpiForWindow},
-    UI::WindowsAndMessaging::USER_DEFAULT_SCREEN_DPI,
 };
 
-pub const BASE_DPI: u32 = USER_DEFAULT_SCREEN_DPI;
+pub const BASE_DPI: u32 = 96;
 
 pub fn dpi_for_window(hwnd: HWND) -> u32 {
     unsafe {
-        if !hwnd.0.is_null() {
+        if !hwnd.is_null() {
             let dpi = GetDpiForWindow(hwnd);
             if dpi > 0 {
                 return dpi;

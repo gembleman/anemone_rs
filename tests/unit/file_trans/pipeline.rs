@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::{LlmConfig, TranslationConfig};
-use crate::file_trans::FileTransJobData;
+use crate::file_trans::FileTranslationRequest;
 use crate::translation::PreparedJob;
 
 fn input_line(text: &str) -> InputLine {
@@ -15,8 +15,8 @@ fn input_line(text: &str) -> InputLine {
     }
 }
 
-fn llm_job(base_url: &str) -> FileTransJobData {
-    FileTransJobData {
+fn llm_job(base_url: &str) -> FileTranslationRequest {
+    FileTranslationRequest {
         input_files: Vec::new(),
         output_files: Vec::new(),
         write_type: crate::file_trans::WriteType::TranslationOnly,
@@ -94,13 +94,22 @@ fn translate_lines_runs_concurrently_and_preserves_input_order() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let max_in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server_in_flight = Arc::clone(&in_flight);
+    let server_max = Arc::clone(&max_in_flight);
     std::thread::spawn(move || {
         for index in 0..LINE_COUNT {
             let (mut stream, _) = listener.accept().unwrap();
+            let in_flight = Arc::clone(&server_in_flight);
+            let max_in_flight = Arc::clone(&server_max);
             std::thread::spawn(move || {
                 let body = read_request_body(&mut stream);
                 let line = extract_user_text(&body);
+                let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                max_in_flight.fetch_max(current, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(400 - index as u64 * 100));
+                in_flight.fetch_sub(1, Ordering::SeqCst);
                 write_llm_response(&mut stream, &line);
             });
         }
@@ -117,13 +126,12 @@ fn translate_lines_runs_concurrently_and_preserves_input_order() {
         .map(|index| input_line(&format!("line {index}")))
         .collect::<Vec<_>>();
 
-    let started = Instant::now();
     let results = translate_lines(&lines, &job, &context).unwrap();
-    let elapsed = started.elapsed();
 
-    assert!(
-        elapsed < Duration::from_millis(600),
-        "concurrent batch should beat sequential completion: {elapsed:?}"
+    assert_eq!(
+        max_in_flight.load(Ordering::SeqCst),
+        LINE_COUNT,
+        "translate_lines should run requests concurrently"
     );
     assert_eq!(results, vec!["line 0", "line 1", "line 2", "line 3"]);
 }
@@ -180,7 +188,7 @@ fn pipeline_batches_non_blocking_lines_and_overlaps_requests() {
     assert_eq!(
         events
             .iter()
-            .filter(|event| matches!(event, ProgressEvent::Finished(Ok(_))))
+            .filter(|event| matches!(event, FileTranslationProgress::Finished(Ok(_))))
             .count(),
         1,
         "pipeline should finish successfully exactly once: {events:?}"

@@ -1,6 +1,7 @@
-use windows::{
-    Win32::{Foundation::*, UI::Input::KeyboardAndMouse::*},
-    core::*,
+use windows_core::*;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
 };
 
 use crate::config::{HotkeyConfig, HotkeySlot};
@@ -47,7 +48,9 @@ impl HotkeyManager {
 
     pub fn register(&mut self, id: i32, modifiers: HOT_KEY_MODIFIERS, vk: u32) -> Result<()> {
         unsafe {
-            RegisterHotKey(Some(self.hwnd), id, modifiers, vk)?;
+            if RegisterHotKey(self.hwnd, id, modifiers, vk) == 0 {
+                return Err(Error::from_thread());
+            }
             self.registered.push(id);
             Ok(())
         }
@@ -60,7 +63,7 @@ impl HotkeyManager {
     fn unregister_from(&mut self, start: usize) {
         for &id in self.registered[start..].iter().rev() {
             unsafe {
-                let _ = UnregisterHotKey(Some(self.hwnd), id);
+                let _ = UnregisterHotKey(self.hwnd, id);
             }
         }
         self.registered.truncate(start);

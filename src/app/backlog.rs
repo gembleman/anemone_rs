@@ -67,10 +67,10 @@ impl BacklogStore {
         while self.entries.len() > MAX_BACKLOG_ENTRIES
             || (self.text_bytes > MAX_BACKLOG_TEXT_BYTES && self.entries.len() > 1)
         {
-            let removed = self
-                .entries
-                .pop_front()
-                .expect("backlog limit requires at least one removable entry");
+            let Some(removed) = self.entries.pop_front() else {
+                tracing::warn!("backlog eviction loop found no entry to remove; stopping early");
+                break;
+            };
             self.text_bytes = self.text_bytes.saturating_sub(entry_text_bytes(&removed));
             evicted = true;
         }

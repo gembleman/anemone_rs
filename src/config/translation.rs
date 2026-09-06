@@ -46,6 +46,14 @@ pub struct TranslationConfig {
     pub papago_client_id: String,
     #[serde(default)]
     pub papago_client_secret: String,
+    #[serde(default = "default_mys_translater_url")]
+    pub mys_translater_url: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_secret",
+        serialize_with = "serialize_secret"
+    )]
+    pub mys_translater_api_key: String,
     #[serde(default)]
     pub llm: LlmConfig,
     #[serde(default, skip_serializing_if = "CustomApiConfig::is_default")]
@@ -72,6 +80,10 @@ fn default_deepl_strategy() -> String {
     "failover".to_string()
 }
 
+fn default_mys_translater_url() -> String {
+    crate::translation::mys_translater::default_base_url().to_string()
+}
+
 fn default_eztrans_process_count() -> u32 {
     2
 }
@@ -84,8 +96,7 @@ fn dat_to_sibling_ehnd(dat_path: &str) -> String {
     {
         return path
             .parent()
-            .map(|parent| parent.join("Ehnd"))
-            .unwrap_or_else(|| PathBuf::from("Ehnd"))
+            .map_or_else(|| PathBuf::from("Ehnd"), |parent| parent.join("Ehnd"))
             .to_string_lossy()
             .into_owned();
     }
@@ -126,25 +137,6 @@ impl TranslationConfig {
             .iter()
             .find(|api| api.name == self.custom_api)
             .ok_or_else(|| CustomApiSelectionError::NotFound(self.custom_api.clone()))
-    }
-
-    pub fn active_custom_api_mut(
-        &mut self,
-    ) -> Result<&mut CustomApiConfig, CustomApiSelectionError> {
-        if self.custom_apis.is_empty() {
-            return Ok(&mut self.custom);
-        }
-
-        self.validate_custom_api_names()?;
-        let index = if self.custom_api.is_empty() {
-            0
-        } else {
-            self.custom_apis
-                .iter()
-                .position(|api| api.name == self.custom_api)
-                .ok_or_else(|| CustomApiSelectionError::NotFound(self.custom_api.clone()))?
-        };
-        Ok(&mut self.custom_apis[index])
     }
 
     pub fn active_custom_api_index(&self) -> Result<usize, CustomApiSelectionError> {
@@ -195,7 +187,7 @@ impl TranslationConfig {
     pub(crate) fn migrate_legacy_custom_api(&mut self) {
         if self.custom_apis.is_empty() && !self.custom.is_default() {
             let legacy = std::mem::take(&mut self.custom);
-            self.custom_api = legacy.name.clone();
+            self.custom_api.clone_from(&legacy.name);
             self.custom_apis.push(legacy);
         } else if !self.custom_apis.is_empty() {
             self.custom = CustomApiConfig::default();
@@ -221,10 +213,6 @@ impl TranslationConfig {
 
     pub fn set_target_language(&mut self, lang: crate::translation::Language) {
         self.target_lang = crate::translation::lang_utils::to_code(lang).to_string();
-    }
-
-    pub fn engine_as_u8(&self) -> Result<u8, crate::translation::EnumParseError> {
-        self.get_engine().map(|engine| engine as u8)
     }
 
     pub fn source_lang_index(
@@ -281,6 +269,32 @@ where
     Ok(value)
 }
 
+fn serialize_secret<S>(value: &str, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::ser::Error;
+    if value.is_empty() {
+        return serializer.serialize_str("");
+    }
+    let sealed = super::secret::seal(value).map_err(S::Error::custom)?;
+    serializer.serialize_str(&sealed)
+}
+
+fn deserialize_secret<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    if !super::secret::looks_sealed(&value) {
+        return Ok(value);
+    }
+    Ok(super::secret::open(&value).unwrap_or_else(|error| {
+        tracing::warn!("저장된 번역 서버 토큰을 복호화할 수 없습니다: {error}");
+        String::new()
+    }))
+}
+
 fn deserialize_language<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -322,6 +336,8 @@ impl Default for TranslationConfig {
             deepl_strategy: default_deepl_strategy(),
             papago_client_id: String::new(),
             papago_client_secret: String::new(),
+            mys_translater_url: default_mys_translater_url(),
+            mys_translater_api_key: String::new(),
             llm: LlmConfig::default(),
             custom: CustomApiConfig::default(),
             custom_api: String::new(),
@@ -339,3 +355,7 @@ pub enum CustomApiSelectionError {
     #[error("선택한 Custom API를 찾을 수 없습니다: {0}")]
     NotFound(String),
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/config/translation.rs"]
+mod tests;

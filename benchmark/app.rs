@@ -95,7 +95,7 @@ impl App {
         let mem_before = MemSnapshot::now();
         for i in 0..iters {
             if let Some(orig) = saved_text.as_ref() {
-                self.model.runtime.translated_text = format!("{}#{}", orig, i);
+                self.model.runtime.translated_text = format!("{orig}#{i}");
             }
             bench::phase_begin();
             let started = std::time::Instant::now();

@@ -1,5 +1,5 @@
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,17 +53,18 @@ impl PendingOutput {
         )))
     }
 
-    pub fn writer(&mut self) -> &mut BufWriter<File> {
-        self.writer.as_mut().expect("writer exists until persist")
-    }
-
     #[cfg(test)]
     pub fn temp_path(&self) -> &Path {
         &self.temp_path
     }
 
     pub fn persist(mut self) -> Result<(), FileTranslationError> {
-        let mut writer = self.writer.take().expect("writer exists until persist");
+        let mut writer = self.writer.take().ok_or_else(|| {
+            FileTranslationError::output(format!(
+                "임시 출력 파일 writer가 이미 저장(persist)되었습니다: {}",
+                self.temp_path.display()
+            ))
+        })?;
         writer.flush().map_err(|error| {
             FileTranslationError::output(format!(
                 "임시 출력 파일을 저장할 수 없습니다: {}\n{error}",
@@ -100,6 +101,26 @@ impl Drop for PendingOutput {
                 "임시 출력 파일 삭제 실패 ({}): {error}",
                 self.temp_path.display()
             );
+        }
+    }
+}
+
+impl Write for PendingOutput {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.writer.as_mut() {
+            Some(writer) => writer.write(buf),
+            None => Err(io::Error::other(
+                "임시 출력 파일 writer가 이미 저장(persist)되어 더 이상 쓸 수 없습니다",
+            )),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.writer.as_mut() {
+            Some(writer) => writer.flush(),
+            None => Err(io::Error::other(
+                "임시 출력 파일 writer가 이미 저장(persist)되어 더 이상 쓸 수 없습니다",
+            )),
         }
     }
 }
@@ -142,3 +163,7 @@ pub fn write_output<W: Write>(
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/file_trans/output.rs"]
+mod tests;

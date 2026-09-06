@@ -26,7 +26,7 @@ fn build_dictionary(size: usize) -> Vec<EzTransPostprocessEntry> {
 fn build_line(matching_entries: usize, line_len: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut i = 0;
-    while parts.iter().map(|p| p.len()).sum::<usize>() < line_len {
+    while parts.iter().map(std::string::String::len).sum::<usize>() < line_len {
         if i % 3 == 0 && matching_entries > 0 {
             parts.push(format!("これはテスト文{:04}です", i % matching_entries));
             i += 1;

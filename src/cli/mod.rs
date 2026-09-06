@@ -10,7 +10,7 @@ use crate::translation::TranslationEngine;
 
 const AFTER_HELP: &str = r#"인자 없이 실행하면 GUI 모드로 시작합니다.
 
-ENGINE: eztrans | google | deepl | papago | llm | custom
+ENGINE: eztrans | google | deepl | papago | llm | mys_translater | custom
 LANG:   ISO 639-1 (예: ja, ko, en, zh)"#;
 
 #[derive(Parser)]
@@ -56,6 +56,8 @@ pub(super) enum Engine {
     Papago,
     #[value(name = "llm")]
     Llm,
+    #[value(name = "mys_translater")]
+    MysTranslater,
     #[value(name = "custom")]
     Custom,
 }
@@ -68,18 +70,23 @@ impl From<Engine> for TranslationEngine {
             Engine::DeepL => Self::DeepL,
             Engine::Papago => Self::Papago,
             Engine::Llm => Self::Llm,
+            Engine::MysTranslater => Self::MysTranslater,
             Engine::Custom => Self::Custom,
         }
     }
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub enum CliOutcome {
     Done(i32),
     Gui,
 }
 
 pub fn run() -> CliOutcome {
-    let argv: Vec<OsString> = std::env::args_os().collect();
+    run_with_argv(std::env::args_os().collect())
+}
+
+fn run_with_argv(argv: Vec<OsString>) -> CliOutcome {
     if argv.len() <= 1 {
         return CliOutcome::Gui;
     }

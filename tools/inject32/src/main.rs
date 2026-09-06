@@ -1,13 +1,16 @@
 #![windows_subsystem = "console"]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{
-    VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE,
+    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
 };
 use windows_sys::Win32::System::Threading::{
     CreateRemoteThread, GetExitCodeThread, OpenProcess, WaitForSingleObject,
@@ -21,6 +24,23 @@ const PROCESS_VM_READ: u32 = 0x0010;
 
 const INJECTION_TIMEOUT_MS: u32 = 10_000;
 
+#[derive(Debug, PartialEq, Eq)]
+enum WaitStatus {
+    Completed,
+    Timeout,
+    Failed(u32),
+    Unexpected(u32),
+}
+
+fn classify_wait_result(wait: u32, error_code: u32) -> WaitStatus {
+    match wait {
+        WAIT_OBJECT_0 => WaitStatus::Completed,
+        WAIT_TIMEOUT => WaitStatus::Timeout,
+        WAIT_FAILED => WaitStatus::Failed(error_code),
+        other => WaitStatus::Unexpected(other),
+    }
+}
+
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
@@ -28,8 +48,20 @@ fn fail(message: &str) -> ! {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 4 && args[1] == "--uninject" {
+        let Ok(pid) = args[2].parse::<u32>() else {
+            fail("pid가 올바르지 않습니다");
+        };
+        let Ok(module) = args[3].parse::<u32>() else {
+            fail("모듈 핸들이 올바르지 않습니다");
+        };
+        if let Err(reason) = uninject(pid, module) {
+            fail(&reason);
+        }
+        return;
+    }
     if args.len() != 3 {
-        fail("사용법: anemone_inject32.exe <pid> <dll_path>");
+        fail("사용법: anemone_inject32.exe <pid> <dll_path> 또는 --uninject <pid> <module>");
     }
     let Ok(pid) = args[1].parse::<u32>() else {
         fail("pid가 올바르지 않습니다");
@@ -39,14 +71,15 @@ fn main() {
         fail(&format!("DLL이 없습니다: {dll_path}"));
     }
 
-    if let Err(reason) = inject(pid, &dll_path) {
-        fail(&reason);
+    match inject(pid, &dll_path) {
+        Ok(module) => println!("{module}"),
+        Err(reason) => fail(&reason),
     }
 }
 
 type LoadLibraryWFn = unsafe extern "system" fn(*const u16) -> u32;
 
-fn inject(pid: u32, dll_path: &str) -> Result<(), String> {
+fn inject(pid: u32, dll_path: &str) -> Result<u32, String> {
     unsafe {
         let rights = PROCESS_CREATE_THREAD
             | PROCESS_QUERY_INFORMATION
@@ -66,7 +99,74 @@ fn inject(pid: u32, dll_path: &str) -> Result<(), String> {
     }
 }
 
-unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<(), String> {
+fn uninject(pid: u32, module: u32) -> Result<(), String> {
+    unsafe {
+        let rights = PROCESS_CREATE_THREAD
+            | PROCESS_QUERY_INFORMATION
+            | PROCESS_VM_OPERATION
+            | PROCESS_VM_WRITE
+            | PROCESS_VM_READ;
+        let process = OpenProcess(rights, 0, pid);
+        if process.is_null() {
+            return Err(format!("OpenProcess({pid}) 실패: {}", GetLastError()));
+        }
+        let kernel32 = GetModuleHandleW(windows_sys::core::w!("kernel32.dll"));
+        if kernel32.is_null() {
+            let error = GetLastError();
+            let _ = CloseHandle(process);
+            return Err(format!("kernel32 모듈 조회 실패: {error}"));
+        }
+        let Some(address) = GetProcAddress(kernel32, c"FreeLibrary".as_ptr().cast()) else {
+            let _ = CloseHandle(process);
+            return Err("FreeLibrary 주소를 찾지 못했습니다".to_string());
+        };
+        let free_library: unsafe extern "system" fn(*mut c_void) -> u32 =
+            std::mem::transmute(address);
+        let thread = CreateRemoteThread(
+            process,
+            std::ptr::null(),
+            0,
+            Some(free_library),
+            module as usize as *mut c_void,
+            0,
+            std::ptr::null_mut(),
+        );
+        if thread.is_null() {
+            let _ = CloseHandle(process);
+            return Err(format!(
+                "FreeLibrary 원격 스레드 생성 실패: {}",
+                GetLastError()
+            ));
+        }
+        let wait = WaitForSingleObject(thread, INJECTION_TIMEOUT_MS);
+        let error_code = if wait == WAIT_FAILED { GetLastError() } else { 0 };
+        let wait_status = classify_wait_result(wait, error_code);
+        let result = match wait_status {
+            WaitStatus::Completed => {
+                let mut exit_code = 0u32;
+                if GetExitCodeThread(thread, &mut exit_code) == 0 {
+                    Err("GetExitCodeThread 실패".to_string())
+                } else if exit_code == 0 {
+                    Err("FreeLibrary가 실패했습니다".to_string())
+                } else {
+                    Ok(())
+                }
+            }
+            WaitStatus::Timeout => Err("FreeLibrary 대기가 제한 시간을 초과했습니다".to_string()),
+            WaitStatus::Failed(error) => {
+                Err(format!("WaitForSingleObject 실패: Win32 오류 {error}"))
+            }
+            WaitStatus::Unexpected(status) => Err(format!(
+                "WaitForSingleObject 예기치 않은 반환값: 0x{status:08X}"
+            )),
+        };
+        let _ = CloseHandle(thread);
+        let _ = CloseHandle(process);
+        result
+    }
+}
+
+unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<u32, String> {
     unsafe {
         let kernel32 = GetModuleHandleW(windows_sys::core::w!("kernel32.dll"));
         if kernel32.is_null() {
@@ -78,13 +178,12 @@ unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<(), String
         };
         let load_library: LoadLibraryWFn = std::mem::transmute(load_library_address);
 
-        let mut path_utf16: Vec<u16> =
-            std::ffi::OsStr::new(dll_path).encode_wide().collect();
+        let mut path_utf16: Vec<u16> = std::ffi::OsStr::new(dll_path).encode_wide().collect();
         path_utf16.push(0);
 
         let bytes = std::slice::from_raw_parts(
             path_utf16.as_ptr().cast::<u8>(),
-            path_utf16.len() * std::mem::size_of::<u16>(),
+            path_utf16.len() * size_of::<u16>(),
         );
 
         let remote = VirtualAllocEx(
@@ -97,7 +196,14 @@ unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<(), String
         if remote.is_null() {
             return Err(format!("VirtualAllocEx 실패: {}", GetLastError()));
         }
-        if WriteProcessMemory(process, remote, bytes.as_ptr().cast(), bytes.len(), std::ptr::null_mut()) == 0 {
+        if WriteProcessMemory(
+            process,
+            remote,
+            bytes.as_ptr().cast(),
+            bytes.len(),
+            std::ptr::null_mut(),
+        ) == 0
+        {
             let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
             return Err(format!("WriteProcessMemory 실패: {}", GetLastError()));
         }
@@ -114,15 +220,29 @@ unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<(), String
             std::ptr::null_mut(),
         );
         if thread.is_null() {
+            let error = GetLastError();
             let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-            return Err(format!("CreateRemoteThread 실패: {}", GetLastError()));
+            return Err(format!("CreateRemoteThread 실패: {error}"));
         }
 
         let wait = WaitForSingleObject(thread, INJECTION_TIMEOUT_MS);
-        if wait != WAIT_OBJECT_0 {
-            let _ = CloseHandle(thread);
-            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
-            return Err("인젝션이 제한 시간 안에 끝나지 않았습니다".to_string());
+        let error_code = if wait == WAIT_FAILED { GetLastError() } else { 0 };
+        match classify_wait_result(wait, error_code) {
+            WaitStatus::Completed => {}
+            WaitStatus::Timeout => {
+                let _ = CloseHandle(thread);
+                return Err("인젝션이 제한 시간 안에 끝나지 않았습니다".to_string());
+            }
+            WaitStatus::Failed(error) => {
+                let _ = CloseHandle(thread);
+                return Err(format!("WaitForSingleObject 실패: Win32 오류 {error}"));
+            }
+            WaitStatus::Unexpected(status) => {
+                let _ = CloseHandle(thread);
+                return Err(format!(
+                    "WaitForSingleObject 예기치 않은 반환값: 0x{status:08X}"
+                ));
+            }
         }
         let mut exit_code = 0u32;
         let got_exit = GetExitCodeThread(thread, &mut exit_code);
@@ -134,6 +254,18 @@ unsafe fn inject_into(process: *mut c_void, dll_path: &str) -> Result<(), String
         if exit_code == 0 {
             return Err("LoadLibraryW가 실패했습니다 (DLL 의존성/아키텍처 확인 필요)".to_string());
         }
-        Ok(())
+        Ok(exit_code)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_failed_preserves_error_and_is_not_timeout() {
+        assert_eq!(classify_wait_result(WAIT_FAILED, 6), WaitStatus::Failed(6));
+        assert_eq!(classify_wait_result(WAIT_TIMEOUT, 0), WaitStatus::Timeout);
+        assert_eq!(classify_wait_result(WAIT_OBJECT_0, 0), WaitStatus::Completed);
     }
 }

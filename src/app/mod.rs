@@ -2,10 +2,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use windows::{
-    Win32::Foundation::{HWND, RECT},
-    core::{PCWSTR, w},
-};
+use windows_sys::Win32::Foundation::{HWND, RECT};
 
 use crate::clipboard::ClipboardWatcher;
 use crate::d2d::{CompositionRenderer, D2DRenderer};
@@ -27,6 +24,7 @@ mod commands;
 pub(crate) mod hook_text;
 mod lifecycle;
 pub(crate) mod messages;
+mod paint;
 mod rendering;
 pub(crate) mod services;
 mod state;
@@ -34,12 +32,13 @@ mod translation;
 pub(crate) mod translation_cache;
 mod update;
 mod window_proc;
+mod window_proc_handlers;
 
 pub(crate) use update::{open_release_page, restart_after_update_if_requested};
 
-const CLASS_NAME: PCWSTR = w!("AnemoneWindowClass");
-const PARENT_CLASS_NAME: PCWSTR = w!("AnemoneParentClass");
-const WINDOW_TITLE: PCWSTR = w!("아네모네");
+pub(super) const CLASS_NAME: *const u16 = windows_sys::core::w!("AnemoneWindowClass");
+pub(super) const PARENT_CLASS_NAME: *const u16 = windows_sys::core::w!("AnemoneParentClass");
+pub(super) const WINDOW_TITLE: *const u16 = windows_sys::core::w!("아네모네");
 pub(super) const COMPOSITION_RETRY_TIMER: usize = 0xD2D0;
 pub(super) const CLIPBOARD_DEBOUNCE_TIMER: usize = 0xD2D1;
 pub(super) const CLIPBOARD_READ_RETRY_TIMER: usize = 0xD2D2;
@@ -71,6 +70,8 @@ pub struct App {
     composition: Option<CompositionRenderer>,
     composition_init_failures: u32,
     composition_retry_scheduled: bool,
+    hook_merge_timer_active: bool,
+    last_render_diagnostic: Option<String>,
     hit_region: Vec<RECT>,
     full_hit_region: bool,
     pending_update: Option<crate::update::AvailableUpdate>,

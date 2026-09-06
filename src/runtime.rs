@@ -48,19 +48,25 @@ pub(crate) enum AppPathsError {
 static APP_PATHS: OnceLock<AppPaths> = OnceLock::new();
 
 pub(crate) fn initialize() -> Result<&'static AppPaths, AppPathsError> {
-    let paths = if let Some(paths) = APP_PATHS.get() {
-        paths
-    } else {
-        let discovered = AppPaths::discover()?;
-        let _ = APP_PATHS.set(discovered);
-        APP_PATHS.get().expect("AppPaths was initialized")
+    let paths = match APP_PATHS.get() {
+        Some(paths) => paths,
+        None => {
+            let discovered = AppPaths::discover()?;
+            APP_PATHS.get_or_init(|| discovered)
+        }
     };
     ensure_directories(paths)?;
     Ok(paths)
 }
 
 pub(crate) fn paths() -> &'static AppPaths {
-    initialize().expect("AppPaths must be initialized during process bootstrap")
+    match initialize() {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("Anemone 데이터 경로를 사용할 수 없습니다: {error}");
+            std::process::exit(1);
+        }
+    }
 }
 
 pub fn data_dir() -> &'static PathBuf {
@@ -96,16 +102,5 @@ fn ensure_directories(paths: &AppPaths) -> Result<(), AppPathsError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runtime_data_stays_next_to_executable() {
-        let executable = Path::new(r"D:\Apps\Anemone");
-        let paths = AppPaths::for_executable_dir(executable);
-
-        assert_eq!(paths.data_dir(), executable);
-        assert_eq!(paths.config_file(), executable.join("config.toml"));
-        assert_eq!(paths.data_dir().join("logs"), executable.join("logs"));
-    }
-}
+#[path = "../tests/unit/runtime.rs"]
+mod tests;

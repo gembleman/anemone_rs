@@ -5,6 +5,9 @@ mod outline_text_renderer;
 mod renderer;
 mod style;
 mod text;
+mod text_bitmap;
+mod text_hit_test;
+mod text_measure;
 
 pub use composition::{CompositionRenderer, WaitOutcome};
 pub use renderer::D2DRenderer;
@@ -31,12 +34,8 @@ pub enum MeasureSlot {
 impl MeasureSlot {
     pub(crate) const COUNT: usize = 4;
 
-    pub(crate) const ALL: [MeasureSlot; Self::COUNT] = [
-        Self::Name,
-        Self::Original,
-        Self::Translation,
-        Self::Notice,
-    ];
+    pub(crate) const ALL: [MeasureSlot; Self::COUNT] =
+        [Self::Name, Self::Original, Self::Translation, Self::Notice];
 }
 
 const _: () = {

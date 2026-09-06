@@ -1,8 +1,9 @@
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::UpdateError;
-use super::{backup_path, can_write_dir, replace_running_executable};
+use super::{backup_path, can_write_dir, cleanup_backup, is_transient, replace_running_executable};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -95,6 +96,41 @@ fn a_missing_staged_file_rolls_back_to_the_previous_executable() {
 }
 
 #[test]
+fn replacing_in_an_unwritable_directory_fails_before_touching_any_file() {
+    let dir = TestDir::new("unwritable");
+    let missing_parent = dir.0.join("존재하지-않는-폴더").join("anemone_rs.exe");
+    let staged = dir.file("anemone_rs.exe.new", "신버전");
+
+    let error = replace_running_executable(&missing_parent, &staged)
+        .expect_err("쓸 수 없는 폴더는 실패해야 한다");
+
+    assert!(matches!(error, UpdateError::NotWritable(_)));
+    assert!(
+        staged.exists(),
+        "실패 전이므로 staged 파일은 그대로 남아 있어야 한다"
+    );
+}
+
+#[test]
+fn a_missing_current_executable_fails_at_the_first_step_without_a_rollback() {
+    let dir = TestDir::new("missing-current");
+    let current = dir.0.join("이미-사라진.exe");
+    let staged = dir.file("anemone_rs.exe.new", "신버전");
+
+    let error = replace_running_executable(&current, &staged)
+        .expect_err("현재 실행 파일이 없으면 실패해야 한다");
+
+    assert!(
+        matches!(error, UpdateError::Io(_)),
+        "RollbackFailed가 아닌 단순 Io 오류여야 한다: {error}"
+    );
+    assert!(
+        staged.exists(),
+        "1단계 실패 시 staged 파일은 건드리지 않아야 한다"
+    );
+}
+
+#[test]
 fn a_writable_directory_is_detected_and_leaves_no_probe_file() {
     let dir = TestDir::new("probe");
 
@@ -116,4 +152,49 @@ fn a_missing_directory_is_not_writable() {
 fn the_backup_keeps_the_executable_name() {
     let backup = backup_path(Path::new(r"D:\Apps\Anemone\anemone_rs.exe"));
     assert_eq!(backup, Path::new(r"D:\Apps\Anemone\anemone_rs.exe.old"));
+}
+
+#[test]
+fn known_transient_os_error_codes_are_retried() {
+    for code in [5, 32, 33] {
+        assert!(
+            is_transient(&io::Error::from_raw_os_error(code)),
+            "OS 오류 코드 {code}는 재시도 대상이어야 한다"
+        );
+    }
+}
+
+#[test]
+fn unrelated_os_error_codes_are_not_retried() {
+    assert!(!is_transient(&io::Error::from_raw_os_error(2)));
+}
+
+#[test]
+fn transient_hresult_codes_embedded_in_the_message_are_detected() {
+    for hresult in ["0x80070005", "0x80070020", "0x80070021"] {
+        let error = io::Error::other(format!("MoveFileExW failed: {hresult}"));
+        assert!(
+            is_transient(&error),
+            "{hresult}가 포함된 메시지는 재시도 대상이어야 한다"
+        );
+    }
+}
+
+#[test]
+fn messages_without_a_known_hresult_are_not_retried() {
+    let error = io::Error::other("MoveFileExW failed: 0x80004005");
+    assert!(!is_transient(&error));
+}
+
+#[test]
+fn cleanup_backup_removes_a_leftover_backup_and_is_a_no_op_once_gone() {
+    let current = std::env::current_exe().expect("테스트 실행 파일 경로를 얻을 수 있어야 한다");
+    let backup = backup_path(&current);
+    std::fs::write(&backup, "stale backup").expect("더미 백업을 쓸 수 있어야 한다");
+    assert!(backup.exists());
+
+    cleanup_backup();
+    assert!(!backup.exists(), "정리 후에는 백업이 남아 있으면 안 된다");
+
+    cleanup_backup();
 }

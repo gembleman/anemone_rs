@@ -1,10 +1,12 @@
 use std::cell::Cell;
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW, PostMessageW, WM_CLOSE,
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{
+        IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW,
+        PostMessageW as PostMessageWSys, WM_CLOSE,
+    },
 };
-use windows::core::HSTRING;
 
 use crate::dialogs::SettingsDialog;
 use crate::update::check::UpdateCheck;
@@ -18,6 +20,10 @@ use super::{App, state};
 
 fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
+}
+
+fn auto_update_disabled_for_test() -> bool {
+    cfg!(test) || std::env::var_os("ANEMONE_DISABLE_AUTO_UPDATE").is_some()
 }
 
 thread_local! {
@@ -78,6 +84,10 @@ fn download_progress_text(progress: crate::update::download::DownloadProgress) -
 
 impl App {
     pub(super) fn maybe_start_auto_update_check(&self) {
+        if auto_update_disabled_for_test() {
+            tracing::debug!("테스트/검증 실행에서는 자동 업데이트 확인을 건너뜁니다");
+            return;
+        }
         let config = &self.model.config;
         if !should_auto_check(
             config.update_check_enabled,
@@ -120,14 +130,18 @@ impl App {
         }
 
         let confirmed = unsafe {
-            let message = HSTRING::from(format!(
+            let message: Vec<u16> = format!(
                 "새 버전 {}을(를) 내려받아 적용할까요?\n적용 후 아네모네가 자동으로 재시작됩니다.",
                 update.version
-            ));
+            )
+            .encode_utf16()
+            .chain([0])
+            .collect();
+            let caption: Vec<u16> = "업데이트 적용".encode_utf16().chain([0]).collect();
             MessageBoxW(
-                Some(self.hwnd),
-                &message,
-                windows::core::w!("업데이트 적용"),
+                self.hwnd,
+                message.as_ptr(),
+                caption.as_ptr(),
                 MB_ICONQUESTION | MB_YESNO,
             )
         };
@@ -269,10 +283,8 @@ impl App {
                 tracing::info!("업데이트를 적용했습니다. 재시작합니다.");
                 SettingsDialog::update_status_text("적용 완료. 재시작합니다...");
                 RESTART_REQUESTED.with(|flag| flag.set(true));
-                if let Err(error) =
-                    unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
-                {
-                    tracing::error!("업데이트 적용 후 종료 요청(WM_CLOSE) 게시 실패: {error}");
+                if unsafe { PostMessageWSys(self.hwnd, WM_CLOSE, 0, 0) } == 0 {
+                    tracing::error!("업데이트 적용 후 종료 요청(WM_CLOSE) 게시 실패");
                     RESTART_REQUESTED.with(|flag| flag.set(false));
                 }
             }
@@ -281,15 +293,19 @@ impl App {
                     "업데이트 롤백 실패. 실행 파일이 {}에 남아 있습니다: {cause}",
                     backup.display()
                 );
-                let message = HSTRING::from(format!(
+                let message: Vec<u16> = format!(
                     "업데이트에 실패했고 이전 버전으로 되돌리지도 못했습니다.\n\n{}\n\n파일의 확장자를 .exe로 바꿔주세요.\n(원인: {cause})",
                     backup.display()
-                ));
+                )
+                .encode_utf16()
+                .chain([0])
+                .collect();
+                let caption: Vec<u16> = "업데이트 적용 실패".encode_utf16().chain([0]).collect();
                 unsafe {
                     let _ = MessageBoxW(
-                        Some(self.hwnd),
-                        &message,
-                        windows::core::w!("업데이트 적용 실패"),
+                        self.hwnd,
+                        message.as_ptr(),
+                        caption.as_ptr(),
                         MB_OK | MB_ICONERROR,
                     );
                 }
@@ -327,30 +343,27 @@ pub fn restart_after_update_if_requested() {
 mod tests;
 
 pub(crate) fn open_release_page(owner: HWND) {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::w;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let url = format!(
         "https://github.com/{}/{}/releases",
         crate::update::GITHUB_OWNER,
         crate::update::GITHUB_REPO
     );
-    let url_wide = HSTRING::from(url);
+    let url_wide: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    let operation: Vec<u16> = "open".encode_utf16().chain([0]).collect();
     let result = unsafe {
         ShellExecuteW(
-            Some(owner),
-            w!("open"),
-            &url_wide,
-            None,
-            None,
+            owner,
+            operation.as_ptr(),
+            url_wide.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
             SW_SHOWNORMAL,
         )
     };
-    if result.0 as isize <= 32 {
-        tracing::warn!(
-            "릴리스 페이지를 열지 못했습니다 (코드 {})",
-            result.0 as isize
-        );
+    if (result as usize) <= 32 {
+        tracing::warn!("릴리스 페이지를 열지 못했습니다 (코드 {})", result as isize);
     }
 }

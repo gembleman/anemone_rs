@@ -1,6 +1,6 @@
 [package]
 name = "anemone_rs"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 authors = ["gembleman"]
 repository = "https://github.com/gembleman/anemone_rs.git"
@@ -13,29 +13,11 @@ benchmark = []
 version = "0.62"
 features = [
     "Win32_Foundation",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_UI_HiDpi",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
-    "Win32_UI_Controls",
-    "Win32_UI_Controls_Dialogs",
-    "Win32_UI_Controls_RichEdit",
-    "Win32_System_Ole",
     "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Accessibility",
-    "Win32_Globalization",
-    "Win32_System_DataExchange",
-    "Win32_System_Memory",
-    "Win32_System_Power",
-    "Win32_System_Diagnostics_Debug",
-    "Win32_System_Com",
     "Win32_System_Threading",
-    "Win32_System_Pipes",
-    "Win32_System_IO",
-    "Win32_System_ProcessStatus",
-    "Win32_Storage_FileSystem",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
@@ -44,15 +26,43 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_DirectComposition",
     "Win32_Graphics_DirectWrite",
-    "Win32_Security_Cryptography",
 ]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+unicode-normalization = "0.1"
 toml = "1.1"
 windows-numerics = "0.3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-core = "0.62"
 eztrans_core = { path = "../eztrans_scratch/eztrans64_rs/crates/eztrans_core" }
 lunahook_rs = { path = "../eztrans_scratch/lunahook_rs" }
@@ -64,6 +74,7 @@ thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = [
     "fmt",
+    "registry",
 ] }
 
 tokio = { version = "1.53", features = [
@@ -83,6 +94,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "std",
     "tls12",
 ] }
+rustls-platform-verifier = "0.7"
 httpdate = "1.0"
 quick_cache = { version = "0.7", default-features = false }
 rusqlite = { version = "0.40", features = ["bundled"] }
@@ -92,7 +104,7 @@ aho-corasick = { version = "1.1.5", default-features = false, features = ["std"]
 winresource = "0.1"
 
 [profile.release]
-lto = "thin"
+lto = true
 codegen-units = 1
 strip = "symbols"
 panic = "abort"

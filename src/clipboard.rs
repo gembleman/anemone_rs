@@ -1,17 +1,22 @@
-use windows::Win32::{
-    Foundation::*,
-    System::DataExchange::*,
+use std::io;
+
+use windows_sys::Win32::{
+    Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
+    System::DataExchange::{
+        AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+        GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+        RemoveClipboardFormatListener, SetClipboardData,
+    },
     System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
     System::Ole::CF_UNICODETEXT,
 };
-use windows::core::{Error, Result};
 
 pub enum ClipboardUpdate {
     Unchanged,
     Text(String),
     TooLong,
-    Retry(Error),
-    Failed(Error),
+    Retry(io::Error),
+    Failed(io::Error),
 }
 
 pub enum TextRead {
@@ -23,8 +28,10 @@ pub enum TextRead {
 pub(crate) struct ClipboardGuard;
 
 impl ClipboardGuard {
-    pub(crate) fn open(owner: HWND) -> Result<Self> {
-        unsafe { OpenClipboard(Some(owner))? };
+    pub(crate) fn open(owner: HWND) -> io::Result<Self> {
+        if unsafe { OpenClipboard(owner) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
         Ok(Self)
     }
 }
@@ -40,13 +47,17 @@ impl Drop for ClipboardGuard {
 pub(crate) struct OwnedGlobalMemory(Option<HGLOBAL>);
 
 impl OwnedGlobalMemory {
-    pub(crate) fn allocate(bytes: usize) -> Result<Self> {
-        unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) }.map(|handle| Self(Some(handle)))
+    pub(crate) fn allocate(bytes: usize) -> io::Result<Self> {
+        let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
+        if handle.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Self(Some(handle)))
+        }
     }
 
-    pub(crate) fn handle(&self) -> HGLOBAL {
+    pub(crate) fn handle(&self) -> Option<HGLOBAL> {
         self.0
-            .expect("global memory exists until ownership transfer")
     }
 
     pub(crate) fn release_to_system(&mut self) {
@@ -58,10 +69,38 @@ impl Drop for OwnedGlobalMemory {
     fn drop(&mut self) {
         if let Some(handle) = self.0.take() {
             unsafe {
-                let _ = GlobalFree(Some(handle));
+                let _ = GlobalFree(handle);
             }
         }
     }
+}
+
+pub(crate) fn set_text(owner: HWND, text: &str) -> io::Result<()> {
+    let wide = crate::win32::to_wide(text);
+    let _clipboard = ClipboardGuard::open(owner)?;
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let mut memory = OwnedGlobalMemory::allocate(wide.len() * 2)?;
+    let Some(handle) = memory.handle() else {
+        return Err(io::Error::other(
+            "clipboard global memory handle을 사용할 수 없습니다",
+        ));
+    };
+    unsafe {
+        let ptr = GlobalLock(handle).cast::<u16>();
+        if ptr.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+        let _ = GlobalUnlock(handle);
+        if SetClipboardData(CF_UNICODETEXT as u32, handle as HANDLE).is_null() {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    memory.release_to_system();
+    Ok(())
 }
 
 pub struct ClipboardWatcher {
@@ -83,10 +122,10 @@ impl ClipboardWatcher {
         }
     }
 
-    pub fn start(&mut self) -> Result<()> {
+    pub fn start(&mut self) -> io::Result<()> {
         if !self.watching {
-            unsafe {
-                AddClipboardFormatListener(self.hwnd)?;
+            if unsafe { AddClipboardFormatListener(self.hwnd) } == 0 {
+                return Err(io::Error::last_os_error());
             }
             self.watching = true;
             self.last_sequence = unsafe { GetClipboardSequenceNumber() };
@@ -96,17 +135,17 @@ impl ClipboardWatcher {
         Ok(())
     }
 
-    pub fn stop(&mut self) -> Result<()> {
+    pub fn stop(&mut self) -> io::Result<()> {
         if self.watching {
-            unsafe {
-                RemoveClipboardFormatListener(self.hwnd)?;
+            if unsafe { RemoveClipboardFormatListener(self.hwnd) } == 0 {
+                return Err(io::Error::last_os_error());
             }
             self.watching = false;
         }
         Ok(())
     }
 
-    pub fn stop_for_window_destroy(&mut self) -> Result<()> {
+    pub fn stop_for_window_destroy(&mut self) -> io::Result<()> {
         let result = self.stop();
         self.watching = false;
         result
@@ -158,58 +197,63 @@ impl ClipboardWatcher {
         }
     }
 
-    pub fn get_text(&self, max_len: usize) -> Result<TextRead> {
-        unsafe {
-            let _clipboard = ClipboardGuard::open(self.hwnd)?;
+    pub fn get_text(&self, max_len: usize) -> io::Result<TextRead> {
+        let _clipboard = ClipboardGuard::open(self.hwnd)?;
 
-            let format = CF_UNICODETEXT.0 as u32;
-            (|| {
-                if IsClipboardFormatAvailable(format).is_err() {
-                    return Ok(TextRead::None);
-                }
+        let format = CF_UNICODETEXT as u32;
+        (|| {
+            if unsafe { IsClipboardFormatAvailable(format) } == 0 {
+                return Ok(TextRead::None);
+            }
 
-                let handle = GetClipboardData(format)?;
-                let hglobal = windows::Win32::Foundation::HGLOBAL(handle.0);
-                let byte_size = GlobalSize(hglobal);
-                if byte_size == 0 {
-                    return Err(Error::new(
-                        E_FAIL,
-                        "클립보드 text buffer 크기를 읽을 수 없습니다",
-                    ));
-                }
-                if !byte_size.is_multiple_of(2) {
-                    tracing::warn!(
-                        "CF_UNICODETEXT 가 홀수 바이트 크기({}); 손상 가능성, 마지막 바이트 무시",
-                        byte_size
-                    );
-                }
-                let max_words = byte_size / 2;
+            let handle: HANDLE = unsafe { GetClipboardData(format) };
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let hglobal: HGLOBAL = handle;
+            let byte_size = unsafe { GlobalSize(hglobal) };
+            if byte_size == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "클립보드 text buffer 크기를 읽을 수 없습니다",
+                ));
+            }
+            if !byte_size.is_multiple_of(2) {
+                tracing::warn!(
+                    "CF_UNICODETEXT 가 홀수 바이트 크기({}); 손상 가능성, 마지막 바이트 무시",
+                    byte_size
+                );
+            }
+            let max_words = byte_size / 2;
 
-                let ptr = GlobalLock(hglobal) as *const u16;
-                if ptr.is_null() {
-                    return Err(Error::new(
-                        E_FAIL,
-                        "클립보드 text buffer를 잠글 수 없습니다",
-                    ));
-                }
+            let ptr = unsafe { GlobalLock(hglobal) } as *const u16;
+            if ptr.is_null() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "클립보드 text buffer를 잠글 수 없습니다",
+                ));
+            }
 
-                let mut len = 0;
-                while len < max_words && *ptr.add(len) != 0 {
-                    len += 1;
-                }
+            let mut len = 0;
+            while len < max_words && unsafe { *ptr.add(len) } != 0 {
+                len += 1;
+            }
 
-                if max_len > 0 && len > max_len * 2 {
+            if max_len > 0 && len > max_len.saturating_mul(2) {
+                unsafe {
                     let _ = GlobalUnlock(hglobal);
-                    return Ok(TextRead::TooLong);
                 }
+                return Ok(TextRead::TooLong);
+            }
 
-                let slice = std::slice::from_raw_parts(ptr, len);
-                let text = String::from_utf16_lossy(slice);
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            let text = String::from_utf16_lossy(slice);
 
+            unsafe {
                 let _ = GlobalUnlock(hglobal);
-                Ok(TextRead::Text(text))
-            })()
-        }
+            }
+            Ok(TextRead::Text(text))
+        })()
     }
 }
 
