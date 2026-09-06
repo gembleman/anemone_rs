@@ -79,6 +79,32 @@ pub fn to_korean_name(lang: Language) -> &'static str {
     }
 }
 
+pub fn to_english_name(lang: Language) -> &'static str {
+    match lang {
+        Language::Jpn => "Japanese",
+        Language::Kor => "Korean",
+        Language::Eng => "English",
+        Language::ZhoHans => "Simplified Chinese",
+        Language::ZhoHant => "Traditional Chinese",
+        Language::Spa => "Spanish",
+        Language::Fra => "French",
+        Language::Deu => "German",
+        Language::Ita => "Italian",
+        Language::Por => "Portuguese",
+        Language::Rus => "Russian",
+        Language::Ara => "Arabic",
+        Language::Hin => "Hindi",
+        Language::Tha => "Thai",
+        Language::Vie => "Vietnamese",
+        Language::Ind => "Indonesian",
+        Language::Msa => "Malay",
+        Language::Nld => "Dutch",
+        Language::Pol => "Polish",
+        Language::Tur => "Turkish",
+        Language::Ukr => "Ukrainian",
+    }
+}
+
 pub fn text_matches_script(lang: Language, text: &str) -> bool {
     let script = script_of(lang);
     text.chars().any(|ch| script.contains(ch))
