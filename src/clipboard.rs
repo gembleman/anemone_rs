@@ -46,6 +46,14 @@ impl Drop for ClipboardGuard {
 
 pub(crate) struct OwnedGlobalMemory(Option<HGLOBAL>);
 
+fn utf16_scan_limit(max_len: usize, max_words: usize) -> usize {
+    if max_len == 0 {
+        max_words
+    } else {
+        max_len.saturating_mul(2).saturating_add(1).min(max_words)
+    }
+}
+
 impl OwnedGlobalMemory {
     pub(crate) fn allocate(bytes: usize) -> io::Result<Self> {
         let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
@@ -234,8 +242,9 @@ impl ClipboardWatcher {
                 ));
             }
 
+            let scan_limit = utf16_scan_limit(max_len, max_words);
             let mut len = 0;
-            while len < max_words && unsafe { *ptr.add(len) } != 0 {
+            while len < scan_limit && unsafe { *ptr.add(len) } != 0 {
                 len += 1;
             }
 
@@ -262,5 +271,21 @@ impl Drop for ClipboardWatcher {
         if let Err(error) = self.stop() {
             tracing::warn!("RemoveClipboardFormatListener failed during drop: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16_scan_limit;
+
+    #[test]
+    fn bounded_scan_stops_at_the_first_definitely_too_long_word() {
+        assert_eq!(utf16_scan_limit(3, 100), 7);
+        assert_eq!(utf16_scan_limit(3, 6), 6);
+    }
+
+    #[test]
+    fn zero_max_length_keeps_the_unlimited_scan() {
+        assert_eq!(utf16_scan_limit(0, usize::MAX), usize::MAX);
     }
 }

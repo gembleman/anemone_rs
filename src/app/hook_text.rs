@@ -6,10 +6,11 @@ use super::{App, HOOK_MERGE_TIMER, state};
 use crate::hook::{HookEvent, text_bridge::HookText};
 
 const MERGE_TIMER_PERIOD_MS: u32 = 10;
+const HOOK_EVENT_BATCH_SIZE: usize = 64;
 
 impl App {
     pub(super) fn handle_hook_state(&mut self) {
-        for event in self.services.hook.drain_events() {
+        for event in self.services.hook.drain_events_batch(HOOK_EVENT_BATCH_SIZE) {
             match event {
                 HookEvent::Attached {
                     pid,
@@ -42,8 +43,8 @@ impl App {
                 HookEvent::EngineDetected(engine_name) => {
                     self.handle_engine_detected(engine_name);
                 }
-                HookEvent::FoundHook(found) => {
-                    crate::dialogs::hook_find::add_candidate(*found);
+                HookEvent::FoundHook { found, generation } => {
+                    crate::dialogs::hook_find::add_candidate(generation, *found);
                 }
                 HookEvent::HookInserted { address, hook_code } => {
                     crate::dialogs::hook_find::note_hook_inserted(address, hook_code);
@@ -52,6 +53,11 @@ impl App {
                     tracing::info!(target: "hook_dll", "{message}");
                 }
             }
+        }
+        if self.services.hook.has_pending_events() {
+            self.services
+                .hook
+                .notify_pending_events(self.hwnd as usize, super::messages::WM_APP_HOOK_STATE);
         }
     }
 
@@ -183,6 +189,11 @@ impl App {
     pub(super) fn handle_hook_merge_timer(&mut self) {
         let ready = self.model.runtime.hook_merger.flush_expired();
         self.dispatch_hook_texts(ready);
+        if self.services.hook.has_pending_events() {
+            self.services
+                .hook
+                .notify_pending_events(self.hwnd as usize, super::messages::WM_APP_HOOK_STATE);
+        }
     }
 
     fn dispatch_hook_texts(&mut self, mut ready: Vec<HookText>) {

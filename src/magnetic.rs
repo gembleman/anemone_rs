@@ -17,12 +17,13 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::app::messages::WM_APP_MAGNETIC_TARGET_SELECTED;
+use crate::app::messages::{WM_APP_MAGNETIC_REPOSITION, WM_APP_MAGNETIC_TARGET_SELECTED};
 
 struct MagneticState {
     main_hwnd: HWND,
     target_hwnd: HWND,
     selection_pending: bool,
+    reposition_pending: bool,
     is_minimized: bool,
     offset_x: i32,
     offset_y: i32,
@@ -72,6 +73,7 @@ impl MagneticManager {
                 main_hwnd: self.main_hwnd,
                 target_hwnd: std::ptr::null_mut(),
                 selection_pending: false,
+                reposition_pending: false,
                 is_minimized: false,
                 offset_x: 0,
                 offset_y: 0,
@@ -116,11 +118,25 @@ impl MagneticManager {
                 .ok_or_else(|| io::Error::from_raw_os_error(ERROR_INVALID_WINDOW_HANDLE as i32))?;
             state.target_hwnd = target;
             state.selection_pending = false;
+            state.reposition_pending = false;
             state.is_minimized = false;
             state.offset_x = offset_x;
             state.offset_y = offset_y;
             Ok(())
         })
+    }
+
+    pub fn apply_pending_reposition(&mut self) {
+        MAGNETIC_INSTANCE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            let Some(state) = state.as_mut() else {
+                return;
+            };
+            state.reposition_pending = false;
+            if !state.is_minimized && !state.target_hwnd.is_null() {
+                reposition_main_to_target(state);
+            }
+        });
     }
 
     pub fn stop(&mut self) {
@@ -210,11 +226,14 @@ fn try_select_foreground_target(state: &mut MagneticState, hwnd: HWND) {
     }
 }
 
-fn on_target_location_changed(state: &MagneticState, hwnd: HWND) {
-    if hwnd != state.target_hwnd || state.is_minimized {
+fn on_target_location_changed(state: &mut MagneticState, hwnd: HWND) {
+    if hwnd != state.target_hwnd || state.is_minimized || state.reposition_pending {
         return;
     }
-    reposition_main_to_target(state);
+    state.reposition_pending = true;
+    if unsafe { PostMessageW(state.main_hwnd, WM_APP_MAGNETIC_REPOSITION, 0, 0) } == 0 {
+        state.reposition_pending = false;
+    }
 }
 
 fn on_target_minimize_start(state: &mut MagneticState, hwnd: HWND) {

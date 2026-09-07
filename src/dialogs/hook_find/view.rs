@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Controls::{EM_SCROLLCARET, EM_SETSEL};
+
+use windows_sys::Win32::UI::Controls::{EM_REPLACESEL, EM_SCROLLCARET, EM_SETSEL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetDlgItem, GetWindowTextLengthW, GetWindowTextW, LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL,
     LB_INSERTSTRING, LB_SETCURSEL, SendMessageW, SetWindowTextW,
@@ -15,6 +17,9 @@ pub(super) struct StreamView {
     pub(super) history: String,
 }
 
+pub(super) const MAX_STREAMS: usize = 256;
+pub(super) const MAX_HISTORY_CHARS: usize = 16_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StreamLabel {
     Added,
@@ -25,6 +30,7 @@ pub(super) enum StreamLabel {
 #[derive(Debug, Default)]
 pub(super) struct SavedView {
     pub(super) streams: Vec<StreamView>,
+    pub(super) stream_indices: HashMap<HookSource, usize>,
     pub(super) candidates: Vec<FoundHook>,
     pub(super) installed_candidate: Option<u64>,
     pub(super) installed_manual: Option<u64>,
@@ -56,19 +62,36 @@ pub(super) fn candidate_label(found: &FoundHook) -> String {
     )
 }
 
+#[cfg(test)]
 pub(super) fn update_stream(streams: &mut Vec<StreamView>, text: HookText) -> (usize, StreamLabel) {
-    let (index, added) = if let Some(index) = streams
+    let mut indices = streams
         .iter()
-        .position(|stream| stream.source == text.source)
-    {
+        .enumerate()
+        .map(|(index, stream)| (stream.source, index))
+        .collect();
+    update_stream_indexed(streams, &mut indices, text)
+        .unwrap_or_else(|| (streams.len().saturating_sub(1), StreamLabel::Unchanged))
+}
+
+pub(super) fn update_stream_indexed(
+    streams: &mut Vec<StreamView>,
+    indices: &mut HashMap<HookSource, usize>,
+    text: HookText,
+) -> Option<(usize, StreamLabel)> {
+    let (index, added) = if let Some(&index) = indices.get(&text.source) {
         (index, false)
     } else {
+        if streams.len() >= MAX_STREAMS {
+            return None;
+        }
         streams.push(StreamView {
             source: text.source,
             hook_name: text.hook_name.clone(),
             history: String::new(),
         });
-        (streams.len() - 1, true)
+        let index = streams.len() - 1;
+        indices.insert(text.source, index);
+        (index, true)
     };
 
     let stream = &mut streams[index];
@@ -78,14 +101,14 @@ pub(super) fn update_stream(streams: &mut Vec<StreamView>, text: HookText) -> (u
         stream.history.push_str("\r\n");
     }
     stream.history.push_str(&text.text.replace('\n', "\r\n"));
-    trim_history(&mut stream.history, 16_000);
+    trim_history(&mut stream.history, MAX_HISTORY_CHARS);
 
     let label = match (added, renamed) {
         (true, _) => StreamLabel::Added,
         (false, true) => StreamLabel::Changed,
         (false, false) => StreamLabel::Unchanged,
     };
-    (index, label)
+    Some((index, label))
 }
 
 pub(super) fn add_list_string(list: HWND, text: &str) {
@@ -143,6 +166,22 @@ pub(super) fn set_log_text(control: HWND, text: &str) {
         let _ = SendMessageW(control, EM_SETSEL, end, end as isize);
         let _ = SendMessageW(control, EM_SCROLLCARET, 0, 0);
     }
+}
+
+pub(super) fn append_log_text(control: HWND, text: &str) {
+    let mut wide = crate::win32::to_wide(text);
+    unsafe {
+        let _ = SendMessageW(control, EM_SETSEL, 0, -1);
+        let _ = SendMessageW(control, EM_REPLACESEL, 0, wide.as_mut_ptr() as isize);
+        let _ = SendMessageW(control, EM_SCROLLCARET, 0, 0);
+    }
+}
+
+pub(super) fn append_fits(history_chars: usize, text: &str) -> bool {
+    history_chars
+        .saturating_add((history_chars != 0) as usize * 2)
+        .saturating_add(text.chars().count())
+        <= MAX_HISTORY_CHARS
 }
 
 fn one_line_preview(text: &str, max_chars: usize) -> String {

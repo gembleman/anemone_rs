@@ -144,7 +144,18 @@ impl TranslationDispatch {
                 let source = languages.source();
                 let target = languages.target();
 
+                let process = match req.job.engine().eztrans_process() {
+                    Some(process) => process.clone(),
+                    None => {
+                        return Err(TranslationError::Engine(
+                            "EzTrans 실행 설정을 찾을 수 없습니다".into(),
+                        ));
+                    }
+                };
+
                 match tokio::task::spawn_blocking(move || {
+                    super::super::prepare_eztrans(&process.dictionary_path, &process.ehnd_path)
+                        .map_err(TranslationError::Engine)?;
                     super::super::translate_with_eztrans(&text, source, target)
                 })
                 .await

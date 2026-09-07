@@ -62,6 +62,29 @@ fn normalized_path_key(path: &Path) -> Result<String, FileTranslationError> {
     Ok(text.to_lowercase())
 }
 
+fn lexical_path_key(path: &Path) -> Result<String, FileTranslationError> {
+    let absolute = std::path::absolute(path).map_err(|e| {
+        FileTranslationError::path(format!(
+            "경로를 절대 경로로 변환할 수 없습니다: {}\n{e}",
+            path.display()
+        ))
+    })?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    Ok(normalized
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_lowercase())
+}
+
 pub(crate) fn validate_job_paths(
     inputs: &[PathBuf],
     outputs: &[PathBuf],
@@ -103,7 +126,7 @@ pub(crate) fn default_output_paths(
 ) -> Result<Vec<PathBuf>, FileTranslationError> {
     let input_keys = inputs
         .iter()
-        .map(|path| normalized_path_key(path))
+        .map(|path| lexical_path_key(path))
         .collect::<Result<HashSet<_>, _>>()?;
     let mut output_keys = HashSet::with_capacity(inputs.len());
     let mut outputs = Vec::with_capacity(inputs.len());
@@ -119,7 +142,7 @@ pub(crate) fn default_output_paths(
                 format!("{stem}_번역_{suffix}.txt")
             };
             let candidate = parent.join(filename);
-            let key = normalized_path_key(&candidate)?;
+            let key = lexical_path_key(&candidate)?;
             if !input_keys.contains(&key) && output_keys.insert(key) {
                 outputs.push(candidate);
                 break;

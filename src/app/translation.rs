@@ -210,12 +210,6 @@ impl App {
             return;
         }
 
-        if let Err(error) = job.prepare() {
-            tracing::warn!("자동 번역 엔진을 준비할 수 없습니다: {error}");
-            self.capture_without_translation(text);
-            return;
-        }
-
         let original: Arc<str> = Arc::from(text);
 
         let request =

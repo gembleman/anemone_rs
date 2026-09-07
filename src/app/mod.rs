@@ -46,6 +46,7 @@ pub(super) const CLIPBOARD_READ_RETRY_TIMER: usize = 0xD2D2;
 pub(super) const MAGNETIC_NOTICE_TIMER: usize = 0xD2D3;
 pub(super) const MAGNETIC_NOTICE_DURATION_MS: u32 = 2_000;
 pub(super) const HOOK_MERGE_TIMER: usize = 0xD2D4;
+pub(super) const FRAME_RETRY_TIMER: usize = 0xD2D5;
 
 fn config_hook_merge_ms(config: &crate::config::Config) -> u64 {
     u64::from(config.hook.merge_window_ms).max(1)
@@ -71,6 +72,7 @@ pub struct App {
     composition: Option<CompositionRenderer>,
     composition_init_failures: u32,
     composition_retry_scheduled: bool,
+    frame_retry_scheduled: bool,
     hook_merge_timer_active: bool,
     last_render_diagnostic: Option<String>,
     hit_region: Vec<RECT>,

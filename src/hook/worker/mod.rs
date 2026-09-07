@@ -17,11 +17,17 @@ use super::pipe_client::{self, FoundHook, PipeServer};
 use super::text_bridge::HookText;
 
 pub enum HookRequest {
-    Attach { pid: u32, process_name: String },
+    Attach {
+        pid: u32,
+        process_name: String,
+    },
     Detach,
     NewHook(Box<RawHookParam>),
     RemoveHook(u64),
-    FindHook(Box<SearchParam>),
+    FindHook {
+        search: Box<SearchParam>,
+        generation: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -45,7 +51,10 @@ pub enum HookEvent {
         received_at: std::time::Instant,
     },
     EngineDetected(String),
-    FoundHook(Box<FoundHook>),
+    FoundHook {
+        found: Box<FoundHook>,
+        generation: u64,
+    },
     HookInserted {
         address: u64,
         hook_code: String,
@@ -53,12 +62,33 @@ pub enum HookEvent {
     Info(String),
 }
 
-pub(super) type EventSlot = Arc<Mutex<Vec<HookEvent>>>;
+pub(super) type EventSlot = Arc<EventQueue>;
+
+pub(super) struct EventQueue {
+    queue: Mutex<Vec<HookEvent>>,
+    notification_pending: AtomicBool,
+}
+
+impl EventQueue {
+    fn new() -> Self {
+        Self {
+            queue: Mutex::new(Vec::new()),
+            notification_pending: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<HookEvent>> {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 pub(super) struct SessionShared {
     server: Mutex<Option<Arc<PipeServer>>>,
     stop: AtomicBool,
     connected: AtomicBool,
+    search_generation: std::sync::atomic::AtomicU64,
 }
 
 impl SessionShared {
@@ -67,6 +97,7 @@ impl SessionShared {
             server: Mutex::new(None),
             stop: AtomicBool::new(false),
             connected: AtomicBool::new(false),
+            search_generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -96,7 +127,7 @@ pub struct HookWorker {
 impl HookWorker {
     pub fn spawn(hwnd: HWND, message: u32) -> Self {
         let (tx, rx) = mpsc::channel::<HookRequest>();
-        let events: EventSlot = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(EventQueue::new());
         let worker_events = Arc::clone(&events);
         let hwnd_raw = hwnd as usize;
 
@@ -124,12 +155,43 @@ impl HookWorker {
         }
     }
 
+    #[allow(dead_code)]
     pub fn drain_events(&self) -> Vec<HookEvent> {
-        let mut events = self
-            .events
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *events)
+        self.drain_events_batch(usize::MAX)
+    }
+
+    pub fn drain_events_batch(&self, limit: usize) -> Vec<HookEvent> {
+        let mut events = self.events.lock();
+        if limit >= events.len() {
+            let drained = std::mem::take(&mut *events);
+            self.events
+                .notification_pending
+                .store(false, Ordering::Release);
+            return drained;
+        }
+        events.drain(..limit).collect()
+    }
+
+    pub fn has_pending_events(&self) -> bool {
+        !self.events.lock().is_empty()
+    }
+
+    pub(crate) fn notify_pending_events(&self, hwnd_raw: usize, message: u32) {
+        let queue = self.events.lock();
+        if queue.is_empty() {
+            self.events
+                .notification_pending
+                .store(false, Ordering::Release);
+            return;
+        }
+        self.events
+            .notification_pending
+            .store(true, Ordering::Release);
+        if notify(hwnd_raw, message).is_err() {
+            self.events
+                .notification_pending
+                .store(false, Ordering::Release);
+        }
     }
 
     pub fn shutdown(&self) {
@@ -230,8 +292,14 @@ impl HookWorker {
                 HookRequest::RemoveHook(address) => {
                     send_command(&session, pipe_client::build_remove_hook(address));
                 }
-                HookRequest::FindHook(sp) => {
-                    send_command(&session, pipe_client::build_find_hook(&sp));
+                HookRequest::FindHook { search, generation } => {
+                    if let Some(active) = session.as_ref() {
+                        active
+                            .shared
+                            .search_generation
+                            .store(generation, Ordering::Release);
+                    }
+                    send_command(&session, pipe_client::build_find_hook(&search));
                 }
             }
         }
@@ -242,11 +310,15 @@ impl HookWorker {
 }
 
 pub(super) fn push_event(events: &EventSlot, hwnd_raw: usize, message: u32, event: HookEvent) {
-    events
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(event);
-    notify(hwnd_raw, message);
+    let mut queue = events.lock();
+    if !events.notification_pending.swap(true, Ordering::AcqRel) {
+        queue.push(event);
+        if notify(hwnd_raw, message).is_err() {
+            events.notification_pending.store(false, Ordering::Release);
+        }
+    } else {
+        queue.push(event);
+    }
 }
 
 fn stop_session(shared: &Arc<SessionShared>) {
@@ -288,10 +360,13 @@ fn send_command(session: &Option<ActiveSession>, bytes: Vec<u8>) {
     }
 }
 
-fn notify(hwnd_raw: usize, message: u32) {
+fn notify(hwnd_raw: usize, message: u32) -> Result<(), ()> {
     let result = unsafe { PostMessageW(hwnd_raw as HWND, message, 0, 0) };
     if result == 0 {
         tracing::warn!("후킹 이벤트 알림을 게시하지 못했습니다");
+        Err(())
+    } else {
+        Ok(())
     }
 }
 

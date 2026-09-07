@@ -6,6 +6,17 @@ use super::TranslationConfigError;
 pub(super) fn config_fingerprint(
     config: &TranslationConfig,
 ) -> Result<u64, TranslationConfigError> {
+    hash_config(config, true)
+}
+
+pub(super) fn config_stamp(config: &TranslationConfig) -> Result<u64, TranslationConfigError> {
+    hash_config(config, false)
+}
+
+fn hash_config(
+    config: &TranslationConfig,
+    include_dictionary_contents: bool,
+) -> Result<u64, TranslationConfigError> {
     use std::hash::{Hash, Hasher};
 
     let engine = config
@@ -26,7 +37,30 @@ pub(super) fn config_fingerprint(
             config.eztrans_dictionary_path.hash(&mut hasher);
             config.eztrans_ehnd_path.hash(&mut hasher);
             config.eztrans_process_count.hash(&mut hasher);
-            config.eztrans_postprocess_dictionary.hash(&mut hasher);
+            if include_dictionary_contents {
+                config.eztrans_postprocess_dictionary.hash(&mut hasher);
+            } else {
+                config
+                    .eztrans_postprocess_dictionary
+                    .as_ptr()
+                    .hash(&mut hasher);
+                config
+                    .eztrans_postprocess_dictionary
+                    .len()
+                    .hash(&mut hasher);
+                config
+                    .eztrans_postprocess_dictionary
+                    .capacity()
+                    .hash(&mut hasher);
+                config
+                    .eztrans_postprocess_dictionary
+                    .first()
+                    .hash(&mut hasher);
+                config
+                    .eztrans_postprocess_dictionary
+                    .last()
+                    .hash(&mut hasher);
+            }
         }
         TranslationEngine::Google => {}
         TranslationEngine::DeepL => {

@@ -199,15 +199,33 @@ impl PreparedJob {
     pub fn from_config_cached(
         config: &TranslationConfig,
     ) -> Result<Arc<PreparedJob>, TranslationConfigError> {
-        let fingerprint = fingerprint::config_fingerprint(config)?;
+        let config_ptr = std::ptr::from_ref(config) as usize;
+        let stamp = fingerprint::config_stamp(config)?;
         let mut cache = PREPARED_JOB_CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, job)) = cache.iter().find(|(key, _)| *key == fingerprint) {
+        if let Some((_, job)) = cache
+            .iter()
+            .find(|(key, _)| key.config_ptr == config_ptr && key.stamp == stamp)
+        {
+            return Ok(job.clone());
+        }
+        let fingerprint = fingerprint::config_fingerprint(config)?;
+        if let Some((_, job)) = cache.iter().find(|(key, _)| key.fingerprint == fingerprint) {
             return Ok(job.clone());
         }
         let job = Arc::new(Self::from_config(config)?);
-        cache.insert(0, (fingerprint, job.clone()));
+        cache.insert(
+            0,
+            (
+                PreparedJobCacheKey {
+                    config_ptr,
+                    stamp,
+                    fingerprint,
+                },
+                job.clone(),
+            ),
+        );
         cache.truncate(PREPARED_JOB_CACHE_MAX);
         Ok(job)
     }
@@ -265,7 +283,15 @@ impl PreparedJob {
     }
 }
 
-static PREPARED_JOB_CACHE: Mutex<Vec<(u64, Arc<PreparedJob>)>> = Mutex::new(Vec::new());
+#[derive(Clone, Copy)]
+struct PreparedJobCacheKey {
+    config_ptr: usize,
+    stamp: u64,
+    fingerprint: u64,
+}
+
+static PREPARED_JOB_CACHE: Mutex<Vec<(PreparedJobCacheKey, Arc<PreparedJob>)>> =
+    Mutex::new(Vec::new());
 const PREPARED_JOB_CACHE_MAX: usize = 4;
 
 pub fn resolve_configured_eztrans_path(configured: &str) -> String {

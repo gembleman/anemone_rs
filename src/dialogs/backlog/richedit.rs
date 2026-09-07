@@ -1,3 +1,4 @@
+use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -8,6 +9,7 @@ use crate::win32::to_wide;
 
 const EM_SETCHARFORMAT: u32 = 0x0444;
 const SCF_SELECTION: usize = 0x0001;
+const EM_SETREDRAW: u32 = 0x000B;
 
 impl BacklogDialog {
     pub(super) fn append_styled_texts_to_richedit(
@@ -15,6 +17,7 @@ impl BacklogDialog {
         segments: impl IntoIterator<Item = crate::app::backlog::StyledText>,
     ) {
         unsafe {
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 0, 0);
             let _ = SendMessageW(self.richedit, EM_SETSEL, usize::MAX, -1);
 
             const COLOR_NAME: u32 = 0x00A00000;
@@ -31,6 +34,23 @@ impl BacklogDialog {
             }
 
             let _ = SendMessageW(self.richedit, EM_SCROLLCARET, 0, 0);
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 1, 0);
+            let _ = InvalidateRect(self.richedit, std::ptr::null(), 0);
+        }
+    }
+
+    pub(super) fn remove_prefix_from_richedit(&self, chars: usize) {
+        if chars == 0 {
+            return;
+        }
+        unsafe {
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 0, 0);
+            let _ = SendMessageW(self.richedit, EM_SETSEL, 0, chars as isize);
+            let empty = [0u16];
+            let _ = SendMessageW(self.richedit, EM_REPLACESEL, 0, empty.as_ptr() as isize);
+            let _ = SendMessageW(self.richedit, EM_SETSEL, usize::MAX, -1);
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 1, 0);
+            let _ = InvalidateRect(self.richedit, std::ptr::null(), 0);
         }
     }
 
@@ -63,18 +83,36 @@ impl BacklogDialog {
 
     pub(super) fn clear_richedit(&mut self) {
         self.store.clear();
+        self.rendered_lengths.clear();
         self.actions.clear_backlog();
         unsafe {
             let _ = SetWindowTextW(self.richedit, crate::win32::to_wide("").as_ptr());
         }
     }
 
-    pub(super) fn refresh_richedit(&self) {
+    pub(super) fn refresh_richedit(&mut self) {
         unsafe {
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 0, 0);
             let _ = SetWindowTextW(self.richedit, crate::win32::to_wide("").as_ptr());
+            let segments = self.store.render(self.filter, self.add_linefeed);
+            let _ = SendMessageW(self.richedit, EM_SETSEL, usize::MAX, -1);
+            for segment in segments {
+                let (color, bold) = match segment.kind {
+                    TextKind::Name => (0x00A00000, true),
+                    TextKind::Original => (0x00000000, false),
+                    TextKind::Translation => (0x00008000, false),
+                };
+                self.append_styled_text(&segment.text, color, bold);
+            }
+            let _ = SendMessageW(self.richedit, EM_SCROLLCARET, 0, 0);
+            let _ = SendMessageW(self.richedit, EM_SETREDRAW, 1, 0);
+            let _ = InvalidateRect(self.richedit, std::ptr::null(), 0);
         }
-        let segments = self.store.render(self.filter, self.add_linefeed);
-        self.append_styled_texts_to_richedit(segments);
+        self.rendered_lengths = self
+            .store
+            .render_entry_lengths(self.filter, self.add_linefeed)
+            .into_iter()
+            .collect();
     }
 
     pub(super) fn refresh_if_dirty(&mut self) {

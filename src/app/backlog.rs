@@ -97,6 +97,22 @@ impl BacklogStore {
         format_entry(entry, filter, add_linefeed)
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn render_entry_lengths(&self, filter: BacklogFilter, add_linefeed: bool) -> Vec<usize> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                format_entry(entry, filter, add_linefeed)
+                    .iter()
+                    .map(|segment| segment.text.encode_utf16().count())
+                    .sum()
+            })
+            .collect()
+    }
+
     pub fn export_utf8(&self, path: &Path) -> Result<(), BacklogExportError> {
         let mut file =
             std::fs::File::create(path).map_err(|source| BacklogExportError::Create {
