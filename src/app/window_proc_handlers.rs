@@ -3,8 +3,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
     UI::WindowsAndMessaging::{
         KillTimer, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_DISPLAYCHANGE, WM_DPICHANGED,
-        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_HOTKEY, WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP,
-        WM_SIZE, WM_TIMER,
+        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_HOTKEY, WM_KEYDOWN, WM_NCRBUTTONUP, WM_PAINT,
+        WM_RBUTTONUP, WM_SIZE, WM_TIMER,
     },
 };
 
@@ -114,6 +114,8 @@ impl App {
                     }
                     Some(0)
                 }
+
+                WM_KEYDOWN => self.handle_overlay_key(wparam as u32).then_some(0),
 
                 WM_TRAY_ICON => {
                     self.handle_tray_event(lparam);

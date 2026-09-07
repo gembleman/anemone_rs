@@ -275,6 +275,7 @@ impl App {
                     hook_session: None,
                     hook_merger: crate::hook::text_bridge::TextMerger::new(hook_merge_ms),
                     hook_text_queue: std::collections::VecDeque::new(),
+                    overlay_view: state::OverlayView::Live,
                 },
             },
             action_queue: action_queue.clone(),

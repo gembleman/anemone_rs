@@ -303,6 +303,11 @@ impl App {
 
     fn push_backlog(&mut self, entry: LogEntry) {
         let evicted = self.model.backlog.push(entry.clone());
+        self.model.runtime.overlay_view = self
+            .model
+            .runtime
+            .overlay_view
+            .keep_anchored_after_push(self.model.backlog.len());
         crate::dialogs::backlog::append_entry(entry, evicted);
     }
 }

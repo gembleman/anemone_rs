@@ -1,11 +1,13 @@
 use super::{
     AppAction, AppCommand, AppModel, AppState, ClientSize, ClipboardDebounce, Effect,
-    HookSessionInfo, MagneticAction, OverlayNotice, PendingTranslation,
+    HookSessionInfo, MagneticAction, OverlayNotice, OverlayView, PendingTranslation,
     clipboard_capture_is_paused, correlate_translation, magnetic_action, should_watch_clipboard,
     waits_for_pending_translation,
 };
 use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry};
-use crate::app::commands::{command_from_hotkey_id, command_from_menu_id};
+use crate::app::commands::{
+    command_from_hotkey_id, command_from_menu_id, command_from_overlay_key,
+};
 use crate::config::Config;
 use crate::dialogs::models::SettingsDraft;
 use crate::hotkey;
@@ -205,6 +207,21 @@ fn hotkey_ids_map_directly_to_app_commands() {
 }
 
 #[test]
+fn only_the_arrow_keys_browse_the_backlog_from_the_overlay() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT, VK_SPACE};
+
+    assert_eq!(
+        command_from_overlay_key(VK_LEFT as u32),
+        Some(AppCommand::HistoryPrev)
+    );
+    assert_eq!(
+        command_from_overlay_key(VK_RIGHT as u32),
+        Some(AppCommand::HistoryNext)
+    );
+    assert_eq!(command_from_overlay_key(VK_SPACE as u32), None);
+}
+
+#[test]
 fn magnetic_transition_is_idempotent() {
     assert_eq!(magnetic_action(true, false), MagneticAction::Start);
     assert_eq!(magnetic_action(true, true), MagneticAction::Noop);
@@ -286,8 +303,127 @@ fn app_model() -> AppModel {
             hook_session: None,
             hook_merger: crate::hook::text_bridge::TextMerger::default(),
             hook_text_queue: std::collections::VecDeque::new(),
+            overlay_view: OverlayView::Live,
         },
     }
+}
+
+fn logged_model(lines: &[&str]) -> AppModel {
+    let mut model = app_model();
+    for line in lines {
+        model
+            .backlog
+            .push(LogEntry::new((*line).to_string()).with_translation(format!("{line}-번역")));
+    }
+    if let Some(last) = lines.last() {
+        model.runtime.original_text = (*last).to_string();
+        model.runtime.translated_text = format!("{last}-번역");
+    }
+    model
+}
+
+#[test]
+fn stepping_back_skips_the_line_already_on_screen() {
+    let mut model = logged_model(&["첫째", "둘째", "셋째"]);
+
+    let effects = model.update(AppAction::Command(AppCommand::HistoryPrev));
+
+    assert_eq!(effects, vec![Effect::Repaint]);
+    assert_eq!(model.display_text(), ("둘째", "둘째-번역"));
+}
+
+#[test]
+fn stepping_back_while_translating_starts_at_the_newest_entry() {
+    let mut model = logged_model(&["첫째", "둘째"]);
+    model.runtime.pending_translation = Some(PendingTranslation::new(1, "셋째", test_cache_key()));
+    model.runtime.original_text = "셋째".to_string();
+    model.runtime.translated_text = "[번역 중...]".to_string();
+
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+    assert_eq!(model.display_text(), ("둘째", "둘째-번역"));
+
+    model.update(AppAction::Command(AppCommand::HistoryNext));
+    assert_eq!(model.runtime.overlay_view, OverlayView::Live);
+    assert_eq!(model.display_text(), ("셋째", "[번역 중...]"));
+}
+
+#[test]
+fn stepping_back_stops_at_the_oldest_entry() {
+    let mut model = logged_model(&["첫째", "둘째"]);
+
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+    let effects = model.update(AppAction::Command(AppCommand::HistoryPrev));
+
+    assert!(
+        effects.is_empty(),
+        "더 거슬러 갈 항목이 없으면 다시 그리지 않는다"
+    );
+    assert_eq!(model.display_text(), ("첫째", "첫째-번역"));
+}
+
+#[test]
+fn stepping_forward_returns_to_the_live_line() {
+    let mut model = logged_model(&["첫째", "둘째", "셋째"]);
+
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+    assert_eq!(model.display_text(), ("첫째", "첫째-번역"));
+
+    model.update(AppAction::Command(AppCommand::HistoryNext));
+    assert_eq!(model.display_text(), ("둘째", "둘째-번역"));
+
+    model.update(AppAction::Command(AppCommand::HistoryNext));
+    assert_eq!(model.runtime.overlay_view, OverlayView::Live);
+    assert_eq!(model.display_text(), ("셋째", "셋째-번역"));
+
+    assert!(
+        model
+            .update(AppAction::Command(AppCommand::HistoryNext))
+            .is_empty(),
+        "이미 최신 행이면 다시 그리지 않는다"
+    );
+}
+
+#[test]
+fn history_navigation_is_a_noop_without_a_backlog() {
+    let mut model = app_model();
+
+    assert!(
+        model
+            .update(AppAction::Command(AppCommand::HistoryPrev))
+            .is_empty()
+    );
+    assert_eq!(model.runtime.overlay_view, OverlayView::Live);
+}
+
+#[test]
+fn a_new_entry_keeps_the_history_view_on_the_same_line() {
+    let mut model = logged_model(&["첫째", "둘째"]);
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+    assert_eq!(model.display_text(), ("첫째", "첫째-번역"));
+
+    model
+        .backlog
+        .push(LogEntry::new("셋째".to_string()).with_translation("셋째-번역".to_string()));
+    model.runtime.overlay_view = model
+        .runtime
+        .overlay_view
+        .keep_anchored_after_push(model.backlog.len());
+
+    assert_eq!(model.display_text(), ("첫째", "첫째-번역"));
+}
+
+#[test]
+fn an_entry_without_a_translation_shows_only_the_original() {
+    let mut model = app_model();
+    model.backlog.push(LogEntry::new("실패한 줄".to_string()));
+    model
+        .backlog
+        .push(LogEntry::new("최신".to_string()).with_translation("최신-번역".to_string()));
+
+    model.update(AppAction::Command(AppCommand::HistoryPrev));
+
+    assert_eq!(model.display_text(), ("실패한 줄", ""));
 }
 
 #[test]

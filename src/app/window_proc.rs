@@ -10,7 +10,7 @@ use windows_sys::Win32::{
         DefWindowProcW, GetClientRect, GetWindowRect, HTCAPTION, HTTRANSPARENT, MINMAXINFO,
         PostMessageW, PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
         WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_NCHITTEST,
+        WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_NCHITTEST,
         WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER,
     },
 };
@@ -60,8 +60,8 @@ fn reentry_policy(msg: u32, taskbar_created_msg: u32) -> ReentryPolicy {
         WM_DPICHANGED => ReentryPolicy::ApplyDpiThenResize,
         WM_PAINT => ReentryPolicy::ValidatePaintThenRepaint,
         WM_CLOSE | WM_SIZE | WM_DISPLAYCHANGE | WM_RBUTTONUP | WM_NCRBUTTONUP | WM_COMMAND
-        | WM_HOTKEY | WM_TRAY_ICON | WM_CLIPBOARDUPDATE | WM_TIMER | WM_ENTERSIZEMOVE
-        | WM_EXITSIZEMOVE => ReentryPolicy::DeferOwned,
+        | WM_HOTKEY | WM_KEYDOWN | WM_TRAY_ICON | WM_CLIPBOARDUPDATE | WM_TIMER
+        | WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => ReentryPolicy::DeferOwned,
         _ if matches!(
             msg,
             WM_APP_REFRESH

@@ -140,6 +140,8 @@ pub(super) enum AppCommand {
     FileTrans,
     TextSizeUp,
     TextSizeDown,
+    HistoryPrev,
+    HistoryNext,
     HookFind,
     HookStop,
     Exit,
@@ -157,6 +159,62 @@ pub(super) struct AppState {
     pub hook_session: Option<HookSessionInfo>,
     pub hook_merger: crate::hook::text_bridge::TextMerger,
     pub hook_text_queue: VecDeque<QueuedHookText>,
+    pub overlay_view: OverlayView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum OverlayView {
+    #[default]
+    Live,
+    History {
+        steps_back_from_newest: usize,
+    },
+}
+
+impl OverlayView {
+    pub(super) fn step_back(self, backlog_len: usize, live_shows_newest_entry: bool) -> Self {
+        let Some(oldest) = backlog_len.checked_sub(1) else {
+            return self;
+        };
+        let steps_back_from_newest = match self {
+            Self::Live if live_shows_newest_entry => 1,
+            Self::Live => 0,
+            Self::History {
+                steps_back_from_newest,
+            } => steps_back_from_newest + 1,
+        };
+        Self::History {
+            steps_back_from_newest: steps_back_from_newest.min(oldest),
+        }
+    }
+
+    pub(super) fn step_forward(self, live_shows_newest_entry: bool) -> Self {
+        let Self::History {
+            steps_back_from_newest,
+        } = self
+        else {
+            return Self::Live;
+        };
+        let newest_visible_step = usize::from(live_shows_newest_entry);
+        match steps_back_from_newest.checked_sub(1) {
+            Some(next) if next >= newest_visible_step => Self::History {
+                steps_back_from_newest: next,
+            },
+            _ => Self::Live,
+        }
+    }
+
+    pub(super) fn keep_anchored_after_push(self, backlog_len: usize) -> Self {
+        let Self::History {
+            steps_back_from_newest,
+        } = self
+        else {
+            return self;
+        };
+        Self::History {
+            steps_back_from_newest: (steps_back_from_newest + 1).min(backlog_len.saturating_sub(1)),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -411,7 +469,49 @@ impl AppModel {
                 self.set_all_text_sizes(new_size);
                 vec![Effect::Repaint]
             }
+            AppCommand::HistoryPrev => {
+                let view = self
+                    .runtime
+                    .overlay_view
+                    .step_back(self.backlog.len(), self.live_shows_newest_entry());
+                self.set_overlay_view(view)
+            }
+            AppCommand::HistoryNext => {
+                let view = self
+                    .runtime
+                    .overlay_view
+                    .step_forward(self.live_shows_newest_entry());
+                self.set_overlay_view(view)
+            }
             AppCommand::Exit => vec![Effect::Close],
+        }
+    }
+
+    fn live_shows_newest_entry(&self) -> bool {
+        self.runtime.pending_translation.is_none() && self.backlog.len() > 0
+    }
+
+    fn set_overlay_view(&mut self, view: OverlayView) -> Vec<Effect> {
+        if self.runtime.overlay_view == view {
+            return Vec::new();
+        }
+        self.runtime.overlay_view = view;
+        vec![Effect::Repaint]
+    }
+
+    pub(super) fn display_text(&self) -> (&str, &str) {
+        let OverlayView::History {
+            steps_back_from_newest,
+        } = self.runtime.overlay_view
+        else {
+            return (&self.runtime.original_text, &self.runtime.translated_text);
+        };
+        match self.backlog.entry_from_back(steps_back_from_newest) {
+            Some(entry) => (
+                entry.original.as_str(),
+                entry.translation.as_deref().unwrap_or(""),
+            ),
+            None => (&self.runtime.original_text, &self.runtime.translated_text),
         }
     }
 

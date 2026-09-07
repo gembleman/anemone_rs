@@ -101,6 +101,11 @@ impl BacklogStore {
         self.entries.len()
     }
 
+    pub fn entry_from_back(&self, back_index: usize) -> Option<&LogEntry> {
+        let index = self.entries.len().checked_sub(back_index + 1)?;
+        self.entries.get(index)
+    }
+
     pub fn render_entry_lengths(&self, filter: BacklogFilter, add_linefeed: bool) -> Vec<usize> {
         self.entries
             .iter()

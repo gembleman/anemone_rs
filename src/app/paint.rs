@@ -75,11 +75,10 @@ impl App {
 
         let mut render_blocks = match self.model.runtime.overlay_notice {
             Some(notice) => build_notice_render_blocks(cfg, notice.text()),
-            None => build_render_blocks(
-                cfg,
-                &self.model.runtime.original_text,
-                &self.model.runtime.translated_text,
-            ),
+            None => {
+                let (original, translated) = self.model.display_text();
+                build_render_blocks(&self.model.config, original, translated)
+            }
         };
 
         let composition = self.composition.as_ref()?;
