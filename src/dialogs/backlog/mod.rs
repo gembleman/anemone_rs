@@ -36,6 +36,8 @@ mod ctrl_id {
 use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry};
 
 pub(super) const WM_BACKLOG_SAVE_RESULT: u32 = WM_APP + 0x36;
+const MIN_CLIENT_WIDTH: i32 = 490;
+const MIN_CLIENT_HEIGHT: i32 = 240;
 static NEXT_SAVE_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 struct SaveResult {
@@ -88,6 +90,19 @@ impl HostedDialog for BacklogDialog {
 
     fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> DialogResult {
         match msg {
+            WM_GETMINMAXINFO => {
+                unsafe {
+                    let limits = &mut *(lparam as *mut MINMAXINFO);
+                    let dpi = crate::dpi::dpi_for_window(self.hwnd);
+                    let (width, height) = crate::dialogs::helpers::design_to_window_size(
+                        self.hwnd,
+                        crate::dpi::scale(MIN_CLIENT_WIDTH, dpi),
+                        crate::dpi::scale(MIN_CLIENT_HEIGHT, dpi),
+                    );
+                    crate::window::set_min_track_size(limits, width, height);
+                }
+                DialogResult::Handled(1)
+            }
             WM_BACKLOG_SAVE_RESULT if wparam as u64 == self.save_token => {
                 self.handle_save_result();
                 DialogResult::Handled(1)

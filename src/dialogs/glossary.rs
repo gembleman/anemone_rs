@@ -173,6 +173,7 @@ impl GlossaryDialog {
 impl HostedDialog for GlossaryDialog {
     type Init = GlossaryInit;
     const RESOURCE_ID: u16 = ctrl_id::DIALOG;
+    const DISABLE_PARENT: bool = true;
 
     fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
         let draft = match init.target {

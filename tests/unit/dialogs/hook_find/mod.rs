@@ -125,3 +125,11 @@ fn candidate_from_an_older_search_generation_is_ignored() {
     assert!(search::candidate_generation_matches(7, 7));
     assert!(!search::candidate_generation_matches(8, 7));
 }
+
+#[test]
+fn candidate_install_requires_a_connection_and_a_selection() {
+    assert!(!search::candidate_install_available(false, None));
+    assert!(!search::candidate_install_available(true, None));
+    assert!(!search::candidate_install_available(false, Some(0)));
+    assert!(search::candidate_install_available(true, Some(0)));
+}

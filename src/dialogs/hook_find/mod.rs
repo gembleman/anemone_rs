@@ -257,6 +257,9 @@ impl HostedDialog for HookFindDialog {
                     ctrl_id::STREAMS if notification == LBN_SELCHANGE => {
                         self.preview_selected_stream()
                     }
+                    ctrl_id::CANDIDATES if notification == LBN_SELCHANGE => {
+                        self.sync_candidate_install_enabled()
+                    }
                     ctrl_id::BTN_STREAM_SELECT => self.select_stream(),
                     ctrl_id::BTN_MERGE_WINDOW_APPLY => self.apply_merge_window(),
                     ctrl_id::BTN_MANUAL_INSTALL => self.install_manual_hook(),

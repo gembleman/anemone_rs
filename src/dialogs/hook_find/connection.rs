@@ -127,7 +127,10 @@ impl HookFindDialog {
             );
             set_enabled(
                 self.candidate_install_btn,
-                enabled && !self.candidates.is_empty(),
+                super::search::candidate_install_available(
+                    enabled,
+                    list_selection(self.candidates_list),
+                ),
             );
         }
     }

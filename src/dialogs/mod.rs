@@ -30,3 +30,7 @@ fn trackbar_thumb_position(code: u32, wparam: usize) -> Option<i32> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/dialogs/resources.rs"]
+mod resource_tests;

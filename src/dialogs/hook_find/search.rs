@@ -11,6 +11,10 @@ pub(super) const MAX_PENDING_CANDIDATES: usize = 512;
 const MAX_CANDIDATES: usize = 512;
 const SEARCH_IN_FLIGHT_GRACE_MS: u64 = 1_000;
 
+pub(super) fn candidate_install_available(connected: bool, selection: Option<usize>) -> bool {
+    connected && selection.is_some()
+}
+
 pub(super) fn candidate_generation_matches(active: u64, incoming: u64) -> bool {
     active == incoming
 }
@@ -72,10 +76,7 @@ impl HookFindDialog {
             add_list_string(self.candidates_list, &candidate_label(&found));
             self.candidates.push(found);
         }
-        set_enabled(
-            self.candidate_install_btn,
-            self.target_label.is_some() && !self.candidates.is_empty(),
-        );
+        self.sync_candidate_install_enabled();
     }
 
     pub(super) fn clear_candidates(&mut self) {
@@ -85,6 +86,16 @@ impl HookFindDialog {
             let _ = SendMessageW(self.candidates_list, LB_RESETCONTENT, 0, 0);
             set_enabled(self.candidate_install_btn, false);
         }
+    }
+
+    pub(super) fn sync_candidate_install_enabled(&self) {
+        set_enabled(
+            self.candidate_install_btn,
+            candidate_install_available(
+                self.target_label.is_some(),
+                list_selection(self.candidates_list),
+            ),
+        );
     }
 
     pub(super) fn start_text_search(&mut self) {
