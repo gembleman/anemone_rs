@@ -5,7 +5,9 @@ use super::{
     waits_for_pending_translation,
 };
 use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry};
-use crate::app::commands::{command_from_hotkey_id, command_from_menu_id};
+use crate::app::commands::{
+    command_from_hotkey_id, command_from_menu_id, hotkey_registration_failure_message,
+};
 use crate::config::Config;
 use crate::dialogs::models::SettingsDraft;
 use crate::hotkey;
@@ -210,6 +212,23 @@ fn hotkey_ids_map_directly_to_app_commands() {
         Some(AppCommand::HistoryNext)
     );
     assert_eq!(command_from_hotkey_id(i32::MAX), None);
+}
+
+#[test]
+fn hotkey_failure_message_lists_only_the_failed_slots() {
+    use crate::config::{HotkeyConfig, HotkeySlot};
+    use crate::hotkey::HotkeyRegistrationFailure;
+
+    let config = HotkeyConfig::default();
+    let failures = [HotkeyRegistrationFailure {
+        slot: HotkeySlot::HistoryPrev,
+        spec: config.history_prev,
+        error: windows_core::Error::empty(),
+    }];
+
+    let message = hotkey_registration_failure_message(&failures);
+    assert!(message.contains("이전 번역문 보기 (Alt+Left)"));
+    assert!(!message.contains(HotkeySlot::HistoryNext.label()));
 }
 
 #[test]

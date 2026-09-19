@@ -4,7 +4,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
 };
 
-use crate::config::{HotkeyConfig, HotkeySlot};
+use crate::config::{HotkeyConfig, HotkeySlot, HotkeySpec};
 
 pub mod id {
     pub const TOGGLE_WINDOW: i32 = 1;
@@ -13,6 +13,13 @@ pub mod id {
     pub const CLIPBOARD_WATCH: i32 = 4;
     pub const HISTORY_PREV: i32 = 5;
     pub const HISTORY_NEXT: i32 = 6;
+}
+
+#[derive(Debug)]
+pub struct HotkeyRegistrationFailure {
+    pub slot: HotkeySlot,
+    pub spec: HotkeySpec,
+    pub error: Error,
 }
 
 pub struct HotkeyManager {
@@ -28,26 +35,19 @@ impl HotkeyManager {
         }
     }
 
-    pub fn register_from_config(&mut self, config: &HotkeyConfig) -> Result<()> {
-        let registered_before = self.registered.len();
-        let result = (|| {
-            for (slot, spec) in config.entries() {
-                let hotkey_id = match slot {
-                    HotkeySlot::ToggleWindow => id::TOGGLE_WINDOW,
-                    HotkeySlot::TextSizeUp => id::TEXT_SIZE_UP,
-                    HotkeySlot::TextSizeDown => id::TEXT_SIZE_DOWN,
-                    HotkeySlot::ClipboardWatch => id::CLIPBOARD_WATCH,
-                    HotkeySlot::HistoryPrev => id::HISTORY_PREV,
-                    HotkeySlot::HistoryNext => id::HISTORY_NEXT,
-                };
-                self.register(hotkey_id, spec.modifiers(), spec.vk)?;
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            self.unregister_from(registered_before);
-        }
-        result
+    pub fn register_from_config(
+        &mut self,
+        config: &HotkeyConfig,
+    ) -> Vec<HotkeyRegistrationFailure> {
+        config
+            .entries()
+            .into_iter()
+            .filter_map(|(slot, spec)| {
+                self.register(Self::id_for_slot(slot), spec.modifiers(), spec.vk)
+                    .err()
+                    .map(|error| HotkeyRegistrationFailure { slot, spec, error })
+            })
+            .collect()
     }
 
     pub fn register(&mut self, id: i32, modifiers: HOT_KEY_MODIFIERS, vk: u32) -> Result<()> {
@@ -61,16 +61,23 @@ impl HotkeyManager {
     }
 
     pub fn unregister_all(&mut self) {
-        self.unregister_from(0);
-    }
-
-    fn unregister_from(&mut self, start: usize) {
-        for &id in self.registered[start..].iter().rev() {
+        for &id in self.registered.iter().rev() {
             unsafe {
                 let _ = UnregisterHotKey(self.hwnd, id);
             }
         }
-        self.registered.truncate(start);
+        self.registered.clear();
+    }
+
+    pub fn id_for_slot(slot: HotkeySlot) -> i32 {
+        match slot {
+            HotkeySlot::ToggleWindow => id::TOGGLE_WINDOW,
+            HotkeySlot::TextSizeUp => id::TEXT_SIZE_UP,
+            HotkeySlot::TextSizeDown => id::TEXT_SIZE_DOWN,
+            HotkeySlot::ClipboardWatch => id::CLIPBOARD_WATCH,
+            HotkeySlot::HistoryPrev => id::HISTORY_PREV,
+            HotkeySlot::HistoryNext => id::HISTORY_NEXT,
+        }
     }
 
     pub fn slot_for_id(hotkey_id: i32) -> Option<HotkeySlot> {
@@ -91,3 +98,7 @@ impl Drop for HotkeyManager {
         self.unregister_all();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/hotkey.rs"]
+mod tests;

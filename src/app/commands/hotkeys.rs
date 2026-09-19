@@ -1,10 +1,9 @@
-use windows_core::Error;
 use windows_sys::Win32::Foundation::HWND;
 
 use super::Result;
 use crate::app::{App, state};
 use crate::config::HotkeySlot;
-use crate::hotkey::HotkeyManager;
+use crate::hotkey::{HotkeyManager, HotkeyRegistrationFailure};
 
 pub(crate) fn command_from_hotkey_id(id: i32) -> Option<state::AppCommand> {
     match HotkeyManager::slot_for_id(id)? {
@@ -31,19 +30,49 @@ impl App {
             return;
         };
         hotkey.unregister_all();
-        if let Err(error) = hotkey.register_from_config(&self.model.config.hotkeys) {
-            tracing::warn!("단축키를 다시 등록하지 못했습니다: {error}");
-            show_hotkey_registration_error(self.hwnd, &error);
-        }
+        let failures = hotkey.register_from_config(&self.model.config.hotkeys);
+        show_hotkey_registration_failures(self.hwnd, &failures);
     }
 }
 
-pub(in crate::app) fn show_hotkey_registration_error(hwnd: HWND, error: &Error) {
+pub(in crate::app) fn show_hotkey_registration_failures(
+    hwnd: HWND,
+    failures: &[HotkeyRegistrationFailure],
+) {
+    if failures.is_empty() {
+        return;
+    }
+    for failure in failures {
+        tracing::warn!(
+            "단축키를 등록하지 못했습니다: {} ({}): {}",
+            failure.slot.label(),
+            failure.spec,
+            failure.error
+        );
+    }
     crate::dialogs::helpers::show_error_message(
         hwnd,
         "단축키 등록 오류",
-        &format!(
-            "단축키를 등록하지 못했습니다. 다른 프로그램이 이미 사용 중일 수 있습니다.\n\n{error}"
-        ),
+        &hotkey_registration_failure_message(failures),
     );
+}
+
+pub(crate) fn hotkey_registration_failure_message(
+    failures: &[HotkeyRegistrationFailure],
+) -> String {
+    let lines: Vec<String> = failures
+        .iter()
+        .map(|failure| {
+            format!(
+                "- {} ({}): {}",
+                failure.slot.label(),
+                failure.spec,
+                failure.error.message()
+            )
+        })
+        .collect();
+    format!(
+        "다음 단축키를 등록하지 못했습니다. 다른 프로그램이 이미 사용 중일 수 있습니다.\n나머지 단축키는 정상적으로 등록되었습니다.\n\n{}",
+        lines.join("\n")
+    )
 }

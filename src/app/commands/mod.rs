@@ -20,9 +20,9 @@ mod dialogs;
 mod hotkeys;
 mod magnetic;
 
+pub(in crate::app) use hotkeys::show_hotkey_registration_failures;
 #[cfg(test)]
-pub(crate) use hotkeys::command_from_hotkey_id;
-pub(in crate::app) use hotkeys::show_hotkey_registration_error;
+pub(crate) use hotkeys::{command_from_hotkey_id, hotkey_registration_failure_message};
 
 pub(crate) fn command_from_menu_id(id: u16) -> Option<state::AppCommand> {
     match id {

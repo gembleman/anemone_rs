@@ -23,7 +23,7 @@ use windows_sys::Win32::{
 use windows_sys::core::PCWSTR;
 type Result<T> = windows_core::Result<T>;
 
-use super::commands::show_hotkey_registration_error;
+use super::commands::show_hotkey_registration_failures;
 use super::{
     APP, App, CLASS_NAME, PARENT_CLASS_NAME, WINDOW_TITLE, backlog::BacklogStore,
     services::AppServices, state, window_proc::MIN_WINDOW_SIZE,
@@ -308,21 +308,16 @@ impl App {
 
     unsafe fn start_runtime(app: &Rc<RefCell<App>>, hwnd: HWND) -> Result<()> {
         unsafe {
-            let (should_start_clipboard, hotkey_error) = {
+            let (should_start_clipboard, hotkey_failures) = {
                 let mut app_ref = app.borrow_mut();
 
                 app_ref.tray.create(hwnd, APP_ICON_ID)?;
 
                 let mut hotkey = HotkeyManager::new(hwnd);
-                let hotkey_error = hotkey
-                    .register_from_config(&app_ref.model.config.hotkeys)
-                    .err();
-                if let Some(e) = &hotkey_error {
-                    tracing::warn!("Failed to register hotkeys: {e}");
-                }
+                let hotkey_failures = hotkey.register_from_config(&app_ref.model.config.hotkeys);
                 app_ref.hotkey = Some(hotkey);
 
-                (app_ref.model.config.clipboard_watch, hotkey_error)
+                (app_ref.model.config.clipboard_watch, hotkey_failures)
             };
             Self::drain_deferred_messages(app);
 
@@ -372,9 +367,7 @@ impl App {
                 PostQuitMessage(0);
             }
 
-            if let Some(error) = hotkey_error {
-                show_hotkey_registration_error(hwnd, &error);
-            }
+            show_hotkey_registration_failures(hwnd, &hotkey_failures);
 
             Ok(())
         }
