@@ -197,6 +197,7 @@ impl HostedDialog for SettingsDialog {
 
     fn can_defer(msg: u32) -> bool {
         msg == WM_COMMAND
+            || msg == hotkeys::WM_HOTKEY_LIST_FOCUS
             || msg == crate::dialogs::glossary::WM_GLOSSARY_APPLIED
             || msg == crate::dialogs::glossary::WM_EZTRANS_DICTIONARY_APPLIED
     }
@@ -301,6 +302,10 @@ impl SettingsDialog {
         match msg {
             hotkeys::WM_HOTKEY_CAPTURED => {
                 self.handle_hotkey_capture(wparam, lparam as u32);
+                Some(0)
+            }
+            hotkeys::WM_HOTKEY_LIST_FOCUS => {
+                self.handle_hotkey_list_focus(wparam != 0);
                 Some(0)
             }
             mys_signup::WM_MYS_SIGNUP_RESULT => {

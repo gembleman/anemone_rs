@@ -15,6 +15,7 @@ use crate::win32::to_wide;
 type Result<T> = windows_core::Result<T>;
 
 pub(super) const WM_HOTKEY_CAPTURED: u32 = WM_APP + 0x31;
+pub(super) const WM_HOTKEY_LIST_FOCUS: u32 = WM_APP + 0x38;
 const HOTKEY_LIST_SUBCLASS_ID: usize = 1;
 
 const HOTKEY_SLOTS: [HotkeySlot; 6] = [
@@ -106,6 +107,18 @@ unsafe extern "system" fn hotkey_list_subclass_proc(
                 0
             }
             WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR if selected_row(hwnd).is_some() => 0,
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                let parent = GetParent(hwnd);
+                if !parent.is_null() {
+                    let _ = SendMessageW(
+                        parent,
+                        WM_HOTKEY_LIST_FOCUS,
+                        usize::from(msg == WM_SETFOCUS),
+                        0,
+                    );
+                }
+                DefSubclassProc(hwnd, msg, wparam, lparam)
+            }
             WM_NCDESTROY => {
                 let _ = RemoveWindowSubclass(hwnd, Some(hotkey_list_subclass_proc), subclass_id);
                 DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -242,6 +255,17 @@ impl SettingsDialog {
         self.draft.borrow_mut().hotkeys = hotkeys;
         self.has_unapplied_changes.set(true);
         self.refresh_hotkey_list();
+    }
+
+    pub(super) fn handle_hotkey_list_focus(&self, focused: bool) {
+        let Some(actions) = &self.actions else {
+            return;
+        };
+        if focused {
+            actions.hotkey_capture_started();
+        } else {
+            actions.hotkey_capture_ended();
+        }
     }
 
     pub(super) fn reset_hotkeys_to_default(&mut self) {

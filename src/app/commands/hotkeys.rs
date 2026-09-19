@@ -29,8 +29,21 @@ impl App {
         let Some(hotkey) = self.hotkey.as_mut() else {
             return;
         };
-        hotkey.unregister_all();
-        let failures = hotkey.register_from_config(&self.model.config.hotkeys);
+        let failures = hotkey.apply(&self.model.config.hotkeys);
+        show_hotkey_registration_failures(self.hwnd, &failures);
+    }
+
+    pub(in crate::app) fn suspend_hotkeys(&mut self) {
+        if let Some(hotkey) = self.hotkey.as_mut() {
+            hotkey.suspend();
+        }
+    }
+
+    pub(in crate::app) fn resume_hotkeys(&mut self) {
+        let Some(hotkey) = self.hotkey.as_mut() else {
+            return;
+        };
+        let failures = hotkey.resume();
         show_hotkey_registration_failures(self.hwnd, &failures);
     }
 }

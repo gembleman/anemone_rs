@@ -314,7 +314,7 @@ impl App {
                 app_ref.tray.create(hwnd, APP_ICON_ID)?;
 
                 let mut hotkey = HotkeyManager::new(hwnd);
-                let hotkey_failures = hotkey.register_from_config(&app_ref.model.config.hotkeys);
+                let hotkey_failures = hotkey.apply(&app_ref.model.config.hotkeys);
                 app_ref.hotkey = Some(hotkey);
 
                 (app_ref.model.config.clipboard_watch, hotkey_failures)

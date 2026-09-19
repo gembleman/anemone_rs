@@ -510,6 +510,28 @@ fn applying_settings_keeps_the_overlay_placement_changed_while_the_window_was_op
 }
 
 #[test]
+fn committing_unchanged_hotkeys_still_asks_to_sync_registration() {
+    let mut model = app_model();
+    let draft = SettingsDraft::new(model.config.clone());
+
+    let effects = model.update(AppAction::CommitSettings(draft));
+    assert!(effects.contains(&Effect::ReregisterHotkeys));
+}
+
+#[test]
+fn hotkey_capture_suspends_and_resumes_registration() {
+    let mut model = app_model();
+    assert_eq!(
+        model.update(AppAction::HotkeyCaptureStarted),
+        vec![Effect::SuspendHotkeys]
+    );
+    assert_eq!(
+        model.update(AppAction::HotkeyCaptureEnded),
+        vec![Effect::ResumeHotkeys]
+    );
+}
+
+#[test]
 fn previewing_settings_does_not_consume_hotkey_change_before_commit() {
     let mut model = app_model();
     let mut changed = model.config.clone();

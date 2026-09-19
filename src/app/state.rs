@@ -263,6 +263,8 @@ pub(super) enum AppAction {
         hook_code: Option<String>,
     },
     SetHookMergeWindow(u32),
+    HotkeyCaptureStarted,
+    HotkeyCaptureEnded,
     SettingsDialogClosed,
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
@@ -281,6 +283,8 @@ pub(super) enum Effect {
     SetClipboardWatch(bool),
     SetMagnetic(bool),
     ReregisterHotkeys,
+    SuspendHotkeys,
+    ResumeHotkeys,
     ClearTranslationCache,
     OpenDialog(DialogKind),
     SettingsDialogClosed,
@@ -348,7 +352,6 @@ impl AppModel {
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
             AppAction::CommitSettings(draft) => {
-                let hotkeys_changed = self.config.hotkeys != draft.hotkeys;
                 let last_update_check = self.config.last_update_check;
                 let hook = self.config.hook.clone();
                 let manual = self.config.translation.manual.clone();
@@ -360,12 +363,12 @@ impl AppModel {
                 self.config.translation.manual = manual;
                 self.config.translation.file = file;
                 placement.restore(&mut self.config);
-                let mut effects =
-                    vec![Effect::SyncWindowState, Effect::Repaint, Effect::SaveConfig];
-                if hotkeys_changed {
-                    effects.push(Effect::ReregisterHotkeys);
-                }
-                effects
+                vec![
+                    Effect::SyncWindowState,
+                    Effect::Repaint,
+                    Effect::SaveConfig,
+                    Effect::ReregisterHotkeys,
+                ]
             }
             AppAction::ClearBacklog => {
                 self.backlog.clear();
@@ -407,6 +410,8 @@ impl AppModel {
                 self.runtime.hook_merger.set_window_ms(u64::from(window_ms));
                 vec![Effect::SaveConfig]
             }
+            AppAction::HotkeyCaptureStarted => vec![Effect::SuspendHotkeys],
+            AppAction::HotkeyCaptureEnded => vec![Effect::ResumeHotkeys],
             AppAction::SettingsDialogClosed => vec![Effect::SettingsDialogClosed],
             AppAction::TranslateDialogClosed(session) => {
                 vec![Effect::TranslateDialogClosed(session)]

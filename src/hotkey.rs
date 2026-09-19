@@ -1,7 +1,7 @@
 use windows_core::*;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
+    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 
 use crate::config::{HotkeyConfig, HotkeySlot, HotkeySpec};
@@ -25,6 +25,9 @@ pub struct HotkeyRegistrationFailure {
 pub struct HotkeyManager {
     hwnd: HWND,
     registered: Vec<i32>,
+    applied: Option<HotkeyConfig>,
+    failed: Vec<(HotkeySlot, HotkeySpec)>,
+    suspended: bool,
 }
 
 impl HotkeyManager {
@@ -32,7 +35,55 @@ impl HotkeyManager {
         Self {
             hwnd,
             registered: Vec::new(),
+            applied: None,
+            failed: Vec::new(),
+            suspended: false,
         }
+    }
+
+    pub fn apply(&mut self, config: &HotkeyConfig) -> Vec<HotkeyRegistrationFailure> {
+        if self.applied.as_ref() == Some(config) && self.failed.is_empty() {
+            return Vec::new();
+        }
+        self.applied = Some(config.clone());
+        if self.suspended {
+            return Vec::new();
+        }
+        self.register_applied()
+    }
+
+    pub fn suspend(&mut self) {
+        if !self.suspended {
+            self.suspended = true;
+            self.unregister_all();
+        }
+    }
+
+    pub fn resume(&mut self) -> Vec<HotkeyRegistrationFailure> {
+        if !self.suspended {
+            return Vec::new();
+        }
+        self.suspended = false;
+        self.register_applied()
+    }
+
+    fn register_applied(&mut self) -> Vec<HotkeyRegistrationFailure> {
+        self.unregister_all();
+        let Some(config) = self.applied.clone() else {
+            return Vec::new();
+        };
+        let failures = self.register_from_config(&config);
+        let previously_failed = std::mem::replace(
+            &mut self.failed,
+            failures
+                .iter()
+                .map(|failure| (failure.slot, failure.spec))
+                .collect(),
+        );
+        failures
+            .into_iter()
+            .filter(|failure| !previously_failed.contains(&(failure.slot, failure.spec)))
+            .collect()
     }
 
     pub fn register_from_config(
@@ -43,9 +94,13 @@ impl HotkeyManager {
             .entries()
             .into_iter()
             .filter_map(|(slot, spec)| {
-                self.register(Self::id_for_slot(slot), spec.modifiers(), spec.vk)
-                    .err()
-                    .map(|error| HotkeyRegistrationFailure { slot, spec, error })
+                self.register(
+                    Self::id_for_slot(slot),
+                    Self::modifiers_for(slot, spec),
+                    spec.vk,
+                )
+                .err()
+                .map(|error| HotkeyRegistrationFailure { slot, spec, error })
             })
             .collect()
     }
@@ -67,6 +122,18 @@ impl HotkeyManager {
             }
         }
         self.registered.clear();
+    }
+
+    fn modifiers_for(slot: HotkeySlot, spec: HotkeySpec) -> HOT_KEY_MODIFIERS {
+        match slot {
+            HotkeySlot::ToggleWindow | HotkeySlot::ClipboardWatch => {
+                spec.modifiers() | MOD_NOREPEAT
+            }
+            HotkeySlot::TextSizeUp
+            | HotkeySlot::TextSizeDown
+            | HotkeySlot::HistoryPrev
+            | HotkeySlot::HistoryNext => spec.modifiers(),
+        }
     }
 
     pub fn id_for_slot(slot: HotkeySlot) -> i32 {

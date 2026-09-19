@@ -88,6 +88,7 @@ impl App {
     pub(in crate::app) fn handle_settings_dialog_closed(&mut self) {
         self.settings_dialog_active = false;
         self.resume_clipboard_capture();
+        self.resume_hotkeys();
     }
 
     pub(in crate::app) fn open_translate_dialog(&mut self) {

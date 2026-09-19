@@ -77,6 +77,14 @@ impl AppActionSender {
         self.send(AppAction::SetHookMergeWindow(window_ms));
     }
 
+    pub(crate) fn hotkey_capture_started(&self) {
+        self.send(AppAction::HotkeyCaptureStarted);
+    }
+
+    pub(crate) fn hotkey_capture_ended(&self) {
+        self.send(AppAction::HotkeyCaptureEnded);
+    }
+
     pub(crate) fn settings_dialog_closed(&self) {
         self.send(AppAction::SettingsDialogClosed);
     }
@@ -164,6 +172,8 @@ impl App {
                 Effect::SetClipboardWatch(enabled) => self.apply_clipboard_watch(enabled),
                 Effect::SetMagnetic(enabled) => self.apply_magnetic_request(enabled),
                 Effect::ReregisterHotkeys => self.reregister_hotkeys(),
+                Effect::SuspendHotkeys => self.suspend_hotkeys(),
+                Effect::ResumeHotkeys => self.resume_hotkeys(),
                 Effect::OpenDialog(kind) => match kind {
                     DialogKind::Settings => self.open_settings_dialog(),
                     DialogKind::Translate => self.open_translate_dialog(),
