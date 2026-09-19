@@ -1,3 +1,6 @@
+use windows_core::Error;
+use windows_sys::Win32::Foundation::HWND;
+
 use super::Result;
 use crate::app::{App, state};
 use crate::config::HotkeySlot;
@@ -30,13 +33,17 @@ impl App {
         hotkey.unregister_all();
         if let Err(error) = hotkey.register_from_config(&self.model.config.hotkeys) {
             tracing::warn!("단축키를 다시 등록하지 못했습니다: {error}");
-            crate::dialogs::helpers::show_error_message(
-                self.hwnd,
-                "단축키 등록 오류",
-                &format!(
-                    "단축키를 등록하지 못했습니다. 다른 프로그램이 이미 사용 중일 수 있습니다.\n\n{error}"
-                ),
-            );
+            show_hotkey_registration_error(self.hwnd, &error);
         }
     }
+}
+
+pub(in crate::app) fn show_hotkey_registration_error(hwnd: HWND, error: &Error) {
+    crate::dialogs::helpers::show_error_message(
+        hwnd,
+        "단축키 등록 오류",
+        &format!(
+            "단축키를 등록하지 못했습니다. 다른 프로그램이 이미 사용 중일 수 있습니다.\n\n{error}"
+        ),
+    );
 }

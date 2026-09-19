@@ -6,14 +6,14 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT,
         HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, MINMAXINFO, SW_HIDE,
-        SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW, SetWindowPos, ShowWindow,
-        WS_EX_TRANSPARENT,
+        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongW, SetWindowPos,
+        ShowWindow, WS_EX_TRANSPARENT,
     },
 };
 
 pub fn set_window_visible(hwnd: HWND, visible: bool) {
     unsafe {
-        let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+        let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
     }
 }
 
