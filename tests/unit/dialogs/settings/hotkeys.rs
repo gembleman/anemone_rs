@@ -33,7 +33,8 @@ fn main_key_keeps_all_pressed_modifiers() {
 fn list_rows_map_to_stable_hotkey_slots() {
     assert_eq!(slot_from_row(0), Some(HotkeySlot::ToggleWindow));
     assert_eq!(slot_from_row(3), Some(HotkeySlot::ClipboardWatch));
-    assert_eq!(slot_from_row(4), None);
+    assert_eq!(slot_from_row(5), Some(HotkeySlot::HistoryNext));
+    assert_eq!(slot_from_row(6), None);
 }
 
 #[test]

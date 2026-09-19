@@ -222,6 +222,8 @@ pub struct HotkeyConfig {
     pub text_size_up: HotkeySpec,
     pub text_size_down: HotkeySpec,
     pub clipboard_watch: HotkeySpec,
+    pub history_prev: HotkeySpec,
+    pub history_next: HotkeySpec,
 }
 
 impl Default for HotkeyConfig {
@@ -231,17 +233,21 @@ impl Default for HotkeyConfig {
             text_size_up: HotkeySpec::new(true, true, false, false, VK_UP as u32),
             text_size_down: HotkeySpec::new(true, true, false, false, VK_DOWN as u32),
             clipboard_watch: HotkeySpec::new(true, true, false, false, VK_C as u32),
+            history_prev: HotkeySpec::new(false, false, true, false, VK_LEFT as u32),
+            history_next: HotkeySpec::new(false, false, true, false, VK_RIGHT as u32),
         }
     }
 }
 
 impl HotkeyConfig {
-    pub fn entries(&self) -> [(HotkeySlot, HotkeySpec); 4] {
+    pub fn entries(&self) -> [(HotkeySlot, HotkeySpec); 6] {
         [
             (HotkeySlot::ToggleWindow, self.toggle_window),
             (HotkeySlot::TextSizeUp, self.text_size_up),
             (HotkeySlot::TextSizeDown, self.text_size_down),
             (HotkeySlot::ClipboardWatch, self.clipboard_watch),
+            (HotkeySlot::HistoryPrev, self.history_prev),
+            (HotkeySlot::HistoryNext, self.history_next),
         ]
     }
 
@@ -251,6 +257,8 @@ impl HotkeyConfig {
             HotkeySlot::TextSizeUp => self.text_size_up,
             HotkeySlot::TextSizeDown => self.text_size_down,
             HotkeySlot::ClipboardWatch => self.clipboard_watch,
+            HotkeySlot::HistoryPrev => self.history_prev,
+            HotkeySlot::HistoryNext => self.history_next,
         }
     }
 
@@ -260,6 +268,8 @@ impl HotkeyConfig {
             HotkeySlot::TextSizeUp => self.text_size_up = spec,
             HotkeySlot::TextSizeDown => self.text_size_down = spec,
             HotkeySlot::ClipboardWatch => self.clipboard_watch = spec,
+            HotkeySlot::HistoryPrev => self.history_prev = spec,
+            HotkeySlot::HistoryNext => self.history_next = spec,
         }
     }
 
@@ -282,6 +292,8 @@ pub enum HotkeySlot {
     TextSizeUp,
     TextSizeDown,
     ClipboardWatch,
+    HistoryPrev,
+    HistoryNext,
 }
 
 impl HotkeySlot {
@@ -291,6 +303,8 @@ impl HotkeySlot {
             Self::TextSizeUp => "텍스트 크기 증가",
             Self::TextSizeDown => "텍스트 크기 감소",
             Self::ClipboardWatch => "클립보드 캡처 일시중지/재개",
+            Self::HistoryPrev => "이전 번역문 보기",
+            Self::HistoryNext => "다음 번역문 보기",
         }
     }
 }

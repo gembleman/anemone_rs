@@ -9,6 +9,8 @@ pub(crate) fn command_from_hotkey_id(id: i32) -> Option<state::AppCommand> {
         HotkeySlot::TextSizeUp => Some(state::AppCommand::TextSizeUp),
         HotkeySlot::TextSizeDown => Some(state::AppCommand::TextSizeDown),
         HotkeySlot::ClipboardWatch => Some(state::AppCommand::ClipboardWatch),
+        HotkeySlot::HistoryPrev => Some(state::AppCommand::HistoryPrev),
+        HotkeySlot::HistoryNext => Some(state::AppCommand::HistoryNext),
     }
 }
 

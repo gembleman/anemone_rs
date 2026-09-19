@@ -72,6 +72,8 @@ fn default_hotkeys_match_legacy_hardcoded_values() {
     assert_eq!(config.text_size_up.to_string(), "Ctrl+Shift+Up");
     assert_eq!(config.text_size_down.to_string(), "Ctrl+Shift+Down");
     assert_eq!(config.clipboard_watch.to_string(), "Ctrl+Shift+C");
+    assert_eq!(config.history_prev.to_string(), "Alt+Left");
+    assert_eq!(config.history_next.to_string(), "Alt+Right");
 }
 
 #[test]

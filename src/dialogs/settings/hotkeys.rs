@@ -17,11 +17,13 @@ type Result<T> = windows_core::Result<T>;
 pub(super) const WM_HOTKEY_CAPTURED: u32 = WM_APP + 0x31;
 const HOTKEY_LIST_SUBCLASS_ID: usize = 1;
 
-const HOTKEY_SLOTS: [HotkeySlot; 4] = [
+const HOTKEY_SLOTS: [HotkeySlot; 6] = [
     HotkeySlot::ToggleWindow,
     HotkeySlot::TextSizeUp,
     HotkeySlot::TextSizeDown,
     HotkeySlot::ClipboardWatch,
+    HotkeySlot::HistoryPrev,
+    HotkeySlot::HistoryNext,
 ];
 
 fn slot_from_row(row: usize) -> Option<HotkeySlot> {

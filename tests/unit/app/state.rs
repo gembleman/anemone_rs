@@ -5,9 +5,7 @@ use super::{
     waits_for_pending_translation,
 };
 use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry};
-use crate::app::commands::{
-    command_from_hotkey_id, command_from_menu_id, command_from_overlay_key,
-};
+use crate::app::commands::{command_from_hotkey_id, command_from_menu_id};
 use crate::config::Config;
 use crate::dialogs::models::SettingsDraft;
 use crate::hotkey;
@@ -203,22 +201,15 @@ fn hotkey_ids_map_directly_to_app_commands() {
         command_from_hotkey_id(hotkey::id::CLIPBOARD_WATCH),
         Some(AppCommand::ClipboardWatch)
     );
-    assert_eq!(command_from_hotkey_id(i32::MAX), None);
-}
-
-#[test]
-fn only_the_arrow_keys_browse_the_backlog_from_the_overlay() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT, VK_SPACE};
-
     assert_eq!(
-        command_from_overlay_key(VK_LEFT as u32),
+        command_from_hotkey_id(hotkey::id::HISTORY_PREV),
         Some(AppCommand::HistoryPrev)
     );
     assert_eq!(
-        command_from_overlay_key(VK_RIGHT as u32),
+        command_from_hotkey_id(hotkey::id::HISTORY_NEXT),
         Some(AppCommand::HistoryNext)
     );
-    assert_eq!(command_from_overlay_key(VK_SPACE as u32), None);
+    assert_eq!(command_from_hotkey_id(i32::MAX), None);
 }
 
 #[test]

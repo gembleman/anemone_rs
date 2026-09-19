@@ -3,7 +3,6 @@ use std::mem::zeroed;
 use windows_core::Error;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
-    UI::Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
     UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_RBUTTONUP},
 };
 type Result<T> = windows_core::Result<T>;
@@ -23,14 +22,6 @@ mod magnetic;
 
 #[cfg(test)]
 pub(crate) use hotkeys::command_from_hotkey_id;
-
-pub(crate) fn command_from_overlay_key(vk: u32) -> Option<state::AppCommand> {
-    match vk {
-        vk if vk == VK_LEFT as u32 => Some(state::AppCommand::HistoryPrev),
-        vk if vk == VK_RIGHT as u32 => Some(state::AppCommand::HistoryNext),
-        _ => None,
-    }
-}
 
 pub(crate) fn command_from_menu_id(id: u16) -> Option<state::AppCommand> {
     match id {
@@ -77,15 +68,6 @@ impl App {
         self.context_menu_active = false;
         self.resume_clipboard_capture();
         result
-    }
-
-    pub(in crate::app) fn handle_overlay_key(&mut self, vk: u32) -> bool {
-        let Some(command) = command_from_overlay_key(vk) else {
-            return false;
-        };
-        let effects = self.model.update(state::AppAction::Command(command));
-        self.run_effects(effects);
-        true
     }
 
     pub(in crate::app) fn handle_menu_command(&mut self, cmd: u16) -> Result<()> {

@@ -11,6 +11,8 @@ pub mod id {
     pub const TEXT_SIZE_UP: i32 = 2;
     pub const TEXT_SIZE_DOWN: i32 = 3;
     pub const CLIPBOARD_WATCH: i32 = 4;
+    pub const HISTORY_PREV: i32 = 5;
+    pub const HISTORY_NEXT: i32 = 6;
 }
 
 pub struct HotkeyManager {
@@ -35,6 +37,8 @@ impl HotkeyManager {
                     HotkeySlot::TextSizeUp => id::TEXT_SIZE_UP,
                     HotkeySlot::TextSizeDown => id::TEXT_SIZE_DOWN,
                     HotkeySlot::ClipboardWatch => id::CLIPBOARD_WATCH,
+                    HotkeySlot::HistoryPrev => id::HISTORY_PREV,
+                    HotkeySlot::HistoryNext => id::HISTORY_NEXT,
                 };
                 self.register(hotkey_id, spec.modifiers(), spec.vk)?;
             }
@@ -75,6 +79,8 @@ impl HotkeyManager {
             id::TEXT_SIZE_UP => Some(HotkeySlot::TextSizeUp),
             id::TEXT_SIZE_DOWN => Some(HotkeySlot::TextSizeDown),
             id::CLIPBOARD_WATCH => Some(HotkeySlot::ClipboardWatch),
+            id::HISTORY_PREV => Some(HotkeySlot::HistoryPrev),
+            id::HISTORY_NEXT => Some(HotkeySlot::HistoryNext),
             _ => None,
         }
     }
