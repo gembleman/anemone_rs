@@ -6,29 +6,22 @@ use crate::config::EzTransPostprocessEntry;
 pub use self::apply_eztrans_dictionary as benchmark_apply_eztrans_dictionary;
 
 pub struct EzTransPostprocessMatcher {
-    dictionary: Vec<EzTransPostprocessEntry>,
+    replacements: Vec<String>,
     automaton: AhoCorasick,
-    pattern_to_entry: Vec<usize>,
 }
 
 impl EzTransPostprocessMatcher {
     pub fn new(dictionary: &[EzTransPostprocessEntry]) -> Option<Self> {
-        let mut pattern_to_entry = Vec::new();
-        let patterns = dictionary
+        let entries = dictionary
             .iter()
-            .enumerate()
-            .filter(|(_, entry)| !entry.source.is_empty())
-            .map(|(index, entry)| {
-                pattern_to_entry.push(index);
-                entry.source.as_str()
-            })
+            .filter(|entry| !entry.source.is_empty())
             .collect::<Vec<_>>();
-        if patterns.is_empty() {
+        if entries.is_empty() {
             return None;
         }
         let automaton = match AhoCorasick::builder()
             .match_kind(MatchKind::LeftmostLongest)
-            .build(&patterns)
+            .build(entries.iter().map(|entry| entry.source.as_str()))
         {
             Ok(automaton) => automaton,
             Err(error) => {
@@ -37,9 +30,11 @@ impl EzTransPostprocessMatcher {
             }
         };
         Some(Self {
-            dictionary: dictionary.to_vec(),
+            replacements: entries
+                .into_iter()
+                .map(|entry| entry.target.clone())
+                .collect(),
             automaton,
-            pattern_to_entry,
         })
     }
 
@@ -53,9 +48,8 @@ impl EzTransPostprocessMatcher {
         let mut cursor = 0;
 
         for matched in std::iter::once(first).chain(matches) {
-            let entry = &self.dictionary[self.pattern_to_entry[matched.pattern().as_usize()]];
             output.push_str(&translated[cursor..matched.start()]);
-            output.push_str(&entry.target);
+            output.push_str(&self.replacements[matched.pattern().as_usize()]);
             cursor = matched.end();
         }
         output.push_str(&translated[cursor..]);

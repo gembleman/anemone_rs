@@ -136,3 +136,25 @@ fn measures_prepared_postprocess_allocations() {
         memory.report_per(label, ITERATIONS);
     }
 }
+
+#[test]
+#[ignore = "사전 후처리기 생성 시간과 보관 메모리를 측정한다"]
+fn measures_prepared_postprocess_storage() {
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+
+    for size in [100, 1_000, 5_000] {
+        let dictionary = build_dictionary(size);
+        let memory_before = MemSnapshot::now();
+        let started = Instant::now();
+        let matcher = EzTransPostprocessMatcher::new(std::hint::black_box(&dictionary)).unwrap();
+        let elapsed = started.elapsed();
+        let memory = MemSnapshot::now().delta(memory_before);
+        report(&format!("postprocess-build-{size}"), elapsed, 1);
+        eprintln!(
+            "[storage postprocess-{size}] retained={}B",
+            memory.live_delta
+        );
+        memory.report_per(&format!("postprocess-storage-{size}"), size);
+        std::hint::black_box(matcher);
+    }
+}
