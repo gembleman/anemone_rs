@@ -158,6 +158,43 @@ fn eztrans_batch_split_removes_only_inserted_boundary_spaces() {
 #[test]
 fn eztrans_batch_split_rejects_changed_line_boundaries() {
     assert_eq!(split_eztrans_batch("하나\n둘\n셋", &["一", "二"]), None);
+    assert_eq!(split_eztrans_batch("하나", &["一", "二"]), None);
+    assert_eq!(split_eztrans_batch("", &[]), None);
+}
+
+#[test]
+fn eztrans_batch_split_preserves_outer_spaces_of_a_single_line() {
+    assert_eq!(
+        split_eztrans_batch(" 번역 😀 ", &["原文"]),
+        Some(vec![" 번역 😀 ".into()])
+    );
+}
+
+#[test]
+fn eztrans_batch_split_preserves_empty_lines_and_strips_carriage_returns() {
+    assert_eq!(
+        split_eztrans_batch("첫째 \r\n \r\n 셋째 \r\n", &["一", "", "三", ""]),
+        Some(vec!["첫째".into(), "".into(), "셋째".into(), "".into()])
+    );
+}
+
+#[test]
+fn eztrans_batch_split_keeps_spaces_when_the_original_has_unicode_whitespace() {
+    assert_eq!(
+        split_eztrans_batch(
+            "첫째  \n  둘째  \n  셋째",
+            &["一\t", "\u{3000}二\u{3000}", "\t三"]
+        ),
+        Some(vec!["첫째  ".into(), "  둘째  ".into(), "  셋째".into()])
+    );
+}
+
+#[test]
+fn eztrans_batch_split_removes_one_ascii_space_at_each_inner_boundary() {
+    assert_eq!(
+        split_eztrans_batch("첫째  \n  둘째  \n  셋째", &["一", "二", "三"]),
+        Some(vec!["첫째 ".into(), " 둘째 ".into(), " 셋째".into()])
+    );
 }
 
 struct MockBatchTranslator {

@@ -159,28 +159,24 @@ pub(super) fn should_translate_line(line: &str, no_trans_linefeed: bool) -> bool
 }
 
 pub fn split_eztrans_batch(translated: &str, originals: &[&str]) -> Option<Vec<String>> {
-    let mut parts = translated
-        .split('\n')
-        .map(|part| part.strip_suffix('\r').unwrap_or(part).to_string())
-        .collect::<Vec<_>>();
-    if parts.len() != originals.len() {
-        return None;
-    }
-
-    let last = parts.len().saturating_sub(1);
-    for (index, (part, original)) in parts.iter_mut().zip(originals).enumerate() {
+    let mut parts = Vec::with_capacity(originals.len());
+    let last = originals.len().saturating_sub(1);
+    for (index, part) in translated.split('\n').enumerate() {
+        let original = originals.get(index)?;
+        let mut part = part.strip_suffix('\r').unwrap_or(part);
         if index > 0
             && !original.starts_with(char::is_whitespace)
             && let Some(stripped) = part.strip_prefix(' ')
         {
-            *part = stripped.to_string();
+            part = stripped;
         }
         if index < last
             && !original.ends_with(char::is_whitespace)
             && let Some(stripped) = part.strip_suffix(' ')
         {
-            part.truncate(stripped.len());
+            part = stripped;
         }
+        parts.push(part.to_string());
     }
-    Some(parts)
+    (parts.len() == originals.len()).then_some(parts)
 }
