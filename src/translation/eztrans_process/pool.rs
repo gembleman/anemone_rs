@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
-use super::{EzTransBatchTranslator, EzTransProcessConfig, WorkerRequest, WorkerResponse};
+use super::{EzTransBatchTranslator, EzTransProcessConfig, WorkerResponse, write_worker_request};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -347,13 +347,8 @@ impl WorkerClient {
     }
 
     fn translate(&mut self, text: &str) -> Result<String, CallError> {
-        serde_json::to_writer(
-            &mut self.stdin,
-            &WorkerRequest {
-                text: text.to_string(),
-            },
-        )
-        .map_err(|error| CallError::Transport(format!("helper 요청 직렬화 실패: {error}")))?;
+        write_worker_request(&mut self.stdin, text)
+            .map_err(|error| CallError::Transport(format!("helper 요청 직렬화 실패: {error}")))?;
         self.stdin
             .write_all(b"\n")
             .and_then(|_| self.stdin.flush())

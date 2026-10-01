@@ -29,5 +29,8 @@ mod postprocess_benchmarks;
 #[path = "eztrans_split_bench.rs"]
 mod eztrans_split_benchmarks;
 
+#[path = "eztrans_request_bench.rs"]
+mod eztrans_request_benchmarks;
+
 #[path = "file_trans_workload_bench.rs"]
 mod file_trans_workload_benchmarks;

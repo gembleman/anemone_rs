@@ -15,13 +15,17 @@ pub struct EzTransProcessConfig {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct WorkerRequest {
-    text: String,
+pub(super) struct WorkerRequest<T = String> {
+    text: T,
 }
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct WorkerResponse {
     result: Result<String, String>,
+}
+
+pub fn write_worker_request(writer: &mut impl Write, text: &str) -> serde_json::Result<()> {
+    serde_json::to_writer(writer, &WorkerRequest { text })
 }
 
 pub trait EzTransBatchTranslator: Send + Sync {

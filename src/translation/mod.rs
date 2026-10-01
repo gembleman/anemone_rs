@@ -39,6 +39,8 @@ pub(crate) use eztrans::EzTransTranslator;
 pub(crate) use eztrans_actor::{prepare_eztrans, translate_with_eztrans};
 #[cfg(feature = "benchmark")]
 pub use eztrans_process::EzTransBatchTranslator as BenchmarkEzTransBatchTranslator;
+#[cfg(feature = "benchmark")]
+pub use eztrans_process::write_worker_request as benchmark_write_eztrans_request;
 pub(crate) use eztrans_process::{EzTransBatchTranslator, EzTransProcessConfig};
 pub(crate) use eztrans_process::{EzTransProcessPoolRegistry, run_eztrans_worker};
 pub(crate) use job::{DeepLStrategy, PreparedEngineKind};
