@@ -44,24 +44,21 @@ impl EzTransPostprocessMatcher {
     }
 
     pub fn apply(&self, translated: String) -> String {
-        if translated.is_empty() {
+        let mut matches = self.automaton.find_iter(&translated);
+        let Some(first) = matches.next() else {
             return translated;
-        }
+        };
 
         let mut output = String::with_capacity(translated.len());
         let mut cursor = 0;
 
-        while cursor < translated.len() {
-            let remaining = &translated[cursor..];
-            let Some(matched) = self.automaton.find(remaining) else {
-                output.push_str(remaining);
-                break;
-            };
+        for matched in std::iter::once(first).chain(matches) {
             let entry = &self.dictionary[self.pattern_to_entry[matched.pattern().as_usize()]];
-            output.push_str(&remaining[..matched.start()]);
+            output.push_str(&translated[cursor..matched.start()]);
             output.push_str(&entry.target);
-            cursor += matched.end();
+            cursor = matched.end();
         }
+        output.push_str(&translated[cursor..]);
 
         output
     }

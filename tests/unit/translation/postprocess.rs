@@ -56,3 +56,74 @@ fn later_offset_wins_over_longer_match() {
         "あ테스트문"
     );
 }
+
+#[test]
+fn returns_the_original_buffer_when_nothing_matches() {
+    let matcher = EzTransPostprocessMatcher::new(&[entry("치환", "결과")]).unwrap();
+    let translated = String::from("그대로 유지할 😀 문장");
+    let original_buffer = translated.as_ptr();
+    let original_capacity = translated.capacity();
+
+    let output = matcher.apply(translated);
+
+    assert_eq!(output, "그대로 유지할 😀 문장");
+    assert_eq!(output.as_ptr(), original_buffer);
+    assert_eq!(output.capacity(), original_capacity);
+}
+
+#[test]
+fn duplicate_sources_keep_dictionary_order() {
+    let dictionary = [entry("같다", "첫째"), entry("같다", "둘째")];
+
+    assert_eq!(
+        apply_eztrans_dictionary("같다같다".into(), &dictionary),
+        "첫째첫째"
+    );
+}
+
+#[test]
+fn prepared_matcher_agrees_with_dictionary_search() {
+    let dictionary = [
+        entry("", "무시"),
+        entry("a", "가"),
+        entry("ab", "😀"),
+        entry("abc", ""),
+        entry("ab", "둘째"),
+        entry("b", "abc"),
+        entry("가", "나"),
+        entry("😀가", "끝"),
+    ];
+    let matcher = EzTransPostprocessMatcher::new(&dictionary).unwrap();
+    let alphabet = ["a", "b", "c", "가", "😀"];
+
+    for length in 0..=4 {
+        for mut value in 0..alphabet.len().pow(length) {
+            let mut text = String::new();
+            for _ in 0..length {
+                text.push_str(alphabet[value % alphabet.len()]);
+                value /= alphabet.len();
+            }
+            let expected = dictionary_search(&text, &dictionary);
+            assert_eq!(matcher.apply(text.clone()), expected, "{text:?}");
+        }
+    }
+}
+
+fn dictionary_search(text: &str, dictionary: &[EzTransPostprocessEntry]) -> String {
+    let mut output = String::new();
+    let mut remaining = text;
+    loop {
+        let next = dictionary
+            .iter()
+            .filter(|entry| !entry.source.is_empty())
+            .filter_map(|entry| remaining.find(&entry.source).map(|offset| (offset, entry)))
+            .min_by_key(|(offset, entry)| (*offset, std::cmp::Reverse(entry.source.len())));
+        let Some((offset, entry)) = next else {
+            output.push_str(remaining);
+            return output;
+        };
+        output.push_str(&remaining[..offset]);
+        output.push_str(&entry.target);
+        remaining = &remaining[offset + entry.source.len()..];
+    }
+}

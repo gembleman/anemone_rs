@@ -5,6 +5,8 @@ use anemone_rs::translation::{
 };
 use std::time::{Duration, Instant};
 
+use super::mem::MemSnapshot;
+
 fn entry(source: &str, target: &str) -> EzTransPostprocessEntry {
     EzTransPostprocessEntry {
         source: source.into(),
@@ -103,5 +105,34 @@ fn measures_postprocess_dictionary_scan() {
             );
             std::hint::black_box(sink);
         }
+    }
+}
+
+#[test]
+#[ignore = "사전 후처리의 실행 시간과 할당량을 측정한다"]
+fn measures_prepared_postprocess_allocations() {
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+
+    const ITERATIONS: usize = 10_000;
+    let dictionary = build_dictionary(1_000);
+    let matcher = EzTransPostprocessMatcher::new(&dictionary).unwrap();
+    for (label, line) in [
+        ("no-match-short", build_line(0, 200)),
+        ("no-match-long", build_line(0, 4_096)),
+        ("matching", build_line(100, 200)),
+    ] {
+        let expected = matcher.apply(line.clone());
+        let inputs = vec![line; ITERATIONS];
+        let memory_before = MemSnapshot::now();
+        let started = Instant::now();
+        let mut total_len = 0;
+        for input in inputs {
+            total_len += std::hint::black_box(matcher.apply(std::hint::black_box(input))).len();
+        }
+        let elapsed = started.elapsed();
+        let memory = MemSnapshot::now().delta(memory_before);
+        assert_eq!(total_len, expected.len() * ITERATIONS);
+        report(label, elapsed, ITERATIONS);
+        memory.report_per(label, ITERATIONS);
     }
 }
