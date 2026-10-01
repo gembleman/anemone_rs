@@ -70,7 +70,7 @@ pub async fn translate_async_with_client(
         .await
         .map_err(|error| TranslationError::Network(error.to_string()))?;
     let response_body = send_and_read_body(response).await?;
-    extract_translation(&response_body, &params.response_path)
+    extract_translation(response_body, &params.response_path)
 }
 
 fn auth_value(params: &CustomApiCallParams) -> String {
@@ -89,13 +89,10 @@ fn build_extra_headers(
         .map_err(|error| format!("커스텀 API 추가 헤더가 JSON 객체가 아닙니다: {error}"))?;
     let mut headers = reqwest::header::HeaderMap::new();
     for (name, value) in values {
-        let mut value = value
-            .as_str()
-            .ok_or_else(|| format!("커스텀 API 헤더 값은 문자열이어야 합니다: {name}"))?
-            .to_string();
-        for (placeholder, replacement) in replacements {
-            value = value.replace(placeholder, replacement);
-        }
+        let Value::String(mut value) = value else {
+            return Err(format!("커스텀 API 헤더 값은 문자열이어야 합니다: {name}"));
+        };
+        substitute_string(&mut value, replacements);
         let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|error| format!("커스텀 API 헤더 이름이 잘못되었습니다: {error}"))?;
         let value = reqwest::header::HeaderValue::from_str(&value)
@@ -105,13 +102,17 @@ fn build_extra_headers(
     Ok(headers)
 }
 
+fn substitute_string(text: &mut String, replacements: &[(&str, &str)]) {
+    for (placeholder, replacement) in replacements {
+        if text.contains(placeholder) {
+            *text = text.replace(placeholder, replacement);
+        }
+    }
+}
+
 fn substitute_json_strings(value: &mut Value, replacements: &[(&str, &str)]) {
     match value {
-        Value::String(text) => {
-            for (placeholder, replacement) in replacements {
-                *text = text.replace(placeholder, replacement);
-            }
-        }
+        Value::String(text) => substitute_string(text, replacements),
         Value::Array(values) => {
             for value in values {
                 substitute_json_strings(value, replacements);
@@ -126,39 +127,32 @@ fn substitute_json_strings(value: &mut Value, replacements: &[(&str, &str)]) {
     }
 }
 
-fn extract_translation(body: &str, configured_path: &str) -> TranslationResult {
+fn extract_translation(body: String, configured_path: &str) -> TranslationResult {
     let path = configured_path.trim();
     if path.is_empty() {
-        return Ok(body.to_string());
+        return Ok(body);
     }
 
-    let value: Value =
-        serde_json::from_str(body).map_err(|error| TranslationError::Parse(error.to_string()))?;
+    let mut value: Value =
+        serde_json::from_str(&body).map_err(|error| TranslationError::Parse(error.to_string()))?;
     let selected = if path.starts_with('/') {
-        value.pointer(path)
+        value.pointer_mut(path)
     } else {
-        let mut current = Some(&value);
-        for segment in path.split('.').filter(|segment| !segment.is_empty()) {
-            current = current.and_then(|value| match value {
-                Value::Array(values) => segment
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|index| values.get(index)),
-                Value::Object(values) => values.get(segment),
+        path.split('.')
+            .filter(|segment| !segment.is_empty())
+            .try_fold(&mut value, |value, segment| match value {
+                Value::Array(values) => values.get_mut(segment.parse::<usize>().ok()?),
+                Value::Object(values) => values.get_mut(segment),
                 _ => None,
-            });
-        }
-        current
+            })
     };
 
-    selected
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| {
-            TranslationError::Parse(format!(
-                "커스텀 API 응답 경로에서 문자열 번역 결과를 찾을 수 없습니다: {path}"
-            ))
-        })
+    match selected.map(Value::take) {
+        Some(Value::String(translation)) => Ok(translation),
+        _ => Err(TranslationError::Parse(format!(
+            "커스텀 API 응답 경로에서 문자열 번역 결과를 찾을 수 없습니다: {path}"
+        ))),
+    }
 }
 
 #[cfg(test)]

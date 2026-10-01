@@ -8,6 +8,38 @@ use std::io::BufReader;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+#[ignore = "UTF-8 파일 검사 할당량 측정"]
+fn measures_utf8_preflight_allocations() {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for (label, line) in [
+        ("ascii", "translation sample\n"),
+        ("japanese", "これは日本語のテストです。\n"),
+        ("mixed", "日本語 한글 😀 café\r\n"),
+    ] {
+        let lines = (32 * 1024 * 1024) / line.len();
+        let input = line.repeat(lines);
+        let mem_before = MemSnapshot::now();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            validate_and_count_reader(
+                std::io::Cursor::new(input.as_bytes()),
+                std::path::Path::new("sample.txt"),
+                &cancel,
+            )
+            .unwrap(),
+            lines
+        );
+        let elapsed = started.elapsed();
+        let mem = MemSnapshot::now().delta(mem_before);
+        eprintln!(
+            "[bench preflight-{label}] input={}B allocated={}B elapsed={elapsed:?}",
+            input.len(),
+            mem.total_delta
+        );
+    }
+}
+
 struct MockBatchTranslator {
     process_count: usize,
     translated_lines: AtomicUsize,

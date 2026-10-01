@@ -32,7 +32,9 @@ fn backlog_minimum_width_keeps_the_bottom_groups_apart() {
 
     assert!(filter_right < action_left);
     assert!(action_right <= MIN_CLIENT_WIDTH - 10);
-    assert!(MIN_CLIENT_HEIGHT - 120 > 0);
+    const {
+        assert!(MIN_CLIENT_HEIGHT - 120 > 0);
+    }
 }
 
 #[test]

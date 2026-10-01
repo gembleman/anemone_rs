@@ -1,5 +1,6 @@
 use super::{
     detect_non_utf8_bom, open_utf8_translation_input, preflight_inputs, read_utf8_preview,
+    validate_and_count_reader,
 };
 use std::io::Read;
 use std::path::PathBuf;
@@ -182,4 +183,38 @@ fn preflight_inputs_stops_immediately_when_already_cancelled() {
     let cancel = AtomicBool::new(true);
     let error = preflight_inputs(&[path], &cancel).unwrap_err();
     assert_eq!(error, crate::file_trans::FileTranslationError::Cancelled);
+}
+
+#[test]
+fn preflight_preserves_split_utf8_characters_and_error_offsets() {
+    let cancel = AtomicBool::new(false);
+    let path = std::path::Path::new("split.txt");
+    for character in ["é", "가", "😀"] {
+        for split in 1..character.len() {
+            let mut prefix = vec![b'a'; 64 * 1024 - split];
+            let character_offset = prefix.len();
+            prefix.extend_from_slice(&character.as_bytes()[..split]);
+
+            let mut complete = prefix.clone();
+            complete.extend_from_slice(&character.as_bytes()[split..]);
+            complete.extend_from_slice(b"\n");
+            complete.extend_from_slice(character.repeat(64 * 1024).as_bytes());
+            assert_eq!(
+                validate_and_count_reader(complete.as_slice(), path, &cancel).unwrap(),
+                2
+            );
+
+            for suffix in [b"".as_slice(), b"\xFF"] {
+                let mut invalid = prefix.clone();
+                invalid.extend_from_slice(suffix);
+                let error =
+                    validate_and_count_reader(invalid.as_slice(), path, &cancel).unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("byte {character_offset}"))
+                );
+            }
+        }
+    }
 }

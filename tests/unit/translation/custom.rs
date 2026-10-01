@@ -30,11 +30,11 @@ fn substitutes_placeholders_only_in_json_string_values() {
 fn extracts_json_pointer_and_dot_paths_with_array_indexes() {
     let body = r#"{"data":{"translations":[{"text":"번역"}]}}"#;
     assert_eq!(
-        extract_translation(body, "/data/translations/0/text").unwrap(),
+        extract_translation(body.into(), "/data/translations/0/text").unwrap(),
         "번역"
     );
     assert_eq!(
-        extract_translation(body, "data.translations.0.text").unwrap(),
+        extract_translation(body.into(), "data.translations.0.text").unwrap(),
         "번역"
     );
 }
@@ -42,8 +42,48 @@ fn extracts_json_pointer_and_dot_paths_with_array_indexes() {
 #[test]
 fn empty_response_path_returns_plain_body() {
     assert_eq!(
-        extract_translation("plain result", "").unwrap(),
+        extract_translation("plain result".into(), "").unwrap(),
         "plain result"
+    );
+}
+
+#[test]
+fn preserves_sequential_substitution_and_literal_keys() {
+    let mut value = serde_json::json!({
+        "{text}": "{text}|{text}",
+        "literal": "한글 {unknown}",
+        "empty": "before{api_key}after"
+    });
+    substitute_json_strings(
+        &mut value,
+        &[
+            ("{text}", "{source}-{target}"),
+            ("{source}", "ja"),
+            ("{target}", "ko"),
+            ("{api_key}", ""),
+        ],
+    );
+    assert_eq!(value["{text}"], "ja-ko|ja-ko");
+    assert_eq!(value["literal"], "한글 {unknown}");
+    assert_eq!(value["empty"], "beforeafter");
+}
+
+#[test]
+fn response_paths_preserve_escaping_empty_segments_and_type_errors() {
+    let body = r#"{"a/b":{"~key":["","번역",42]}}"#;
+    for path in ["/a~1b/~0key/1", ".a/b..~key.1."] {
+        assert_eq!(extract_translation(body.into(), path).unwrap(), "번역");
+    }
+    assert_eq!(
+        extract_translation(body.into(), "/a~1b/~0key/0").unwrap(),
+        ""
+    );
+    for path in ["/a~1b/~0key/2", "a/b.~key.3", "a/b.~key.invalid"] {
+        assert!(extract_translation(body.into(), path).is_err());
+    }
+    assert_eq!(
+        extract_translation(r#""번역""#.into(), "...").unwrap(),
+        "번역"
     );
 }
 

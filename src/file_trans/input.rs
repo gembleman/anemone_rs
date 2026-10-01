@@ -120,8 +120,7 @@ pub fn validate_and_count_reader<R: Read>(
         match std::str::from_utf8(&pending) {
             Ok(_) => pending.clear(),
             Err(error) if error.error_len().is_none() => {
-                let tail = pending.split_off(error.valid_up_to());
-                pending = tail;
+                pending.drain(..error.valid_up_to());
             }
             Err(error) => {
                 let byte = total_body_bytes
