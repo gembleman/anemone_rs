@@ -552,7 +552,13 @@ fn clear_backlog_action_mutates_the_app_owned_store() {
     model.backlog.push(LogEntry::new("line".into()));
 
     assert!(model.update(AppAction::ClearBacklog).is_empty());
-    assert!(model.backlog.render(BacklogFilter::All, true).is_empty());
+    assert!(
+        model
+            .backlog
+            .render(BacklogFilter::All, true)
+            .next()
+            .is_none()
+    );
 }
 
 #[test]

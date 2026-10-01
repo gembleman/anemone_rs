@@ -42,8 +42,9 @@ pub(super) fn make_char_format(
     let mut face = [0u16; LF_FACESIZE];
     let mut mask = CFM_COLOR | CFM_BOLD | CFM_ITALIC | CFM_SIZE;
     if let Some(name) = face_name {
-        let units: Vec<u16> = name.encode_utf16().take(LF_FACESIZE - 1).collect();
-        face[..units.len()].copy_from_slice(&units);
+        for (slot, unit) in face[..LF_FACESIZE - 1].iter_mut().zip(name.encode_utf16()) {
+            *slot = unit;
+        }
         mask |= CFM_FACE;
     }
     let mut effects = 0;

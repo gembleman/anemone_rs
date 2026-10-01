@@ -132,7 +132,17 @@ impl BacklogDialog {
             }
         };
 
-        let store = self.store.clone();
+        let store = match self.store.try_snapshot() {
+            Ok(store) => store,
+            Err(_) => {
+                crate::dialogs::helpers::show_error_message(
+                    self.hwnd,
+                    "백로그 저장 오류",
+                    "백로그 저장에 필요한 메모리가 부족합니다.",
+                );
+                return;
+            }
+        };
         let result_slot = std::sync::Arc::clone(&self.save_result);
         let hwnd = self.hwnd as usize;
         let token = NEXT_SAVE_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

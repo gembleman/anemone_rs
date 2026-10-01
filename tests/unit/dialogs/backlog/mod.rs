@@ -13,7 +13,6 @@ fn deferred_entries_are_preserved_in_the_open_view_snapshot() {
     assert!(drain_pending_entries(&mut store));
     let rendered = store
         .render(BacklogFilter::All, true)
-        .into_iter()
         .map(|segment| segment.text)
         .collect::<String>();
 

@@ -216,52 +216,38 @@ pub(crate) fn append_entry(entry: LogEntry, model_evicted: bool) {
     if DialogHost::<BacklogDialog>::current_hwnd().is_none() {
         return;
     }
-    let entry_for_render = entry.clone();
+    let mut pending_entry = Some(entry);
     let applied = DialogHost::<BacklogDialog>::with_state_mut(|dialog| {
+        let Some(entry) = pending_entry.take() else {
+            return;
+        };
         let had_pending = drain_pending_entries(&mut dialog.store);
         let view_evicted = dialog.store.push(entry);
         let dirty = BACKLOG_VIEW_DIRTY.with(|dirty| dirty.replace(false));
-        if model_evicted || view_evicted || had_pending || dirty {
-            if !had_pending && !dirty {
-                let mut removed_chars = 0usize;
-                while dialog.rendered_lengths.len() > dialog.store.len() {
-                    if let Some(chars) = dialog.rendered_lengths.pop_front() {
-                        removed_chars = removed_chars.saturating_add(chars);
-                    }
-                }
-                dialog.remove_prefix_from_richedit(removed_chars);
-                let rendered = BacklogStore::render_entry(
-                    &entry_for_render,
-                    dialog.filter,
-                    dialog.add_linefeed,
-                );
-                let chars = rendered
-                    .iter()
-                    .map(|part| part.text.encode_utf16().count())
-                    .sum();
-                dialog.append_styled_texts_to_richedit(rendered);
-                dialog.rendered_lengths.push_back(chars);
-            } else {
-                dialog.refresh_richedit();
-                dialog.rendered_lengths = dialog
-                    .store
-                    .render_entry_lengths(dialog.filter, dialog.add_linefeed)
-                    .into_iter()
-                    .collect();
-            }
-        } else {
-            let rendered =
-                BacklogStore::render_entry(&entry_for_render, dialog.filter, dialog.add_linefeed);
-            let chars = rendered
-                .iter()
-                .map(|part| part.text.encode_utf16().count())
-                .sum();
-            dialog.append_styled_texts_to_richedit(rendered);
-            dialog.rendered_lengths.push_back(chars);
+        if had_pending || dirty {
+            dialog.refresh_richedit();
+            return;
         }
+        if model_evicted || view_evicted {
+            let mut removed_chars = 0usize;
+            while dialog.rendered_lengths.len() > dialog.store.len() {
+                if let Some(chars) = dialog.rendered_lengths.pop_front() {
+                    removed_chars = removed_chars.saturating_add(chars);
+                }
+            }
+            dialog.remove_prefix_from_richedit(removed_chars);
+        }
+        let Some(entry) = dialog.store.entry_from_back(0) else {
+            return;
+        };
+        let rendered = BacklogStore::render_entry(entry, dialog.filter, dialog.add_linefeed);
+        let chars = dialog.append_styled_texts_to_richedit(rendered);
+        dialog.rendered_lengths.push_back(chars);
     });
-    if applied.is_none() {
-        PENDING_BACKLOG_ENTRIES.with(|pending| pending.borrow_mut().push_back(entry_for_render));
+    if applied.is_none()
+        && let Some(entry) = pending_entry
+    {
+        PENDING_BACKLOG_ENTRIES.with(|pending| pending.borrow_mut().push_back(entry));
         BACKLOG_VIEW_DIRTY.with(|dirty| dirty.set(true));
     }
 }

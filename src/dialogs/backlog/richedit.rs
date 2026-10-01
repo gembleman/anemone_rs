@@ -44,10 +44,10 @@ pub(super) fn selection_after_prefix_removal(
 }
 
 impl BacklogDialog {
-    pub(super) fn append_styled_texts_to_richedit(
+    pub(super) fn append_styled_texts_to_richedit<'a>(
         &self,
-        segments: impl IntoIterator<Item = crate::app::backlog::StyledText>,
-    ) {
+        segments: impl IntoIterator<Item = crate::app::backlog::StyledText<'a>>,
+    ) -> usize {
         unsafe {
             let old_len = GetWindowTextLengthW(self.richedit).max(0) as usize;
             let view = self.capture_richedit_view(old_len);
@@ -58,19 +58,21 @@ impl BacklogDialog {
             const COLOR_ORIGINAL: u32 = 0x00000000;
             const COLOR_TRANSLATE: u32 = 0x00008000;
 
+            let mut chars = 0;
             for segment in segments {
                 let (color, bold) = match segment.kind {
                     TextKind::Name => (COLOR_NAME, true),
                     TextKind::Original => (COLOR_ORIGINAL, false),
                     TextKind::Translation => (COLOR_TRANSLATE, false),
                 };
-                self.append_styled_text(&segment.text, color, bold);
+                chars += self.append_styled_text(&segment.text, color, bold);
             }
 
             let new_len = GetWindowTextLengthW(self.richedit).max(0) as usize;
             self.restore_richedit_view(view, new_len);
             let _ = SendMessageW(self.richedit, EM_SETREDRAW, 1, 0);
             let _ = InvalidateRect(self.richedit, std::ptr::null(), 1);
+            chars
         }
     }
 
@@ -175,11 +177,11 @@ impl BacklogDialog {
         }
     }
 
-    unsafe fn append_styled_text(&self, text: &str, color: u32, bold: bool) {
+    unsafe fn append_styled_text(&self, text: &str, color: u32, bold: bool) -> usize {
         unsafe {
             let wide = to_wide(text);
             if wide.len() <= 1 {
-                return;
+                return 0;
             }
             let start = GetWindowTextLengthW(self.richedit).max(0) as usize;
             let _ = SendMessageW(self.richedit, EM_REPLACESEL, 0, wide.as_ptr() as isize);
@@ -199,6 +201,7 @@ impl BacklogDialog {
                 (&format as *const CharFormat2W).cast::<u8>() as isize,
             );
             let _ = SendMessageW(self.richedit, EM_SETSEL, end, end as isize);
+            wide.len() - 1
         }
     }
 
@@ -232,7 +235,6 @@ impl BacklogDialog {
         self.rendered_lengths = self
             .store
             .render_entry_lengths(self.filter, self.add_linefeed)
-            .into_iter()
             .collect();
     }
 
