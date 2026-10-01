@@ -270,6 +270,10 @@ fn input_line(text: &str) -> InputLine {
     }
 }
 
+fn translated_texts(results: &[Option<Arc<str>>]) -> Vec<Option<&str>> {
+    results.iter().map(Option::as_deref).collect()
+}
+
 #[test]
 fn eztrans_window_deduplicates_and_reuses_bounded_cache() {
     let translator = MockBatchTranslator::new(4);
@@ -277,15 +281,79 @@ fn eztrans_window_deduplicates_and_reuses_bounded_cache() {
     let mut cache = BoundedTranslationCache::new(100);
     let first = [input_line("同じ"), input_line("別"), input_line("同じ")];
     assert_eq!(
-        translate_eztrans_window(&first, &job, &translator, &mut cache).unwrap(),
-        ["번역:同じ", "번역:別", "번역:同じ"]
+        translated_texts(&translate_eztrans_window(&first, &job, &translator, &mut cache).unwrap()),
+        [Some("번역:同じ"), Some("번역:別"), Some("번역:同じ")]
     );
     let second = [input_line("同じ"), input_line("新規")];
     assert_eq!(
-        translate_eztrans_window(&second, &job, &translator, &mut cache).unwrap(),
-        ["번역:同じ", "번역:新規"]
+        translated_texts(
+            &translate_eztrans_window(&second, &job, &translator, &mut cache).unwrap()
+        ),
+        [Some("번역:同じ"), Some("번역:新規")]
     );
     assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn eztrans_window_shares_translations_across_lines_and_cached_windows() {
+    let translator = MockBatchTranslator::new(1);
+    let job = eztrans_job();
+    let mut cache = BoundedTranslationCache::new(2);
+    let first = translate_eztrans_window(
+        &[input_line("同じ"), input_line("同じ")],
+        &job,
+        &translator,
+        &mut cache,
+    )
+    .unwrap();
+    let second = translate_eztrans_window(
+        &[input_line("同じ"), input_line("別")],
+        &job,
+        &translator,
+        &mut cache,
+    )
+    .unwrap();
+
+    assert!(Arc::ptr_eq(
+        first[0].as_ref().unwrap(),
+        first[1].as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        first[0].as_ref().unwrap(),
+        second[0].as_ref().unwrap()
+    ));
+    drop(cache);
+    assert_eq!(
+        translated_texts(&first),
+        [Some("번역:同じ"), Some("번역:同じ")]
+    );
+    assert_eq!(
+        translated_texts(&second),
+        [Some("번역:同じ"), Some("번역:別")]
+    );
+    assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn eztrans_window_leaves_filtered_lines_for_the_writer() {
+    let translator = MockBatchTranslator::new(1);
+    let mut job = eztrans_job();
+    let mut cache = BoundedTranslationCache::new(2);
+    let lines = [
+        input_line(""),
+        input_line(" \t\u{3000}"),
+        input_line("原文"),
+    ];
+
+    let results = translate_eztrans_window(&lines, &job, &translator, &mut cache).unwrap();
+    assert_eq!(translated_texts(&results), [None, None, Some("번역:原文")]);
+    job.no_trans_linefeed = false;
+    let results = translate_eztrans_window(&lines, &job, &translator, &mut cache).unwrap();
+    assert_eq!(
+        translated_texts(&results),
+        [None, Some("번역: \t\u{3000}"), Some("번역:原文")]
+    );
+    assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -303,12 +371,18 @@ fn eztrans_window_applies_postprocess_dictionary_before_caching() {
     let mut cache = BoundedTranslationCache::new(10);
 
     assert_eq!(
-        translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache).unwrap(),
-        ["후처리:문장"]
+        translated_texts(
+            &translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache)
+                .unwrap()
+        ),
+        [Some("후처리:문장")]
     );
     assert_eq!(
-        translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache).unwrap(),
-        ["후처리:문장"]
+        translated_texts(
+            &translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache)
+                .unwrap()
+        ),
+        [Some("후처리:문장")]
     );
     assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 1);
 }

@@ -1,5 +1,6 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::translate::translate_lines;
@@ -122,20 +123,39 @@ fn translate_batch(
     lines: &[InputLine],
     job_data: &FileTranslationRequest,
     runtime: &mut FileRuntime<'_>,
-) -> Result<Vec<String>, FileTranslationError> {
+) -> Result<BatchTranslations, FileTranslationError> {
     if job_data.translation.engine().is_blocking() {
         let pool = runtime.eztrans_pool.ok_or_else(|| {
             FileTranslationError::backend("EzTrans 파일 번역 helper 풀이 준비되지 않았습니다")
         })?;
         translate_eztrans_window(lines, job_data, pool, &mut runtime.eztrans_cache)
+            .map(BatchTranslations::EzTrans)
     } else {
-        translate_lines(lines, job_data, runtime.translation)
+        translate_lines(lines, job_data, runtime.translation).map(BatchTranslations::Http)
+    }
+}
+
+enum BatchTranslations {
+    EzTrans(Vec<Option<Arc<str>>>),
+    Http(Vec<String>),
+}
+
+impl BatchTranslations {
+    fn iter(&self) -> impl Iterator<Item = Option<&str>> {
+        let (eztrans, http) = match self {
+            Self::EzTrans(lines) => (lines.as_slice(), &[][..]),
+            Self::Http(lines) => (&[][..], lines.as_slice()),
+        };
+        eztrans
+            .iter()
+            .map(|line| line.as_deref())
+            .chain(http.iter().map(|line| Some(line.as_str())))
     }
 }
 
 struct BatchWrite<'a> {
     lines: Vec<InputLine>,
-    translated_lines: Vec<String>,
+    translated_lines: BatchTranslations,
     has_more_after: bool,
     line_count: usize,
     job_data: &'a FileTranslationRequest,
@@ -152,13 +172,13 @@ fn write_batch(
     for (batch_index, (line, translated)) in batch
         .lines
         .into_iter()
-        .zip(batch.translated_lines)
+        .zip(batch.translated_lines.iter())
         .enumerate()
     {
         write_output(
             pending_output,
             &line.text,
-            &translated,
+            translated.unwrap_or(&line.text),
             batch.job_data.write_type,
             line.ending,
             batch_index + 1 < batch_len || batch.has_more_after,

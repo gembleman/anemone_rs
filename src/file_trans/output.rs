@@ -137,28 +137,16 @@ pub fn write_output<W: Write>(
         result.map_err(|error| FileTranslationError::output(error.to_string()))
     };
     let separator = ending.separator();
-    match write_type {
-        WriteType::TranslationOnly => {
-            write(writer.write_all(translated.as_bytes()))?;
-            write(writer.write_all(ending.bytes()))?;
-        }
-        WriteType::OriginalAndTrans => {
-            write(writer.write_all(original.as_bytes()))?;
-            write(writer.write_all(separator))?;
-            write(writer.write_all(translated.as_bytes()))?;
-            write(writer.write_all(ending.bytes()))?;
-        }
-        WriteType::OriginalTransNewline => {
-            write(writer.write_all(original.as_bytes()))?;
-            write(writer.write_all(separator))?;
-            write(writer.write_all(translated.as_bytes()))?;
-            if has_more {
-                write(writer.write_all(separator))?;
-                write(writer.write_all(separator))?;
-            } else {
-                write(writer.write_all(ending.bytes()))?;
-            }
-        }
+    if write_type != WriteType::TranslationOnly {
+        write(writer.write_all(original.as_bytes()))?;
+        write(writer.write_all(separator))?;
+    }
+    write(writer.write_all(translated.as_bytes()))?;
+    if write_type == WriteType::OriginalTransNewline && has_more {
+        write(writer.write_all(separator))?;
+        write(writer.write_all(separator))?;
+    } else {
+        write(writer.write_all(ending.bytes()))?;
     }
 
     Ok(())

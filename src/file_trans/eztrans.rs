@@ -24,8 +24,8 @@ impl BoundedTranslationCache {
         }
     }
 
-    fn get(&self, original: &str) -> Option<&str> {
-        self.entries.get(original).map(AsRef::as_ref)
+    fn get(&self, original: &str) -> Option<Arc<str>> {
+        self.entries.get(original).cloned()
     }
 
     fn insert(&mut self, original: Arc<str>, translated: Arc<str>) {
@@ -38,9 +38,9 @@ pub fn translate_eztrans_window(
     job_data: &FileTranslationRequest,
     translator: &dyn EzTransBatchTranslator,
     cache: &mut BoundedTranslationCache,
-) -> Result<Vec<String>, FileTranslationError> {
+) -> Result<Vec<Option<Arc<str>>>, FileTranslationError> {
     let mut results = vec![None; lines.len()];
-    let mut miss_by_text: HashMap<Arc<str>, usize> = HashMap::new();
+    let mut miss_by_text: HashMap<&str, usize> = HashMap::new();
     let mut misses = Vec::<Arc<str>>::new();
     let mut line_misses = vec![None; lines.len()];
 
@@ -49,7 +49,7 @@ pub fn translate_eztrans_window(
             continue;
         }
         if let Some(translated) = cache.get(&line.text) {
-            results[index] = Some(translated.to_string());
+            results[index] = Some(translated);
             continue;
         }
         if let Some(&miss_index) = miss_by_text.get(line.text.as_str()) {
@@ -58,13 +58,14 @@ pub fn translate_eztrans_window(
         }
         let original: Arc<str> = Arc::from(line.text.as_str());
         let miss_index = misses.len();
-        miss_by_text.insert(original.clone(), miss_index);
+        miss_by_text.insert(&line.text, miss_index);
         misses.push(original);
         line_misses[index] = Some(miss_index);
     }
+    drop(miss_by_text);
 
     if misses.is_empty() {
-        return Ok(fill_untranslated(results, lines));
+        return Ok(results);
     }
     let batches = partition_eztrans_batches(&misses, translator.process_count());
     let translated_batches = translator
@@ -74,6 +75,7 @@ pub fn translate_eztrans_window(
         .into_iter()
         .flatten()
         .map(|translated| job_data.translation.postprocess(translated))
+        .map(Arc::<str>::from)
         .collect::<Vec<_>>();
     if translated_misses.len() != misses.len() {
         return Err(FileTranslationError::backend(format!(
@@ -84,22 +86,14 @@ pub fn translate_eztrans_window(
     }
 
     for (original, translated) in misses.iter().cloned().zip(&translated_misses) {
-        cache.insert(original, Arc::from(translated.as_str()));
+        cache.insert(original, Arc::clone(translated));
     }
     for (index, miss_index) in line_misses.into_iter().enumerate() {
         if let Some(miss_index) = miss_index {
             results[index] = Some(translated_misses[miss_index].clone());
         }
     }
-    Ok(fill_untranslated(results, lines))
-}
-
-fn fill_untranslated(results: Vec<Option<String>>, lines: &[InputLine]) -> Vec<String> {
-    results
-        .into_iter()
-        .zip(lines)
-        .map(|(result, line)| result.unwrap_or_else(|| line.text.clone()))
-        .collect()
+    Ok(results)
 }
 
 pub fn partition_eztrans_batches(
@@ -133,12 +127,7 @@ pub fn partition_eztrans_batches(
                 || current_chars
                     .saturating_add(separator)
                     .saturating_add(chars)
-                    > target_chars
-                || current.len() >= EZTRANS_BATCH_MAX_LINES
-                || current_chars
-                    .saturating_add(separator)
-                    .saturating_add(chars)
-                    > EZTRANS_BATCH_MAX_CHARS);
+                    > target_chars);
         if exceeds_target {
             batches.push(std::mem::take(&mut current));
             current_chars = 0;

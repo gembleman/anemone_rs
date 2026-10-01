@@ -1,4 +1,7 @@
-use super::{BatchWrite, PendingOutput, collect_eztrans_window, collect_http_batch, write_batch};
+use super::{
+    BatchTranslations, BatchWrite, PendingOutput, collect_eztrans_window, collect_http_batch,
+    write_batch,
+};
 use crate::file_trans::input::{InputLine, LineEnding, read_input_line};
 use crate::file_trans::{
     FileTranslationError, FileTranslationProgress, FileTranslationRequest, WriteType,
@@ -118,7 +121,9 @@ fn batch_write<'a>(
 ) -> BatchWrite<'a> {
     BatchWrite {
         lines,
-        translated_lines: translated.into_iter().map(String::from).collect(),
+        translated_lines: BatchTranslations::Http(
+            translated.into_iter().map(String::from).collect(),
+        ),
         has_more_after,
         line_count,
         job_data,
@@ -206,4 +211,49 @@ fn write_batch_stops_immediately_on_cancellation_without_writing_remaining_lines
 
     assert_eq!(result, Err(FileTranslationError::Cancelled));
     assert_eq!(line_index, 1, "취소 전까지 처리한 줄만 반영되어야 합니다");
+}
+
+#[test]
+fn write_batch_preserves_original_lines_without_eztrans_results() {
+    for (write_type, expected) in [
+        (WriteType::TranslationOnly, "번역 😀\r\n \t\u{3000}\n"),
+        (
+            WriteType::OriginalAndTrans,
+            "原文\r\n번역 😀\r\n \t\u{3000}\n \t\u{3000}\n\n",
+        ),
+        (
+            WriteType::OriginalTransNewline,
+            "原文\r\n번역 😀\r\n\r\n \t\u{3000}\n \t\u{3000}\n\n\n",
+        ),
+    ] {
+        let dir = TestDirectory::new();
+        let output_path = dir.0.join("out.txt");
+        let mut pending = PendingOutput::create(&output_path).unwrap();
+        let mut job = job_data();
+        job.write_type = write_type;
+        let batch = BatchWrite {
+            lines: vec![
+                InputLine {
+                    text: "原文".into(),
+                    ending: LineEnding::CrLf,
+                },
+                input_line(" \t\u{3000}"),
+                InputLine {
+                    text: String::new(),
+                    ending: LineEnding::None,
+                },
+            ],
+            translated_lines: BatchTranslations::EzTrans(vec![
+                Some(Arc::from("번역 😀")),
+                None,
+                None,
+            ]),
+            has_more_after: false,
+            line_count: 3,
+            job_data: &job,
+        };
+        write_batch(&mut pending, batch, &mut 0, &mut 0, &|_| {}).unwrap();
+        pending.persist().unwrap();
+        assert_eq!(std::fs::read_to_string(output_path).unwrap(), expected);
+    }
 }

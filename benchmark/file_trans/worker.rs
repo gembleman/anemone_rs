@@ -81,6 +81,7 @@ fn large_fixture_streams_in_bounded_windows_and_translates_each_unique_line_once
     let mut first_line = true;
     let mut processed = 0usize;
     let mem_before = MemSnapshot::now();
+    let started = std::time::Instant::now();
     loop {
         let mut window = Vec::with_capacity(50_000);
         while window.len() < 50_000 {
@@ -95,12 +96,17 @@ fn large_fixture_streams_in_bounded_windows_and_translates_each_unique_line_once
         }
         let translated = translate_eztrans_window(&window, &job, &translator, &mut cache).unwrap();
         assert_eq!(translated.len(), window.len());
-        assert_eq!(translated[0], format!("번역:{}", window[0].text));
+        assert_eq!(
+            translated[0].as_deref(),
+            Some(format!("번역:{}", window[0].text).as_str())
+        );
         processed += translated.len();
     }
+    let elapsed = started.elapsed();
     MemSnapshot::now()
         .delta(mem_before)
         .report_per("window-200k (read+translate+cache)", 200_000);
+    eprintln!("[bench window-200k] elapsed={elapsed:?}");
 
     assert_eq!(processed, 200_000);
     assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 10_000);
