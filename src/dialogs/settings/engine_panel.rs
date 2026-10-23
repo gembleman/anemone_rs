@@ -3,6 +3,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+use crate::sync_util::lock_or_recover;
+
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled},
@@ -10,8 +12,8 @@ use windows_sys::Win32::{
 };
 
 use super::{SettingsDialog, TAB_TRANSLATION, ctrl_id};
-use crate::translation::{TranslationEngine, lang_utils};
-use crate::win32::to_wide;
+use crate::dialogs::helpers::{combobox_reset_languages, combobox_select_item};
+use crate::translation::TranslationEngine;
 
 pub(super) const WM_MYS_USAGE_RESULT: u32 = WM_APP + 0x33;
 
@@ -50,34 +52,21 @@ impl MysUsageWorker {
     }
 
     pub(super) fn request(&self, url: String, token: String) -> bool {
-        let sender = self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sender = lock_or_recover(&self.sender);
         sender
             .as_ref()
             .is_some_and(|tx| tx.send((url, token)).is_ok())
     }
 
     pub(super) fn drain_results(&self) -> Vec<UsageResult> {
-        let mut results = self
-            .results
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut results = lock_or_recover(&self.results);
         std::mem::take(&mut *results)
     }
 
     pub(super) fn shutdown(&self) {
         self.active.store(false, Ordering::Release);
-        *self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        let handle = self
-            .handle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        *lock_or_recover(&self.sender) = None;
+        let handle = lock_or_recover(&self.handle).take();
         if let Some(handle) = handle
             && handle.is_finished()
         {
@@ -96,10 +85,7 @@ impl MysUsageWorker {
             if !active.load(Ordering::Acquire) {
                 break;
             }
-            results
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(result);
+            lock_or_recover(&results).push(result);
             if unsafe { PostMessageW(hwnd_raw as HWND, WM_MYS_USAGE_RESULT, 0, 0) } == 0 {
                 tracing::warn!("MyS 사용량 결과 알림을 게시하지 못했습니다");
             }
@@ -275,11 +261,7 @@ impl SettingsDialog {
                 return;
             }
 
-            let _ = SendMessageW(src, CB_RESETCONTENT, 0, 0);
-            for &lang in engine.supported_source_languages() {
-                let w = to_wide(lang_utils::to_korean_name(lang));
-                let _ = SendMessageW(src, CB_ADDSTRING, 0, w.as_ptr() as isize);
-            }
+            combobox_reset_languages(src, engine.supported_source_languages());
             let src_sel = match self.draft.borrow().translation.source_lang_index(engine) {
                 Ok(index) => index,
                 Err(error) => {
@@ -287,7 +269,7 @@ impl SettingsDialog {
                     return;
                 }
             };
-            let _ = SendMessageW(src, CB_SETCURSEL, src_sel, 0);
+            combobox_select_item(src, src_sel);
 
             let source = engine
                 .supported_source_languages()
@@ -299,16 +281,12 @@ impl SettingsDialog {
             };
             let targets = engine.supported_targets_for(source);
 
-            let _ = SendMessageW(tgt, CB_RESETCONTENT, 0, 0);
-            for &lang in &targets {
-                let w = to_wide(lang_utils::to_korean_name(lang));
-                let _ = SendMessageW(tgt, CB_ADDSTRING, 0, w.as_ptr() as isize);
-            }
+            combobox_reset_languages(tgt, &targets);
             let configured_target = self.draft.borrow().translation.get_target_language().ok();
             let tgt_sel = configured_target
                 .and_then(|target| targets.iter().position(|&language| language == target))
                 .unwrap_or(0);
-            let _ = SendMessageW(tgt, CB_SETCURSEL, tgt_sel, 0);
+            combobox_select_item(tgt, tgt_sel);
         }
     }
 

@@ -2,6 +2,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::sync_util::lock_or_recover;
+
 use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -107,9 +109,7 @@ struct LogThread {
 
 pub fn flush_and_stop() {
     let threads = {
-        let mut slot = LOG_THREADS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = lock_or_recover(&LOG_THREADS);
         std::mem::take(&mut *slot)
     };
     for thread in &threads {
@@ -168,13 +168,10 @@ impl AsyncLogWriter {
                 let _ = writer.flush();
             })
             .expect("로그 스레드를 만들지 못했습니다");
-        LOG_THREADS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(LogThread {
-                sender: sender.clone(),
-                handle,
-            });
+        lock_or_recover(&LOG_THREADS).push(LogThread {
+            sender: sender.clone(),
+            handle,
+        });
         Self { sender }
     }
 }

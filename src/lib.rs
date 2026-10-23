@@ -31,6 +31,7 @@ mod logging;
 mod magnetic;
 mod menu;
 mod runtime;
+mod sync_util;
 #[cfg(feature = "benchmark")]
 pub mod translation;
 #[cfg(not(feature = "benchmark"))]

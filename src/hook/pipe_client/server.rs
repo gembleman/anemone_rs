@@ -23,6 +23,7 @@ use super::overlapped::{
     OverlappedOp, finish_io, finish_io_with_timeout, last_win_error, start_io,
 };
 use super::security::{PipeSecurity, pipe_name};
+use crate::sync_util::lock_or_recover;
 
 const CONNECT_TIMEOUT_MS: u32 = 15_000;
 
@@ -233,10 +234,7 @@ impl PipeServer {
         command: &[u8],
         timeout: Option<Duration>,
     ) -> Result<(), PipeError> {
-        let guard = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = lock_or_recover(&self.write_lock);
         let mut op = OverlappedOp::new().map_err(PipeError::Create)?;
         unsafe {
             let mut transferred = 0u32;

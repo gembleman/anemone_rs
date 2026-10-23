@@ -9,9 +9,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{
-    Foundation::{E_FAIL, HWND, LPARAM, WPARAM},
+    Foundation::{HWND, LPARAM, WPARAM},
     UI::Controls::EM_SETCUEBANNER,
     UI::Input::KeyboardAndMouse::EnableWindow,
     UI::WindowsAndMessaging::{
@@ -19,6 +18,7 @@ use windows_sys::Win32::{
     },
 };
 
+use super::helpers::get_dialog_control;
 use super::host::{DialogHost, DialogResult, HostedDialog};
 use crate::app::action::AppActionSender;
 use crate::hook::HookWorker;
@@ -30,18 +30,6 @@ use view::{
     set_control_text, set_log_text, stream_label, update_stream_indexed,
 };
 type Result<T> = windows_core::Result<T>;
-
-fn dlg_item(hwnd: HWND, id: i32) -> Result<HWND> {
-    let control = unsafe { GetDlgItem(hwnd, id) };
-    if control.is_null() {
-        Err(Error::new(
-            HRESULT(E_FAIL),
-            format!("후킹 대화상자 컨트롤 ID {id}를 찾을 수 없습니다"),
-        ))
-    } else {
-        Ok(control)
-    }
-}
 
 fn set_enabled(hwnd: HWND, enabled: bool) {
     unsafe {
@@ -193,7 +181,7 @@ impl HostedDialog for HookFindDialog {
     const RESOURCE_ID: u16 = ctrl_id::DIALOG;
 
     fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
-        let search_text = dlg_item(hwnd, ctrl_id::SEARCH_TEXT as i32)?;
+        let search_text = get_dialog_control(hwnd, ctrl_id::SEARCH_TEXT, "후킹 대화상자")?;
         let search_cue = crate::win32::to_wide("게임 화면에 보이는 문장(비우면 자동 탐색)");
         unsafe {
             let _ = SendMessageW(
@@ -207,16 +195,24 @@ impl HostedDialog for HookFindDialog {
         let saved = SAVED_VIEW.with(|slot| slot.borrow_mut().take().unwrap_or_default());
         let mut dialog = Self {
             hwnd,
-            targets_list: dlg_item(hwnd, ctrl_id::TARGETS as i32)?,
-            refresh_btn: dlg_item(hwnd, ctrl_id::BTN_REFRESH as i32)?,
-            connect_btn: dlg_item(hwnd, ctrl_id::BTN_CONNECT as i32)?,
-            status: dlg_item(hwnd, ctrl_id::STATUS as i32)?,
-            detach_btn: dlg_item(hwnd, ctrl_id::BTN_DETACH as i32)?,
-            streams_list: dlg_item(hwnd, ctrl_id::STREAMS as i32)?,
-            preview: dlg_item(hwnd, ctrl_id::PREVIEW as i32)?,
-            stream_select_btn: dlg_item(hwnd, ctrl_id::BTN_STREAM_SELECT as i32)?,
-            candidates_list: dlg_item(hwnd, ctrl_id::CANDIDATES as i32)?,
-            candidate_install_btn: dlg_item(hwnd, ctrl_id::BTN_CANDIDATE_INSTALL as i32)?,
+            targets_list: get_dialog_control(hwnd, ctrl_id::TARGETS, "후킹 대화상자")?,
+            refresh_btn: get_dialog_control(hwnd, ctrl_id::BTN_REFRESH, "후킹 대화상자")?,
+            connect_btn: get_dialog_control(hwnd, ctrl_id::BTN_CONNECT, "후킹 대화상자")?,
+            status: get_dialog_control(hwnd, ctrl_id::STATUS, "후킹 대화상자")?,
+            detach_btn: get_dialog_control(hwnd, ctrl_id::BTN_DETACH, "후킹 대화상자")?,
+            streams_list: get_dialog_control(hwnd, ctrl_id::STREAMS, "후킹 대화상자")?,
+            preview: get_dialog_control(hwnd, ctrl_id::PREVIEW, "후킹 대화상자")?,
+            stream_select_btn: get_dialog_control(
+                hwnd,
+                ctrl_id::BTN_STREAM_SELECT,
+                "후킹 대화상자",
+            )?,
+            candidates_list: get_dialog_control(hwnd, ctrl_id::CANDIDATES, "후킹 대화상자")?,
+            candidate_install_btn: get_dialog_control(
+                hwnd,
+                ctrl_id::BTN_CANDIDATE_INSTALL,
+                "후킹 대화상자",
+            )?,
             streams: saved.streams,
             stream_indices: saved.stream_indices,
             candidates: saved.candidates,

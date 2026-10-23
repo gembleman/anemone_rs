@@ -4,6 +4,7 @@ mod fingerprint;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::config::{EzTransPostprocessEntry, TranslationConfig};
+use crate::sync_util::lock_or_recover;
 use crate::translation::custom::CustomApiCallParams;
 use crate::translation::llm::LlmCallParams;
 use crate::translation::mys_translater::MysTranslaterCallParams;
@@ -201,9 +202,7 @@ impl PreparedJob {
     ) -> Result<Arc<PreparedJob>, TranslationConfigError> {
         let config_ptr = std::ptr::from_ref(config) as usize;
         let stamp = fingerprint::config_stamp(config)?;
-        let mut cache = PREPARED_JOB_CACHE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut cache = lock_or_recover(&PREPARED_JOB_CACHE);
         if let Some((_, job)) = cache
             .iter()
             .find(|(key, _)| key.config_ptr == config_ptr && key.stamp == stamp)

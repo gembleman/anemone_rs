@@ -2,6 +2,8 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
+use crate::sync_util::lock_or_recover;
+
 use crate::config::Config;
 
 pub(super) struct ConfigSaveWorker {
@@ -24,24 +26,13 @@ impl ConfigSaveWorker {
     }
 
     pub(super) fn request(&self, config: Config) -> bool {
-        let sender = self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sender = lock_or_recover(&self.sender);
         sender.as_ref().is_some_and(|tx| tx.send(config).is_ok())
     }
 
     pub(super) fn shutdown(&self) {
-        *self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        if let Some(handle) = self
-            .handle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+        *lock_or_recover(&self.sender) = None;
+        if let Some(handle) = lock_or_recover(&self.handle).take() {
             let _ = handle.join();
         }
     }

@@ -1,11 +1,12 @@
 use std::thread;
-use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{Foundation::*, UI::Controls::*, UI::WindowsAndMessaging::*};
 
 use super::{BacklogDialog, NEXT_SAVE_TOKEN, Result, SaveResult, WM_BACKLOG_SAVE_RESULT, ctrl_id};
 use crate::app::backlog::{BacklogFilter, MAX_BACKLOG_ENTRIES, MAX_BACKLOG_TEXT_BYTES};
 use crate::dialogs::file_dialog::{FileFilter, save_file};
 use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
+use crate::dialogs::helpers::get_dialog_control;
+use crate::sync_util::lock_or_recover;
 use crate::win32::to_wide;
 
 const EM_EXLIMITTEXT: u32 = 0x0435;
@@ -13,20 +14,10 @@ const EM_SETBKGNDCOLOR: u32 = 0x0443;
 
 impl BacklogDialog {
     pub(super) fn initialize_controls(&mut self) -> Result<()> {
-        let get_control = |id| {
-            let control = unsafe { GetDlgItem(self.hwnd, id) };
-            if control.is_null() {
-                Err(Error::new(
-                    HRESULT(E_FAIL),
-                    format!("백로그 컨트롤 ID {id}를 찾을 수 없습니다"),
-                ))
-            } else {
-                Ok(control)
-            }
-        };
-        self.richedit = get_control(ctrl_id::RICHEDIT as i32)?;
-        self.group_filter = get_control(ctrl_id::GROUP_FILTER as i32)?;
-        self.group_action = get_control(ctrl_id::GROUP_ACTION as i32)?;
+        let get_control = |id| get_dialog_control(self.hwnd, id, "백로그");
+        self.richedit = get_control(ctrl_id::RICHEDIT)?;
+        self.group_filter = get_control(ctrl_id::GROUP_FILTER)?;
+        self.group_action = get_control(ctrl_id::GROUP_ACTION)?;
         for id in [
             ctrl_id::CHK_LINEFEED,
             ctrl_id::RADIO_ORIGINAL,
@@ -36,7 +27,7 @@ impl BacklogDialog {
             ctrl_id::BTN_SAVE,
             ctrl_id::BTN_FONT,
         ] {
-            get_control(id as i32)?;
+            get_control(id)?;
         }
         unsafe {
             let _ = CheckDlgButton(self.hwnd, ctrl_id::RADIO_ALL as i32, BST_CHECKED);
@@ -152,10 +143,7 @@ impl BacklogDialog {
             .name("anemone-backlog-save".into())
             .spawn(move || {
                 let result = store.export_utf8(&path);
-                *result_slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(SaveResult { result });
+                *lock_or_recover(&result_slot) = Some(SaveResult { result });
                 if unsafe { PostMessageW(hwnd as HWND, WM_BACKLOG_SAVE_RESULT, token as usize, 0) }
                     == 0
                 {

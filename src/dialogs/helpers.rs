@@ -1,8 +1,9 @@
+use crate::translation::{Language, lang_utils};
 use crate::win32::to_wide;
 use std::collections::VecDeque;
 use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{E_FAIL, HWND, POINT, RECT},
     Graphics::Gdi::UpdateWindow,
     UI::Controls::{TCHITTESTINFO, TCM_HITTEST},
     UI::HiDpi::AdjustWindowRectExForDpi,
@@ -183,6 +184,18 @@ pub unsafe fn show_dialog_window(hwnd: HWND) {
 fn failed() -> Error {
     Error::new(HRESULT(0x80004005u32 as i32), "Win32 operation failed")
 }
+pub(crate) fn get_dialog_control(hwnd: HWND, id: u16, dialog: &str) -> Result<HWND> {
+    let control = unsafe { GetDlgItem(hwnd, id as i32) };
+    if control.is_null() {
+        Err(Error::new(
+            HRESULT(E_FAIL),
+            format!("{dialog} 컨트롤 ID {id}를 찾을 수 없습니다"),
+        ))
+    } else {
+        Ok(control)
+    }
+}
+
 pub fn set_window_text(hwnd: HWND, text: &str) -> Result<()> {
     let w = to_wide(text);
     if unsafe { SetWindowTextW(hwnd, w.as_ptr()) } == 0 {
@@ -207,6 +220,31 @@ pub fn set_dlg_item_text(hwnd: HWND, ctrl_id: u16, text: &str) {
 }
 pub fn get_dlg_item_text(hwnd: HWND, ctrl_id: u16) -> String {
     get_window_text(unsafe { GetDlgItem(hwnd, ctrl_id as i32) })
+}
+pub(crate) fn combobox_add_item(hwnd: HWND, text: &str) {
+    let wide = to_wide(text);
+    unsafe {
+        let _ = SendMessageW(hwnd, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    }
+}
+pub(crate) fn combobox_reset_items<'a>(hwnd: HWND, items: impl IntoIterator<Item = &'a str>) {
+    unsafe {
+        let _ = SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
+    }
+    for item in items {
+        combobox_add_item(hwnd, item);
+    }
+}
+pub(crate) fn combobox_select_item(hwnd: HWND, selected: usize) {
+    unsafe {
+        let _ = SendMessageW(hwnd, CB_SETCURSEL, selected, 0);
+    }
+}
+pub(crate) fn combobox_reset_languages(hwnd: HWND, languages: &[Language]) {
+    combobox_reset_items(
+        hwnd,
+        languages.iter().copied().map(lang_utils::to_korean_name),
+    );
 }
 pub fn listbox_add_item(hwnd: HWND, text: &str) {
     let w = to_wide(text);

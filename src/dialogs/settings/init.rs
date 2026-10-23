@@ -1,4 +1,5 @@
 use super::*;
+use crate::dialogs::helpers::{combobox_add_item, combobox_reset_items, combobox_select_item};
 use windows_core::{Error, HRESULT};
 
 const TAB_DRAG_SUBCLASS_ID: usize = 2;
@@ -281,14 +282,9 @@ impl SettingsDialog {
     pub(super) fn initialize_combo(&self, id: u16, items: &[&str], selected: usize) -> Result<()> {
         let combo = self.control(id)?;
         for item in items {
-            let wide = to_wide(item);
-            unsafe {
-                let _ = SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
-            }
+            combobox_add_item(combo, item);
         }
-        unsafe {
-            let _ = SendMessageW(combo, CB_SETCURSEL, selected, 0);
-        }
+        combobox_select_item(combo, selected);
         Ok(())
     }
 
@@ -298,15 +294,7 @@ impl SettingsDialog {
         configured_model: &str,
     ) -> Result<()> {
         let combo = self.control(ctrl_id::LLM_MODEL_EDIT)?;
-        unsafe {
-            let _ = SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        }
-        for model in provider.model_presets() {
-            let wide = to_wide(model);
-            unsafe {
-                let _ = SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
-            }
-        }
+        combobox_reset_items(combo, provider.model_presets().iter().copied());
         self.set_text(
             ctrl_id::LLM_MODEL_EDIT,
             provider.model_or_default(configured_model),
@@ -368,10 +356,7 @@ impl SettingsDialog {
     }
 
     fn set_combo_selection(&self, id: u16, selected: usize) -> Result<()> {
-        let combo = self.control(id)?;
-        unsafe {
-            let _ = SendMessageW(combo, CB_SETCURSEL, selected, 0);
-        }
+        combobox_select_item(self.control(id)?, selected);
         Ok(())
     }
 

@@ -3,6 +3,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
+use crate::sync_util::lock_or_recover;
+
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -54,32 +56,20 @@ impl EzTransPathWorker {
     }
 
     fn request(&self, request: PathRequest) -> bool {
-        self.sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_or_recover(&self.sender)
             .as_ref()
             .is_some_and(|tx| tx.send(request).is_ok())
     }
 
     fn drain_results(&self) -> Vec<PathResult> {
-        let mut results = self
-            .results
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut results = lock_or_recover(&self.results);
         std::mem::take(&mut *results)
     }
 
     pub(super) fn shutdown(&self) {
         self.active.store(false, Ordering::Release);
-        *self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        if let Some(handle) = self
-            .handle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+        *lock_or_recover(&self.sender) = None;
+        if let Some(handle) = lock_or_recover(&self.handle).take()
             && handle.is_finished()
         {
             let _ = handle.join();
@@ -97,10 +87,7 @@ impl EzTransPathWorker {
             if !active.load(Ordering::Acquire) {
                 break;
             }
-            results
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(result);
+            lock_or_recover(&results).push(result);
             if unsafe { PostMessageW(hwnd_raw as HWND, WM_EZTRANS_PATH_RESULT, 0, 0) } == 0 {
                 tracing::warn!("EzTrans 경로 검사 결과 알림 실패");
             }

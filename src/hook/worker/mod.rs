@@ -15,6 +15,7 @@ use lunahook_rs::protocol::SearchParam;
 use super::Arch;
 use super::pipe_client::{self, FoundHook, PipeServer};
 use super::text_bridge::HookText;
+use crate::sync_util::lock_or_recover;
 
 pub enum HookRequest {
     Attach {
@@ -78,9 +79,7 @@ impl EventQueue {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<HookEvent>> {
-        self.queue
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_or_recover(&self.queue)
     }
 }
 
@@ -106,9 +105,7 @@ impl SessionShared {
     }
 
     pub(super) fn server_slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<PipeServer>>> {
-        self.server
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_or_recover(&self.server)
     }
 }
 
@@ -145,10 +142,7 @@ impl HookWorker {
     }
 
     pub fn request(&self, request: HookRequest) -> Result<(), ()> {
-        let sender = self
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sender = lock_or_recover(&self.sender);
         match sender.as_ref() {
             Some(tx) => tx.send(request).map_err(|_| ()),
             None => Err(()),
@@ -196,17 +190,10 @@ impl HookWorker {
 
     pub fn shutdown(&self) {
         {
-            let mut sender = self
-                .sender
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut sender = lock_or_recover(&self.sender);
             *sender = None;
         }
-        let handle = self
-            .handle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let handle = lock_or_recover(&self.handle).take();
         if let Some(handle) = handle {
             let start = std::time::Instant::now();
             const MAX_WAIT: Duration = Duration::from_millis(2000);

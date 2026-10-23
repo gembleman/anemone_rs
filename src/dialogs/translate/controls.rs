@@ -8,9 +8,11 @@ use windows_sys::Win32::{
 };
 
 use super::{AUTO_TRANSLATE_TIMER, Result, TranslateDialog, ctrl_id, subclass_id};
-use crate::dialogs::helpers::set_window_text;
+use crate::dialogs::helpers::{
+    combobox_add_item, combobox_select_item, get_dialog_control, set_window_text,
+};
 use crate::dialogs::translation_route::{
-    CUSTOM_INDEX, ENGINES, engine_from_index, index_from_engine,
+    CUSTOM_INDEX, ENGINES, engine_from_index, index_from_engine, populate_engine_combo,
 };
 use crate::translation::manual::ManualOutputFormat;
 use crate::translation::{LlmProvider, TranslationEngine};
@@ -29,22 +31,14 @@ impl TranslateDialog {
     pub(super) fn initialize_controls(&mut self) -> Result<()> {
         self.bind_controls()?;
         self.configure_edit_controls();
-        self.populate_engine_combo();
+        populate_engine_combo(self.engine_combo, &self.config.translation);
         self.populate_llm_provider_combo();
         let settings = self.resolve_initial_settings()?;
         self.apply_initial_settings(&settings)
     }
 
     fn get_control(&self, id: u16) -> Result<HWND> {
-        let control = unsafe { GetDlgItem(self.hwnd, id as i32) };
-        if control.is_null() {
-            Err(Error::new(
-                HRESULT(E_FAIL),
-                format!("번역 컨트롤 ID {id}를 찾을 수 없습니다"),
-            ))
-        } else {
-            Ok(control)
-        }
+        get_dialog_control(self.hwnd, id, "번역")
     }
 
     fn bind_controls(&mut self) -> Result<()> {
@@ -99,26 +93,9 @@ impl TranslateDialog {
         }
     }
 
-    fn populate_engine_combo(&self) {
-        for engine in &ENGINES[..CUSTOM_INDEX] {
-            self.add_combobox_item(self.engine_combo, engine.display_name());
-        }
-        let config = &self.config;
-        if config.translation.custom_apis.is_empty() {
-            self.add_combobox_item(self.engine_combo, &config.translation.custom.name);
-        } else {
-            for api in &config.translation.custom_apis {
-                self.add_combobox_item(self.engine_combo, &api.name);
-            }
-        }
-        unsafe {
-            let _ = SendMessageW(self.engine_combo, CB_SETDROPPEDWIDTH, 220, 0);
-        }
-    }
-
     fn populate_llm_provider_combo(&self) {
         for provider in LlmProvider::ALL {
-            self.add_combobox_item(self.llm_provider_combo, provider.display_name());
+            combobox_add_item(self.llm_provider_combo, provider.display_name());
         }
     }
 
@@ -185,9 +162,7 @@ impl TranslateDialog {
             .ok_or_else(|| Error::new(HRESULT(E_INVALIDARG), "잘못된 LLM 제공자 설정"))?;
         self.populate_llm_model_combo(provider, &settings.model);
 
-        unsafe {
-            let _ = SendMessageW(self.engine_combo, CB_SETCURSEL, settings.engine_index, 0);
-        }
+        combobox_select_item(self.engine_combo, settings.engine_index);
         self.populate_language_combos(settings.engine);
         let selected_source = settings
             .engine
@@ -195,28 +170,11 @@ impl TranslateDialog {
             .get(settings.source_index)
             .copied()
             .ok_or_else(|| Error::new(HRESULT(E_INVALIDARG), "잘못된 소스 언어 설정"))?;
-        unsafe {
-            let _ = SendMessageW(
-                self.source_lang_combo,
-                CB_SETCURSEL,
-                settings.source_index,
-                0,
-            );
-            self.populate_target_combo(settings.engine, selected_source);
-            let _ = SendMessageW(
-                self.target_lang_combo,
-                CB_SETCURSEL,
-                settings.target_index,
-                0,
-            );
-            let _ = SendMessageW(
-                self.llm_provider_combo,
-                CB_SETCURSEL,
-                settings.provider_index,
-                0,
-            );
-            let _ = set_window_text(self.llm_api_key_edit, &settings.api_key);
-        }
+        combobox_select_item(self.source_lang_combo, settings.source_index);
+        self.populate_target_combo(settings.engine, selected_source);
+        combobox_select_item(self.target_lang_combo, settings.target_index);
+        combobox_select_item(self.llm_provider_combo, settings.provider_index);
+        let _ = set_window_text(self.llm_api_key_edit, &settings.api_key);
         self.update_llm_group_visibility(settings.engine);
         Ok(())
     }

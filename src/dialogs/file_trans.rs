@@ -12,9 +12,13 @@ use windows_sys::Win32::{
 use super::file_dialog::{FileFilter, open_files_multi, save_file};
 use super::file_trans_preview::{PreviewWorker, WM_FILE_TRANS_PREVIEW};
 use super::file_trans_progress::FileTransProgressDialog;
-use super::helpers::set_window_text;
+use super::helpers::{
+    combobox_reset_languages, combobox_select_item, get_dialog_control, set_window_text,
+};
 use super::host::{DialogHost, DialogResult, HostedDialog};
-use super::translation_route::{CUSTOM_INDEX, ENGINES, engine_from_index, index_from_engine};
+use super::translation_route::{
+    CUSTOM_INDEX, ENGINES, engine_from_index, index_from_engine, populate_engine_combo,
+};
 use crate::app::action::AppActionSender;
 use crate::config::Config;
 use crate::file_trans::{
@@ -184,26 +188,16 @@ impl FileTransDialog {
     }
 
     fn initialize_controls(&mut self) -> Result<()> {
-        let get_control = |id| {
-            let control = unsafe { GetDlgItem(self.hwnd, id) };
-            if control.is_null() {
-                Err(Error::new(
-                    HRESULT(E_FAIL),
-                    format!("파일 번역 컨트롤 ID {id}를 찾을 수 없습니다"),
-                ))
-            } else {
-                Ok(control)
-            }
-        };
+        let get_control = |id| get_dialog_control(self.hwnd, id, "파일 번역");
 
-        self.load_edit = get_control(ctrl_id::LOAD_EDIT as i32)?;
-        self.save_edit = get_control(ctrl_id::SAVE_EDIT as i32)?;
-        self.save_browser_btn = get_control(ctrl_id::SAVE_BROWSER as i32)?;
-        self.preview_edit = get_control(ctrl_id::PREVIEW_EDIT as i32)?;
-        self.engine_label = get_control(ctrl_id::ENGINE_LABEL as i32)?;
-        self.engine_combo = get_control(ctrl_id::ENGINE_COMBO as i32)?;
-        self.source_lang_combo = get_control(ctrl_id::SOURCE_LANG_COMBO as i32)?;
-        self.target_lang_combo = get_control(ctrl_id::TARGET_LANG_COMBO as i32)?;
+        self.load_edit = get_control(ctrl_id::LOAD_EDIT)?;
+        self.save_edit = get_control(ctrl_id::SAVE_EDIT)?;
+        self.save_browser_btn = get_control(ctrl_id::SAVE_BROWSER)?;
+        self.preview_edit = get_control(ctrl_id::PREVIEW_EDIT)?;
+        self.engine_label = get_control(ctrl_id::ENGINE_LABEL)?;
+        self.engine_combo = get_control(ctrl_id::ENGINE_COMBO)?;
+        self.source_lang_combo = get_control(ctrl_id::SOURCE_LANG_COMBO)?;
+        self.target_lang_combo = get_control(ctrl_id::TARGET_LANG_COMBO)?;
         for id in [
             ctrl_id::LOAD_BROWSER,
             ctrl_id::OUTPUT_1,
@@ -213,14 +207,14 @@ impl FileTransDialog {
             ctrl_id::BTN_TRANSLATE,
             ctrl_id::BTN_CLOSE,
         ] {
-            get_control(id as i32)?;
+            get_control(id)?;
         }
 
         unsafe {
             let _ = EnableWindow(self.save_browser_btn, 0);
             let _ = CheckDlgButton(self.hwnd, ctrl_id::OUTPUT_1 as i32, BST_CHECKED);
         }
-        self.populate_engine_combo();
+        populate_engine_combo(self.engine_combo, &self.config.translation);
         self.initialize_translation_combos()?;
         self.update_engine_label();
         Ok(())
@@ -241,29 +235,6 @@ impl FileTransDialog {
                 self.handle_translation_combo_change(cmd)
             }
             _ => {}
-        }
-    }
-
-    fn add_combo_item(&self, combo: HWND, text: &str) {
-        let wide = crate::win32::to_wide(text);
-        unsafe {
-            let _ = SendMessageW(combo, CB_ADDSTRING, 0, wide.as_ptr() as isize);
-        }
-    }
-
-    fn populate_engine_combo(&self) {
-        for engine in &ENGINES[..CUSTOM_INDEX] {
-            self.add_combo_item(self.engine_combo, engine.display_name());
-        }
-        if self.config.translation.custom_apis.is_empty() {
-            self.add_combo_item(self.engine_combo, &self.config.translation.custom.name);
-        } else {
-            for api in &self.config.translation.custom_apis {
-                self.add_combo_item(self.engine_combo, &api.name);
-            }
-        }
-        unsafe {
-            let _ = SendMessageW(self.engine_combo, CB_SETDROPPEDWIDTH, 220, 0);
         }
     }
 
@@ -311,17 +282,11 @@ impl FileTransDialog {
             .position(|&language| language == target)
             .unwrap_or(0);
 
-        unsafe {
-            let _ = SendMessageW(self.engine_combo, CB_SETCURSEL, engine_index, 0);
-        }
+        combobox_select_item(self.engine_combo, engine_index);
         self.populate_language_combos(engine);
-        unsafe {
-            let _ = SendMessageW(self.source_lang_combo, CB_SETCURSEL, source_index, 0);
-        }
+        combobox_select_item(self.source_lang_combo, source_index);
         self.populate_target_combo(engine, source);
-        unsafe {
-            let _ = SendMessageW(self.target_lang_combo, CB_SETCURSEL, target_index, 0);
-        }
+        combobox_select_item(self.target_lang_combo, target_index);
         let target = engine.supported_targets_for(source)[target_index];
         self.config.translation.set_engine(engine);
         self.config.translation.set_source_language(source);
@@ -330,16 +295,8 @@ impl FileTransDialog {
     }
 
     fn populate_language_combos(&self, engine: TranslationEngine) {
-        unsafe {
-            let _ = SendMessageW(self.source_lang_combo, CB_RESETCONTENT, 0, 0);
-            for &language in engine.supported_source_languages() {
-                self.add_combo_item(
-                    self.source_lang_combo,
-                    crate::translation::lang_utils::to_korean_name(language),
-                );
-            }
-            let _ = SendMessageW(self.source_lang_combo, CB_SETCURSEL, 0, 0);
-        }
+        combobox_reset_languages(self.source_lang_combo, engine.supported_source_languages());
+        combobox_select_item(self.source_lang_combo, 0);
         let source = engine.supported_source_languages()[0];
         self.populate_target_combo(engine, source);
     }
@@ -349,16 +306,11 @@ impl FileTransDialog {
         engine: TranslationEngine,
         source: crate::translation::Language,
     ) {
-        unsafe {
-            let _ = SendMessageW(self.target_lang_combo, CB_RESETCONTENT, 0, 0);
-            for language in engine.supported_targets_for(source) {
-                self.add_combo_item(
-                    self.target_lang_combo,
-                    crate::translation::lang_utils::to_korean_name(language),
-                );
-            }
-            let _ = SendMessageW(self.target_lang_combo, CB_SETCURSEL, 0, 0);
-        }
+        combobox_reset_languages(
+            self.target_lang_combo,
+            &engine.supported_targets_for(source),
+        );
+        combobox_select_item(self.target_lang_combo, 0);
     }
 
     fn handle_translation_combo_change(&mut self, cmd: u16) {

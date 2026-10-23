@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::pipeline::{FilePipelineServices, run_with_services};
 use super::{FileTranslationError, FileTranslationProgress, FileTranslationRequest};
+use crate::sync_util::lock_or_recover;
 use crate::translation::EzTransProcessPoolRegistry;
 
 #[derive(Clone)]
@@ -102,14 +103,6 @@ struct WorkerEntry {
     handle: JoinHandle<()>,
 }
 
-fn lock_workers(
-    workers: &Mutex<HashMap<u64, WorkerEntry>>,
-) -> std::sync::MutexGuard<'_, HashMap<u64, WorkerEntry>> {
-    workers
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShutdownReport {
     pub joined: usize,
@@ -151,7 +144,7 @@ impl FileTranslationSupervisor {
         mut job: FileTranslationRequest,
     ) -> Result<FileTranslationTask, FileTranslationError> {
         self.reap_finished();
-        let mut workers = lock_workers(&self.workers);
+        let mut workers = lock_or_recover(&self.workers);
         if !self.accepting.load(Ordering::Acquire) {
             return Err(FileTranslationError::Runtime(
                 "파일 번역 서비스가 종료 중입니다".into(),
@@ -193,7 +186,7 @@ impl FileTranslationSupervisor {
 
         loop {
             let finished = {
-                let mut workers = lock_workers(&self.workers);
+                let mut workers = lock_or_recover(&self.workers);
                 for entry in workers.values() {
                     entry.cancel.cancel();
                 }
@@ -210,12 +203,12 @@ impl FileTranslationSupervisor {
                 report.joined += 1;
             }
 
-            let remaining = lock_workers(&self.workers).len();
+            let remaining = lock_or_recover(&self.workers).len();
             if remaining == 0 {
                 return report;
             }
             if Instant::now() >= deadline {
-                let mut workers = lock_workers(&self.workers);
+                let mut workers = lock_or_recover(&self.workers);
                 report.detached += workers.len();
                 workers.clear();
                 return report;
@@ -226,7 +219,7 @@ impl FileTranslationSupervisor {
 
     fn reap_finished(&self) -> usize {
         let finished = {
-            let mut workers = lock_workers(&self.workers);
+            let mut workers = lock_or_recover(&self.workers);
             let ids = workers
                 .iter()
                 .filter_map(|(&id, entry)| entry.handle.is_finished().then_some(id))
@@ -238,7 +231,7 @@ impl FileTranslationSupervisor {
         for entry in finished {
             let _ = entry.handle.join();
         }
-        lock_workers(&self.workers).len()
+        lock_or_recover(&self.workers).len()
     }
 }
 

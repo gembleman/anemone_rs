@@ -2,22 +2,15 @@ mod dispatch;
 mod state;
 mod translate;
 
-use std::sync::{Mutex, MutexGuard};
-
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use super::PreparedJob;
+pub(super) use crate::sync_util::lock_or_recover;
 pub(crate) use state::{CompletionNotifier, TargetId};
 
 pub(crate) use dispatch::TranslationDispatch;
-
-pub(super) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum TranslationRequestError {

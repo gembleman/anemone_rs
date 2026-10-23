@@ -13,6 +13,7 @@ use windows_sys::Win32::{
 
 use super::host::{DialogHost, DialogResult, HostedDialog};
 use crate::app::action::AppActionSender;
+use crate::sync_util::lock_or_recover;
 type Result<T> = windows_core::Result<T>;
 
 mod actions;
@@ -191,11 +192,7 @@ impl BacklogDialog {
     }
 
     fn handle_save_result(&mut self) {
-        let result = self
-            .save_result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let result = lock_or_recover(&self.save_result).take();
         let Some(result) = result else { return };
         if let Some(worker) = self.save_worker.take() {
             let _ = worker.join();

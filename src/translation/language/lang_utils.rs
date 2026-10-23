@@ -28,80 +28,40 @@ pub fn from_code(code: &str) -> Option<Language> {
 }
 
 pub fn to_code(lang: Language) -> &'static str {
-    match lang {
-        Language::Jpn => "ja",
-        Language::Kor => "ko",
-        Language::Eng => "en",
-        Language::ZhoHans => "zh-CN",
-        Language::ZhoHant => "zh-TW",
-        Language::Spa => "es",
-        Language::Fra => "fr",
-        Language::Deu => "de",
-        Language::Ita => "it",
-        Language::Por => "pt",
-        Language::Rus => "ru",
-        Language::Ara => "ar",
-        Language::Hin => "hi",
-        Language::Tha => "th",
-        Language::Vie => "vi",
-        Language::Ind => "id",
-        Language::Msa => "ms",
-        Language::Nld => "nl",
-        Language::Pol => "pl",
-        Language::Tur => "tr",
-        Language::Ukr => "uk",
-    }
+    language_labels(lang).0
 }
 
 pub fn to_korean_name(lang: Language) -> &'static str {
-    match lang {
-        Language::Jpn => "일본어",
-        Language::Kor => "한국어",
-        Language::Eng => "영어",
-        Language::ZhoHans => "중국어(간체)",
-        Language::ZhoHant => "중국어(번체)",
-        Language::Spa => "스페인어",
-        Language::Fra => "프랑스어",
-        Language::Deu => "독일어",
-        Language::Ita => "이탈리아어",
-        Language::Por => "포르투갈어",
-        Language::Rus => "러시아어",
-        Language::Ara => "아랍어",
-        Language::Hin => "힌디어",
-        Language::Tha => "태국어",
-        Language::Vie => "베트남어",
-        Language::Ind => "인도네시아어",
-        Language::Msa => "말레이어",
-        Language::Nld => "네덜란드어",
-        Language::Pol => "폴란드어",
-        Language::Tur => "터키어",
-        Language::Ukr => "우크라이나어",
-    }
+    language_labels(lang).1
 }
 
 pub fn to_english_name(lang: Language) -> &'static str {
+    language_labels(lang).2
+}
+
+fn language_labels(lang: Language) -> (&'static str, &'static str, &'static str) {
     match lang {
-        Language::Jpn => "Japanese",
-        Language::Kor => "Korean",
-        Language::Eng => "English",
-        Language::ZhoHans => "Simplified Chinese",
-        Language::ZhoHant => "Traditional Chinese",
-        Language::Spa => "Spanish",
-        Language::Fra => "French",
-        Language::Deu => "German",
-        Language::Ita => "Italian",
-        Language::Por => "Portuguese",
-        Language::Rus => "Russian",
-        Language::Ara => "Arabic",
-        Language::Hin => "Hindi",
-        Language::Tha => "Thai",
-        Language::Vie => "Vietnamese",
-        Language::Ind => "Indonesian",
-        Language::Msa => "Malay",
-        Language::Nld => "Dutch",
-        Language::Pol => "Polish",
-        Language::Tur => "Turkish",
-        Language::Ukr => "Ukrainian",
+        Language::Jpn => ("ja", "일본어", "Japanese"),
+        Language::Kor => ("ko", "한국어", "Korean"),
+        Language::Eng => ("en", "영어", "English"),
+        Language::ZhoHans => ("zh-CN", "중국어(간체)", "Simplified Chinese"),
+        Language::ZhoHant => ("zh-TW", "중국어(번체)", "Traditional Chinese"),
+        Language::Spa => ("es", "스페인어", "Spanish"),
+        Language::Fra => ("fr", "프랑스어", "French"),
+        Language::Deu => ("de", "독일어", "German"),
+        Language::Ita => ("it", "이탈리아어", "Italian"),
+        Language::Por => ("pt", "포르투갈어", "Portuguese"),
+        Language::Rus => ("ru", "러시아어", "Russian"),
+        Language::Ara => ("ar", "아랍어", "Arabic"),
+        Language::Hin => ("hi", "힌디어", "Hindi"),
+        Language::Tha => ("th", "태국어", "Thai"),
+        Language::Vie => ("vi", "베트남어", "Vietnamese"),
+        Language::Ind => ("id", "인도네시아어", "Indonesian"),
+        Language::Msa => ("ms", "말레이어", "Malay"),
+        Language::Nld => ("nl", "네덜란드어", "Dutch"),
+        Language::Pol => ("pl", "폴란드어", "Polish"),
+        Language::Tur => ("tr", "터키어", "Turkish"),
+        Language::Ukr => ("uk", "우크라이나어", "Ukrainian"),
     }
 }
 

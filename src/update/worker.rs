@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 use super::check::UpdateCheck;
 use super::download::{DownloadProgress, StagedUpdate};
 use super::{AvailableUpdate, UpdateError, Version};
+use crate::sync_util::lock_or_recover;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckTrigger {
@@ -82,12 +83,6 @@ impl ProgressSlot {
 pub(crate) enum UpdateRequestError {
     #[error("업데이트 워커가 종료되어 요청을 받을 수 없습니다.")]
     WorkerUnavailable,
-}
-
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub(crate) struct UpdateWorker {

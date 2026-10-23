@@ -10,6 +10,7 @@ use std::sync::{Mutex, RwLock};
 
 pub use worker::{HookEvent, HookRequest, HookWorker};
 
+use crate::sync_util::lock_or_recover;
 use text_bridge::HookSource;
 
 static SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -47,17 +48,12 @@ pub struct ProcessIdentity {
 static SESSION_IDENTITY: Mutex<Option<ProcessIdentity>> = Mutex::new(None);
 
 pub(crate) fn set_session_identity(identity: Option<ProcessIdentity>) {
-    *SESSION_IDENTITY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = identity;
+    *lock_or_recover(&SESSION_IDENTITY) = identity;
 }
 
 #[allow(dead_code)]
 pub fn session_identity() -> Option<ProcessIdentity> {
-    SESSION_IDENTITY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+    lock_or_recover(&SESSION_IDENTITY).clone()
 }
 
 fn compute_exe_digest(pid: u32) -> Option<String> {

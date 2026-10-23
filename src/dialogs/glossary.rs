@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
 
 use super::helpers::{
-    get_dlg_item_text, listbox_add_item, listbox_get_sel, listbox_reset, set_dlg_item_text,
-    set_window_text,
+    get_dialog_control, get_dlg_item_text, listbox_add_item, listbox_get_sel, listbox_reset,
+    set_dlg_item_text, set_window_text,
 };
 use super::host::{DialogHost, DialogResult, HostedDialog};
 use super::models::{DictionaryTarget, GlossaryDraft, SettingsDraft};
@@ -71,13 +70,7 @@ impl GlossaryDialog {
             ctrl_id::BTN_APPLY,
             ctrl_id::BTN_CLOSE,
         ] {
-            let control = unsafe { GetDlgItem(self.hwnd, id as i32) };
-            if control.is_null() {
-                return Err(Error::new(
-                    HRESULT(E_FAIL),
-                    format!("글로서리 컨트롤 ID {id}를 찾을 수 없습니다"),
-                ));
-            }
+            get_dialog_control(self.hwnd, id, "글로서리")?;
         }
         self.refresh_listbox();
         let title = match self.draft.target() {

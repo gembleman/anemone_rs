@@ -4,7 +4,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-use super::helpers::set_window_text;
+use super::helpers::{get_dialog_control, set_window_text};
 use super::host::{DialogHost, DialogPlacement, DialogResult, HostedDialog, ReopenPolicy};
 use crate::file_trans::{FileTranslationProgress, FileTranslationTask};
 type Result<T> = windows_core::Result<T>;
@@ -158,24 +158,14 @@ impl FileTransProgressDialog {
     }
 
     fn initialize_controls(&mut self) -> Result<()> {
-        let get_control = |id| {
-            let handle = unsafe { GetDlgItem(self.hwnd, id) };
-            if handle.is_null() {
-                Err(Error::new(
-                    HRESULT(0x80004005u32 as i32),
-                    format!("파일 번역 진행률 컨트롤 ID {id}를 찾을 수 없습니다"),
-                ))
-            } else {
-                Ok(handle)
-            }
-        };
+        let get_control = |id| get_dialog_control(self.hwnd, id, "파일 번역 진행률");
 
-        self.name_text = get_control(ctrl_id::NAME_TEXT as i32)?;
-        self.progress_bar = get_control(ctrl_id::PROGRESS_BAR as i32)?;
-        self.progress_text = get_control(ctrl_id::PROGRESS_TEXT as i32)?;
-        self.index_text = get_control(ctrl_id::INDEX_TEXT as i32)?;
-        self.total_text = get_control(ctrl_id::TOTAL_TEXT as i32)?;
-        self.cancel_btn = get_control(ctrl_id::BTN_CANCEL as i32)?;
+        self.name_text = get_control(ctrl_id::NAME_TEXT)?;
+        self.progress_bar = get_control(ctrl_id::PROGRESS_BAR)?;
+        self.progress_text = get_control(ctrl_id::PROGRESS_TEXT)?;
+        self.index_text = get_control(ctrl_id::INDEX_TEXT)?;
+        self.total_text = get_control(ctrl_id::TOTAL_TEXT)?;
+        self.cancel_btn = get_control(ctrl_id::BTN_CANCEL)?;
         let timer = unsafe { SetTimer(self.hwnd, PROGRESS_POLL_TIMER, 50, None) };
         if timer == 0 {
             return Err(Error::new(
