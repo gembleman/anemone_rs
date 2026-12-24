@@ -276,3 +276,22 @@ fn win32_hotkeys_tab_layout_smoke() {
         assert!(instance.has_unapplied_changes.get());
     });
 }
+
+#[test]
+fn engine_download_progress_is_described() {
+    use super::super::local_engine_download::progress_text;
+    use crate::engine_install::Progress;
+    use crate::update::download::DownloadProgress;
+
+    let downloading = |received, total| {
+        progress_text(Progress::Downloading(DownloadProgress { received, total }))
+    };
+    let mb = 1024 * 1024;
+    assert_eq!(downloading(0, None), "내려받기 서버에 연결하는 중...");
+    assert_eq!(downloading(0, Some(0)), "내려받기 서버에 연결하는 중...");
+    assert_eq!(downloading(5 * mb, None), "내려받는 중 (5 MB)");
+    assert_eq!(
+        downloading(69 * mb, Some(138 * mb)),
+        "내려받는 중 50% (69/138 MB)"
+    );
+}

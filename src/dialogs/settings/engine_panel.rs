@@ -172,7 +172,7 @@ impl SettingsDialog {
             self.refresh_server_token_status();
         }
         if translation_tab_visible && engine == TranslationEngine::LocalEngine {
-            self.request_local_engine_path_validation();
+            self.follow_local_engine_download();
         }
     }
 

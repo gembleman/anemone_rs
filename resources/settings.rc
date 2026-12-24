@@ -121,7 +121,8 @@ BEGIN
     EDITTEXT        1271, 63, 66, 203, 12, ES_AUTOHSCROLL | WS_TABSTOP
 
     LTEXT           "폴더:", 2262, 17, 51, 24, 10
-    EDITTEXT        1330, 44, 50, 179, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
+    EDITTEXT        1330, 44, 50, 132, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
+    PUSHBUTTON      "내려받기", 1333, 179, 50, 44, 12
     PUSHBUTTON      "찾아보기", 1331, 226, 50, 40, 12
     LTEXT           "", 2265, 44, 63, 222, 9
     LTEXT           "스레드:", 2263, 17, 77, 27, 10

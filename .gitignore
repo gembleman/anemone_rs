@@ -30,6 +30,7 @@ nul
 /src/translation/server_usage.rs
 /src/translation/server_signup.rs
 /src/dialogs/settings/server_signup.rs
+/tests/unit/engine_install_private.rs
 /tests/unit/translation/local_engine.rs
 /tests/unit/translation/worker/dispatch_local_engine.rs
 /tests/unit/translation/server_engine.rs

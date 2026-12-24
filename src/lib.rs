@@ -20,6 +20,7 @@ pub use config::PostprocessEntry as BenchmarkPostprocessEntry;
 mod d2d;
 mod dialogs;
 mod dpi;
+mod engine_install;
 #[cfg(feature = "benchmark")]
 pub mod file_trans;
 #[cfg(not(feature = "benchmark"))]
@@ -94,6 +95,7 @@ pub fn run() {
     }
 
     update::apply::cleanup_backup();
+    engine_install::recover_interrupted_install();
 
     init_com_sta();
 

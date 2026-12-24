@@ -8,6 +8,7 @@ mod hotkeys;
 mod init;
 mod init_values;
 mod layout;
+mod local_engine_download;
 mod local_engine_path;
 mod model;
 mod secret_format;
@@ -111,7 +112,9 @@ impl HostedDialog for SettingsDialog {
             let hdc = wparam as HDC;
             let _ = SetBkMode(hdc, TRANSPARENT as i32);
             let control_id = GetDlgCtrlID(lparam as HWND) as u16;
-            if control_id == ctrl_id::LOCAL_ENGINE_WARNING_LABEL {
+            if control_id == ctrl_id::LOCAL_ENGINE_WARNING_LABEL
+                && super::helpers::get_window_text(lparam as HWND).starts_with('⚠')
+            {
                 SetTextColor(hdc, 0x00_00_00_CC);
             }
             Some(GetSysColorBrush(COLOR_WINDOW) as isize)
@@ -283,6 +286,10 @@ impl SettingsDialog {
             }
             local_engine_path::WM_LOCAL_ENGINE_PATH_RESULT => {
                 self.handle_local_engine_path_result();
+                Some(0)
+            }
+            WM_TIMER if wparam == local_engine_download::DOWNLOAD_TIMER => {
+                self.refresh_local_engine_download();
                 Some(0)
             }
             WM_GETMINMAXINFO => {

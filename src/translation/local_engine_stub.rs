@@ -49,6 +49,13 @@ pub(crate) fn folder_has_engine(_folder: &Path) -> bool {
     false
 }
 
+pub(crate) fn while_stopped<R>(
+    _cancelled: &AtomicBool,
+    run: impl FnOnce() -> R,
+) -> Result<R, String> {
+    Ok(run())
+}
+
 pub(crate) fn shared(_config: &LocalEngineConfig) -> Result<Arc<LocalEngineProcess>, String> {
     Err(UNAVAILABLE.to_string())
 }
