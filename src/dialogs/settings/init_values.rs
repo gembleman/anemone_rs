@@ -3,9 +3,51 @@ use crate::config::TextAlign;
 use secret_format::format_deepl_key;
 use windows_core::{Error, HRESULT};
 
+pub(super) fn checkbox_states(config: &Config) -> [(u16, bool); 19] {
+    [
+        (ctrl_id::BACKGROUND_SWITCH, config.background_visible),
+        (ctrl_id::NAME_SHADOW, config.name_style.shadow_enabled),
+        (ctrl_id::ORG_SHADOW, config.original_style.shadow_enabled),
+        (
+            ctrl_id::TRANS_SHADOW,
+            config.translation_style.shadow_enabled,
+        ),
+        (ctrl_id::BORDER_MODE, config.border_visible),
+        (ctrl_id::PRINT_ORGTEXT, config.show_original),
+        (ctrl_id::PRINT_TRANSTEXT, config.show_translation),
+        (ctrl_id::PRINT_ORGNAME, config.show_name),
+        (ctrl_id::SEPERATE_NAME, config.separate_name),
+        (
+            ctrl_id::TEXTALIGN_LEFT,
+            config.text_align == TextAlign::Left,
+        ),
+        (
+            ctrl_id::TEXTALIGN_MID,
+            config.text_align == TextAlign::Center,
+        ),
+        (
+            ctrl_id::TEXTALIGN_RIGHT,
+            config.text_align == TextAlign::Right,
+        ),
+        (ctrl_id::TOPMOST, config.window_topmost),
+        (ctrl_id::USE_MAGNETIC, config.magnetic_mode),
+        (ctrl_id::MAGNETIC_MINIMIZE, config.magnetic_minimize),
+        (ctrl_id::CLIPBOARD_WATCH, config.clipboard_watch),
+        (ctrl_id::WNDCLICK_THROUGH, config.click_through),
+        (
+            ctrl_id::CLIPBOARD_CACHE_ENABLED,
+            config.clipboard_cache_enabled,
+        ),
+        (
+            ctrl_id::CLIPBOARD_SOURCE_LANG_GUARD,
+            config.clipboard_source_language_guard,
+        ),
+    ]
+}
+
 impl SettingsDialog {
     pub(super) fn initialize_values(&self) -> Result<()> {
-        let config = self.draft.borrow();
+        let config = self.draft.borrow().clone();
         self.initialize_numeric_controls(&config)?;
         self.initialize_checkbox_controls(&config)?;
         self.initialize_translation_engine_selection(&config)?;
@@ -28,46 +70,7 @@ impl SettingsDialog {
     }
 
     fn initialize_checkbox_controls(&self, config: &Config) -> Result<()> {
-        let checks: [(u16, bool); 19] = [
-            (ctrl_id::BACKGROUND_SWITCH, config.background_visible),
-            (ctrl_id::NAME_SHADOW, config.name_style.shadow_enabled),
-            (ctrl_id::ORG_SHADOW, config.original_style.shadow_enabled),
-            (
-                ctrl_id::TRANS_SHADOW,
-                config.translation_style.shadow_enabled,
-            ),
-            (ctrl_id::BORDER_MODE, config.border_visible),
-            (ctrl_id::PRINT_ORGTEXT, config.show_original),
-            (ctrl_id::PRINT_TRANSTEXT, config.show_translation),
-            (ctrl_id::PRINT_ORGNAME, config.show_name),
-            (ctrl_id::SEPERATE_NAME, config.separate_name),
-            (
-                ctrl_id::TEXTALIGN_LEFT,
-                config.text_align == TextAlign::Left,
-            ),
-            (
-                ctrl_id::TEXTALIGN_MID,
-                config.text_align == TextAlign::Center,
-            ),
-            (
-                ctrl_id::TEXTALIGN_RIGHT,
-                config.text_align == TextAlign::Right,
-            ),
-            (ctrl_id::TOPMOST, config.window_topmost),
-            (ctrl_id::USE_MAGNETIC, config.magnetic_mode),
-            (ctrl_id::MAGNETIC_MINIMIZE, config.magnetic_minimize),
-            (ctrl_id::CLIPBOARD_WATCH, config.clipboard_watch),
-            (ctrl_id::WNDCLICK_THROUGH, config.click_through),
-            (
-                ctrl_id::CLIPBOARD_CACHE_ENABLED,
-                config.clipboard_cache_enabled,
-            ),
-            (
-                ctrl_id::CLIPBOARD_SOURCE_LANG_GUARD,
-                config.clipboard_source_language_guard,
-            ),
-        ];
-        for (id, checked) in checks {
+        for (id, checked) in checkbox_states(config) {
             self.set_checked(id, checked)?;
         }
         Ok(())

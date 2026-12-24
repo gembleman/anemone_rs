@@ -3,13 +3,13 @@ use std::ptr::write_unaligned;
 
 use crate::app::messages::WM_TRAY_ICON;
 use crate::win32::to_wide;
-use std::io;
 use windows_sys::Win32::{
     Foundation::{HINSTANCE, HWND},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+            Shell_NotifyIconW,
         },
         WindowsAndMessaging::{IDI_APPLICATION, LoadIconW, RegisterWindowMessageW},
     },
@@ -28,7 +28,7 @@ impl TrayIcon {
         }
     }
 
-    pub fn create(&mut self, hwnd: HWND, icon_id: u32) -> io::Result<()> {
+    pub fn create(&mut self, hwnd: HWND, icon_id: u32) -> bool {
         unsafe {
             let hinstance = GetModuleHandleW(std::ptr::null());
 
@@ -46,15 +46,9 @@ impl TrayIcon {
             };
 
             set_sz_tip(&raw mut self.nid.szTip, "아네모네");
-
-            if Shell_NotifyIconW(NIM_ADD, &self.nid) == 0 {
-                self.registered = false;
-                return Err(io::Error::last_os_error());
-            }
-            self.registered = true;
-
-            Ok(())
         }
+        self.registered = true;
+        self.restore()
     }
 
     pub fn remove(&mut self) {
@@ -66,13 +60,13 @@ impl TrayIcon {
         }
     }
 
-    pub fn restore(&mut self) {
-        if self.registered {
-            unsafe {
-                if Shell_NotifyIconW(NIM_ADD, &self.nid) == 0 {
-                    tracing::warn!("Shell_NotifyIconW(NIM_ADD) failed during restore");
-                }
-            }
+    pub fn restore(&mut self) -> bool {
+        if !self.registered {
+            return true;
+        }
+        unsafe {
+            Shell_NotifyIconW(NIM_ADD, &self.nid) != 0
+                || Shell_NotifyIconW(NIM_MODIFY, &self.nid) != 0
         }
     }
 }

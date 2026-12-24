@@ -49,22 +49,26 @@ impl App {
             Ok(c) => {
                 tracing::info!("DComp composition renderer initialized");
                 self.composition = Some(c);
-                self.composition_init_failures = 0;
                 Ok(true)
             }
             Err(e) => {
-                let delay_ms = composition_retry_delay_ms(self.composition_init_failures);
-                self.composition_init_failures = self.composition_init_failures.saturating_add(1);
-                let timer = unsafe { SetTimer(self.hwnd, COMPOSITION_RETRY_TIMER, delay_ms, None) };
-                self.composition_retry_scheduled = timer != 0;
+                let delay_ms = self.schedule_composition_retry();
                 tracing::error!("CompositionRenderer init failed: {e}; retry in {delay_ms} ms");
                 Ok(false)
             }
         }
     }
 
+    fn schedule_composition_retry(&mut self) -> u32 {
+        let delay_ms = composition_retry_delay_ms(self.composition_init_failures);
+        self.composition_init_failures = self.composition_init_failures.saturating_add(1);
+        let timer = unsafe { SetTimer(self.hwnd, COMPOSITION_RETRY_TIMER, delay_ms, None) };
+        self.composition_retry_scheduled = timer != 0;
+        delay_ms
+    }
+
     fn build_frame_plan(&mut self) -> Option<FramePlan> {
-        let cfg = &self.model.config;
+        let cfg = self.model.config.effective();
 
         let background_visible = cfg.background_visible;
         let background_color = cfg.background_color;
@@ -74,10 +78,10 @@ impl App {
         let margin_x = cfg.text_margin_x;
 
         let mut render_blocks = match self.model.runtime.overlay_notice {
-            Some(notice) => build_notice_render_blocks(cfg, notice.text()),
+            Some(notice) => build_notice_render_blocks(&cfg, notice.text()),
             None => {
                 let (original, translated) = self.model.display_text();
-                build_render_blocks(&self.model.config, original, translated)
+                build_render_blocks(&cfg, original, translated)
             }
         };
 
@@ -152,28 +156,13 @@ impl App {
     }
 
     fn update_hit_region(&mut self, plan: &FramePlan) {
-        self.hit_region.clear();
-        self.full_hit_region = plan.background_visible || plan.border_visible;
-        if !self.full_hit_region
+        let mut hit_region = Vec::new();
+        let mut full_hit_region = plan.background_visible || plan.border_visible;
+        if !full_hit_region
             && !plan.render_blocks.is_empty()
             && let Some(d2d) = self.d2d_renderer.as_mut()
         {
             for block in &plan.render_blocks {
-                let shadow_inflate = if block.style.shadow_enabled {
-                    block
-                        .style
-                        .shadow_offset_x
-                        .saturating_abs()
-                        .saturating_add(block.style.shadow_offset_y.saturating_abs())
-                } else {
-                    0
-                };
-                let inflate = block
-                    .style
-                    .outline1_size
-                    .saturating_add(block.style.outline2_size)
-                    .saturating_add(shadow_inflate)
-                    .saturating_add(1) as f32;
                 match d2d.compute_text_line_rects(
                     block.slot,
                     &block.text,
@@ -184,15 +173,19 @@ impl App {
                         max_width: plan.max_width,
                         max_height: plan.client_height,
                     },
-                    inflate,
+                    block.style.hit_inflate(),
                 ) {
-                    Ok(rects) => self
-                        .hit_region
+                    Ok(rects) => hit_region
                         .extend(rects.iter().map(|rect| dip_rect_to_pixels(rect, plan.dpi))),
-                    Err(e) => tracing::warn!("compute_text_line_rects failed: {e}"),
+                    Err(e) => {
+                        tracing::warn!("compute_text_line_rects failed: {e}");
+                        full_hit_region = true;
+                    }
                 }
             }
         }
+        self.window_region
+            .apply(self.hwnd, (!full_hit_region).then_some(&hit_region[..]));
     }
 
     fn prune_render_slots(&mut self, render_blocks: &[RenderBlock]) {
@@ -334,6 +327,7 @@ impl App {
             self.recover_render_stack();
             return Ok(());
         }
+        self.composition_init_failures = 0;
         #[cfg(feature = "benchmark")]
         let t = phase_record(PhaseField::Present, t);
 
@@ -355,9 +349,7 @@ impl App {
 
     fn recover_render_stack(&mut self) {
         self.handle_device_lost();
-        unsafe {
-            let _ = InvalidateRect(self.hwnd, std::ptr::null(), 0);
-        }
+        self.schedule_composition_retry();
     }
 
     pub(super) fn resize(&mut self, width: i32, height: i32) -> Result<()> {
@@ -365,12 +357,13 @@ impl App {
             return Ok(());
         };
 
-        if self.model.runtime.client_size == size {
+        if self.model.runtime.resizing {
+            self.model.runtime.pending_resize =
+                (self.model.runtime.client_size != size).then_some(size);
             return Ok(());
         }
 
-        if self.model.runtime.resizing {
-            self.model.runtime.pending_resize = Some(size);
+        if self.model.runtime.client_size == size {
             return Ok(());
         }
 

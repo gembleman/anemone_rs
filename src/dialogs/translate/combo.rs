@@ -2,8 +2,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::TranslateDialog;
 use crate::dialogs::helpers::{
-    combobox_reset_items, combobox_reset_languages, combobox_select_item, get_window_text,
-    set_window_text,
+    combobox_input_text, combobox_reset_items, combobox_reset_languages, combobox_select_item,
+    get_window_text, set_window_text,
 };
 use crate::translation::{Language, LlmProvider, TranslationEngine};
 
@@ -56,8 +56,8 @@ impl TranslateDialog {
         let _ = set_window_text(self.llm_api_key_edit, &api_key);
     }
 
-    pub(super) fn apply_llm_model(&mut self) {
-        let text = get_window_text(self.llm_model_edit);
+    pub(super) fn apply_llm_model(&mut self, notify_code: u32) {
+        let text = combobox_input_text(self.llm_model_edit, notify_code);
         self.config.translation.llm.model = text;
     }
 

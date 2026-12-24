@@ -47,8 +47,11 @@ fn job_data() -> FileTranslationRequest {
         write_type: WriteType::TranslationOnly,
         no_trans_linefeed: false,
         cancel_token: Arc::new(AtomicBool::new(false)),
-        translation: PreparedJob::from_config(&crate::config::TranslationConfig::default())
-            .unwrap(),
+        translation: PreparedJob::from_config(&crate::config::TranslationConfig {
+            engine: "local_engine".into(),
+            ..Default::default()
+        })
+        .unwrap(),
     }
 }
 

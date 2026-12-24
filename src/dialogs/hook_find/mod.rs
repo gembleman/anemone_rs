@@ -1,20 +1,21 @@
 mod connection;
 mod install;
 mod search;
+mod session;
 mod streams;
 mod view;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::Controls::EM_SETCUEBANNER,
     UI::Input::KeyboardAndMouse::EnableWindow,
     UI::WindowsAndMessaging::{
-        GetDlgItem, LB_SETCURSEL, LBN_SELCHANGE, SendMessageW, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
+        GetDlgItem, IDCANCEL, LB_RESETCONTENT, LB_SETCURSEL, LBN_SELCHANGE, PostMessageW,
+        SendMessageW, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
     },
 };
 
@@ -25,10 +26,8 @@ use crate::hook::HookWorker;
 use crate::hook::pipe_client::FoundHook;
 use crate::hook::process_list::ProcessEntry;
 use crate::hook::text_bridge::{HookSource, HookText};
-use view::{
-    SavedView, StreamView, add_list_string, candidate_label, list_selection, read_control_text,
-    set_control_text, set_log_text, stream_label, update_stream_indexed,
-};
+use session::{Connection, with_session};
+use view::{SavedView, list_selection, read_control_text, set_control_text};
 type Result<T> = windows_core::Result<T>;
 
 fn set_enabled(hwnd: HWND, enabled: bool) {
@@ -64,9 +63,10 @@ mod ctrl_id {
 const DISCONNECTED_TEXT: &str = "연결 안 됨";
 const CONNECTING_TEXT: &str = "후킹 중....";
 const DETACHING_TEXT: &str = "후킹 중지 중....";
+const WM_HOOK_VIEW_REFRESH: u32 = WM_APP + 0x39;
 
 thread_local! {
-    static PENDING_CANDIDATES: RefCell<Vec<(u64, FoundHook)>> = const { RefCell::new(Vec::new()) };
+    static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
     static SELECTED_SOURCE: Cell<Option<HookSource>> = const { Cell::new(None) };
     static AUTO_SELECT_HOOK_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
     static INSTALLED_HOOK_CODES: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
@@ -82,9 +82,23 @@ pub(crate) fn reset_session() {
     set_selected_source(None);
     AUTO_SELECT_HOOK_NAME.with(|slot| *slot.borrow_mut() = None);
     INSTALLED_HOOK_CODES.with(|slot| slot.borrow_mut().clear());
-    PENDING_CANDIDATES.with(|slot| slot.borrow_mut().clear());
     SAVED_VIEW.with(|slot| *slot.borrow_mut() = None);
-    DialogHost::<HookFindDialog>::with_state_mut(HookFindDialog::clear_session_view);
+    with_session(session::HookSession::clear_data);
+    redraw(HookFindDialog::render);
+}
+
+fn redraw(f: impl FnOnce(&mut HookFindDialog)) {
+    if DialogHost::<HookFindDialog>::with_state_mut(f).is_some() {
+        return;
+    }
+    let Some(hwnd) = DialogHost::<HookFindDialog>::current_hwnd() else {
+        return;
+    };
+    if !REFRESH_PENDING.replace(true) {
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_HOOK_VIEW_REFRESH, 0, 0);
+        }
+    }
 }
 
 pub(crate) fn prepare_auto_select(hook_name: String) {
@@ -116,31 +130,16 @@ pub(crate) fn observe_text(text: &HookText) {
             tracing::info!(hook_name = %text.hook_name, "저장된 텍스트 스레드 자동 선택");
         }
     }
-    if DialogHost::<HookFindDialog>::with_state_mut(|dialog| dialog.observe_text(text.clone()))
-        .is_none()
-    {
-        SAVED_VIEW.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let view = slot.get_or_insert_with(SavedView::default);
-            let _ =
-                update_stream_indexed(&mut view.streams, &mut view.stream_indices, text.clone());
-        });
+    let selected = SELECTED_SOURCE.with(Cell::get);
+    if let Some(update) = with_session(|session| session.observe(text.clone(), selected)) {
+        redraw(|dialog| dialog.apply_stream_update(&update));
     }
 }
 
 pub(crate) fn add_candidate(generation: u64, found: FoundHook) {
-    PENDING_CANDIDATES.with(|slot| {
-        let mut pending = slot.borrow_mut();
-        if pending
-            .iter()
-            .any(|(_, old)| old.hook_address == found.hook_address)
-            || pending.len() >= search::MAX_PENDING_CANDIDATES
-        {
-            return;
-        }
-        pending.push((generation, found));
-    });
-    DialogHost::<HookFindDialog>::with_state_mut(HookFindDialog::drain_candidates);
+    if with_session(|session| session.add_candidate(generation, found)) {
+        redraw(HookFindDialog::show_new_candidates);
+    }
 }
 
 pub struct HookFindDialog {
@@ -155,23 +154,14 @@ pub struct HookFindDialog {
     stream_select_btn: HWND,
     candidates_list: HWND,
     candidate_install_btn: HWND,
-    streams: Vec<StreamView>,
-    stream_indices: HashMap<HookSource, usize>,
-    candidates: Vec<FoundHook>,
     targets: Vec<ProcessEntry>,
     hook: Rc<HookWorker>,
-    installed_candidate: Option<u64>,
-    installed_manual: Option<u64>,
-    target_label: Option<String>,
     actions: AppActionSender,
     merge_window_ms: u32,
-    search_generation: u64,
-    search_in_flight_until: Option<Instant>,
 }
 
 pub(crate) struct HookFindInit {
     hook: Rc<HookWorker>,
-    target_label: Option<String>,
     actions: AppActionSender,
     merge_window_ms: u32,
 }
@@ -213,18 +203,10 @@ impl HostedDialog for HookFindDialog {
                 ctrl_id::BTN_CANDIDATE_INSTALL,
                 "후킹 대화상자",
             )?,
-            streams: saved.streams,
-            stream_indices: saved.stream_indices,
-            candidates: saved.candidates,
             targets: Vec::new(),
             hook: init.hook,
-            installed_candidate: saved.installed_candidate,
-            installed_manual: saved.installed_manual,
-            target_label: init.target_label,
             actions: init.actions,
             merge_window_ms: init.merge_window_ms,
-            search_generation: 0,
-            search_in_flight_until: None,
         };
         set_control_text(
             hwnd,
@@ -232,13 +214,8 @@ impl HostedDialog for HookFindDialog {
             &dialog.merge_window_ms.to_string(),
         );
         dialog.refresh_targets();
-        dialog.restore_view(
-            &saved.manual_code,
-            &saved.search_text,
-            saved.candidate_selection,
-        );
-        dialog.drain_candidates();
-        dialog.sync_connection_ui();
+        dialog.restore_view(&saved);
+        REFRESH_PENDING.set(false);
         Ok(dialog)
     }
 
@@ -263,13 +240,23 @@ impl HostedDialog for HookFindDialog {
                     ctrl_id::BTN_AUTO_SEARCH => self.start_auto_search(),
                     ctrl_id::BTN_CANDIDATE_INSTALL => self.install_candidate(),
                     ctrl_id::BTN_DETACH => self.detach(),
+                    _ if i32::from(id) == IDCANCEL => return DialogResult::Close(1),
                     _ => {}
                 }
+                DialogResult::Handled(1)
+            }
+            WM_HOOK_VIEW_REFRESH => {
+                REFRESH_PENDING.set(false);
+                self.render();
                 DialogResult::Handled(1)
             }
             WM_CLOSE => DialogResult::Close(1),
             _ => DialogResult::Unhandled,
         }
+    }
+
+    fn can_defer(msg: u32) -> bool {
+        msg == WM_HOOK_VIEW_REFRESH
     }
 
     fn handle_before_borrow(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
@@ -286,11 +273,6 @@ impl HostedDialog for HookFindDialog {
 
     fn destroy(&mut self) {
         let saved = SavedView {
-            streams: std::mem::take(&mut self.streams),
-            candidates: std::mem::take(&mut self.candidates),
-            stream_indices: std::mem::take(&mut self.stream_indices),
-            installed_candidate: self.installed_candidate,
-            installed_manual: self.installed_manual,
             manual_code: read_control_text(self.hwnd, ctrl_id::MANUAL_CODE),
             search_text: read_control_text(self.hwnd, ctrl_id::SEARCH_TEXT),
             candidate_selection: list_selection(self.candidates_list),
@@ -303,7 +285,6 @@ impl HookFindDialog {
     pub(crate) fn show(
         parent: HWND,
         hook: Rc<HookWorker>,
-        target_label: Option<String>,
         actions: AppActionSender,
         merge_window_ms: u32,
     ) -> Result<HWND> {
@@ -311,7 +292,6 @@ impl HookFindDialog {
             parent,
             HookFindInit {
                 hook,
-                target_label,
                 actions,
                 merge_window_ms,
             },
@@ -337,58 +317,52 @@ impl HookFindDialog {
         self.actions.set_hook_merge_window(window_ms);
     }
 
-    fn restore_view(
-        &mut self,
-        manual_code: &str,
-        search_text: &str,
-        candidate_selection: Option<usize>,
-    ) {
-        set_control_text(self.hwnd, ctrl_id::MANUAL_CODE, manual_code);
-        set_control_text(self.hwnd, ctrl_id::SEARCH_TEXT, search_text);
-
-        for stream in &self.streams {
-            add_list_string(self.streams_list, &stream_label(stream));
-        }
-        for candidate in &self.candidates {
-            add_list_string(self.candidates_list, &candidate_label(candidate));
-        }
-
-        if let Some(selected) = SELECTED_SOURCE.with(Cell::get)
-            && let Some(index) = self
-                .streams
-                .iter()
-                .position(|stream| stream.source == selected)
-        {
+    fn restore_view(&mut self, saved: &SavedView) {
+        set_control_text(self.hwnd, ctrl_id::MANUAL_CODE, &saved.manual_code);
+        set_control_text(self.hwnd, ctrl_id::SEARCH_TEXT, &saved.search_text);
+        self.render();
+        let count = with_session(|session| session.candidates.len());
+        if let Some(index) = saved.candidate_selection.filter(|index| *index < count) {
             unsafe {
-                let _ = SendMessageW(self.streams_list, LB_SETCURSEL, index, 0);
+                let _ = SendMessageW(self.candidates_list, LB_SETCURSEL, index, 0);
             }
-            set_log_text(self.preview, &self.streams[index].history);
+            self.sync_candidate_install_enabled();
         }
+    }
 
-        if let Some(index) = candidate_selection.filter(|index| *index < self.candidates.len()) {
+    fn render(&mut self) {
+        let candidate_selection = list_selection(self.candidates_list);
+        unsafe {
+            let _ = SendMessageW(self.streams_list, LB_RESETCONTENT, 0, 0);
+            let _ = SendMessageW(self.candidates_list, LB_RESETCONTENT, 0, 0);
+        }
+        self.show_streams();
+        self.show_new_candidates();
+        if let Some(index) = candidate_selection {
             unsafe {
                 let _ = SendMessageW(self.candidates_list, LB_SETCURSEL, index, 0);
             }
         }
+        self.sync_connection_ui();
     }
 }
 
 pub(crate) fn notify_attached(target_label: String) {
-    DialogHost::<HookFindDialog>::with_state_mut(|dialog| dialog.attached(target_label));
-}
-
-pub(crate) fn notify_attach_failed() {
-    DialogHost::<HookFindDialog>::with_state_mut(HookFindDialog::attach_failed);
+    with_session(|session| session.connection = Connection::Connected(target_label));
+    redraw(HookFindDialog::render);
 }
 
 pub(crate) fn notify_detaching() {
-    DialogHost::<HookFindDialog>::with_state_mut(|dialog| {
-        dialog.enter_pending_state(DETACHING_TEXT);
-    });
+    with_session(|session| session.connection = Connection::Detaching);
+    redraw(HookFindDialog::sync_connection_ui);
 }
 
 pub(crate) fn notify_detached() {
-    DialogHost::<HookFindDialog>::with_state_mut(HookFindDialog::detached);
+    with_session(|session| {
+        session.clear_data();
+        session.connection = Connection::Disconnected;
+    });
+    redraw(HookFindDialog::render);
 }
 
 #[cfg(test)]

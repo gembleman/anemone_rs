@@ -9,6 +9,7 @@ use windows_sys::Win32::{
 };
 
 use crate::dialogs::SettingsDialog;
+use crate::dialogs::file_trans_progress::FileTransProgressDialog;
 use crate::update::check::UpdateCheck;
 use crate::update::schedule::{
     AUTO_CHECK_INTERVAL_SECS, should_auto_check, should_update_last_check,
@@ -16,6 +17,7 @@ use crate::update::schedule::{
 use crate::update::worker::{CheckTrigger, UpdateOutcome};
 use crate::update::{UpdateError, Version};
 
+use super::messages::WM_APP_FILE_TRANSLATION_ENDED;
 use super::{App, state};
 
 fn now_unix() -> i64 {
@@ -82,13 +84,19 @@ fn download_progress_text(progress: crate::update::download::DownloadProgress) -
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UpdateOperation {
+    Checking,
+    Downloading,
+}
+
 impl App {
     pub(super) fn maybe_start_auto_update_check(&self) {
         if auto_update_disabled_for_test() {
             tracing::debug!("테스트/검증 실행에서는 자동 업데이트 확인을 건너뜁니다");
             return;
         }
-        let config = &self.model.config;
+        let config = self.model.config.effective();
         if !should_auto_check(
             config.update_check_enabled,
             config.last_update_check,
@@ -98,31 +106,68 @@ impl App {
             return;
         }
         tracing::debug!("자동 업데이트 확인을 시작합니다");
-        self.services
-            .request_update_check(Version::current(), CheckTrigger::Auto);
+        if let Err(error) = self
+            .services
+            .request_update_check(Version::current(), CheckTrigger::Auto)
+        {
+            tracing::warn!("{error}");
+        }
     }
 
-    pub(super) fn start_manual_update_check(&mut self) {
-        if self.update_operation_in_progress {
+    pub(super) fn check_or_apply_update(&mut self) {
+        if self.update_operation.is_some() {
             return;
         }
-        self.update_operation_in_progress = true;
-        SettingsDialog::set_update_available(false);
-        SettingsDialog::set_update_check_button_enabled(false);
-        SettingsDialog::update_status_text("확인 중...");
-        self.services
-            .request_update_check(Version::current(), CheckTrigger::Manual);
+        match self.pending_update.clone() {
+            Some(update) => self.start_update_apply(update),
+            None => self.start_manual_update_check(),
+        }
     }
 
-    pub(super) fn start_update_apply(&mut self) {
-        if self.update_operation_in_progress {
+    pub(super) fn show_update_state(&self) {
+        self.refresh_update_button();
+        if self.staged_update.is_some() {
+            SettingsDialog::update_status_text("파일 번역이 끝나면 업데이트를 적용합니다.");
             return;
         }
-        let Some(update) = self.pending_update.clone() else {
-            return;
-        };
+        match (self.update_operation, &self.pending_update) {
+            (Some(UpdateOperation::Checking), _) => {
+                SettingsDialog::update_status_text("확인 중...");
+            }
+            (Some(UpdateOperation::Downloading), _) => {
+                SettingsDialog::update_status_text(&download_progress_text(
+                    self.services.update_download_progress(),
+                ));
+            }
+            (None, Some(update)) => SettingsDialog::update_status_text(&format!(
+                "새 버전 v{}을 사용할 수 있습니다. \"지금 업데이트\"를 누르면 내려받아 적용합니다.",
+                update.version
+            )),
+            (None, None) => {}
+        }
+    }
 
-        if crate::dialogs::file_trans_progress::FileTransProgressDialog::is_running() {
+    fn refresh_update_button(&self) {
+        SettingsDialog::set_update_button(
+            self.pending_update.is_some(),
+            self.update_operation.is_none(),
+        );
+    }
+
+    fn start_manual_update_check(&mut self) {
+        self.update_operation = Some(UpdateOperation::Checking);
+        self.show_update_state();
+        if let Err(error) = self
+            .services
+            .request_update_check(Version::current(), CheckTrigger::Manual)
+        {
+            tracing::warn!("{error}");
+            self.finish_update_operation(&error.to_string());
+        }
+    }
+
+    fn start_update_apply(&mut self, update: crate::update::AvailableUpdate) {
+        if FileTransProgressDialog::is_running() {
             SettingsDialog::update_status_text(
                 "파일 번역이 진행 중입니다. 완료한 뒤 다시 시도해주세요.",
             );
@@ -149,26 +194,38 @@ impl App {
             return;
         }
 
-        self.update_operation_in_progress = true;
+        self.update_operation = Some(UpdateOperation::Downloading);
         self.pending_update = None;
-        SettingsDialog::set_update_available(false);
-        SettingsDialog::set_update_check_button_enabled(false);
+        self.refresh_update_button();
         SettingsDialog::update_status_text("다운로드 중...");
 
         let Ok(current_exe) = std::env::current_exe() else {
             tracing::error!("실행 파일 경로를 확인할 수 없어 업데이트를 적용할 수 없습니다");
-            self.update_operation_in_progress = false;
-            SettingsDialog::set_update_check_button_enabled(true);
-            SettingsDialog::update_status_text("실행 파일 경로를 확인할 수 없습니다.");
+            self.finish_update_operation("실행 파일 경로를 확인할 수 없습니다.");
             return;
         };
         let destination = current_exe.with_extension("exe.download");
 
-        self.services.request_update_download(update, destination);
+        if let Err(error) = self
+            .services
+            .request_update_download(update.clone(), destination)
+        {
+            tracing::warn!("{error}");
+            self.pending_update = Some(update);
+            self.finish_update_operation(&error.to_string());
+        }
+    }
+
+    fn finish_update_operation(&mut self, status: &str) {
+        self.update_operation = None;
+        self.refresh_update_button();
+        SettingsDialog::update_status_text(status);
     }
 
     pub(super) fn handle_update_progress(&mut self) {
-        if !self.update_operation_in_progress {
+        if self.update_operation != Some(UpdateOperation::Downloading)
+            || self.staged_update.is_some()
+        {
             return;
         }
         let progress = self.services.update_download_progress();
@@ -199,8 +256,7 @@ impl App {
         self.run_effects(effects);
 
         if trigger == CheckTrigger::Manual {
-            self.update_operation_in_progress = false;
-            SettingsDialog::set_update_check_button_enabled(true);
+            self.update_operation = None;
         }
 
         match result {
@@ -213,14 +269,7 @@ impl App {
             }
             Ok(UpdateCheck::Available(update)) => {
                 tracing::info!("새 버전을 사용할 수 있습니다: {}", update.version);
-                let version = update.version.clone();
                 self.pending_update = Some(update);
-                if trigger == CheckTrigger::Manual {
-                    SettingsDialog::set_update_available(true);
-                    SettingsDialog::update_status_text(&format!(
-                        "새 버전 v{version}을 사용할 수 있습니다. \"지금 업데이트\"를 누르면 내려받아 적용합니다."
-                    ));
-                }
             }
             Ok(UpdateCheck::Unsupported {
                 version,
@@ -240,34 +289,49 @@ impl App {
             }
             Err(error) => {
                 tracing::warn!("업데이트 확인 실패: {error}");
-                self.pending_update = None;
                 if trigger == CheckTrigger::Manual {
                     SettingsDialog::update_status_text(&manual_check_failure_text(&error));
                 }
             }
         }
+        self.show_update_state();
     }
 
     fn handle_update_download_result(
         &mut self,
         result: Result<crate::update::download::StagedUpdate, UpdateError>,
     ) {
-        self.update_operation_in_progress = false;
-        SettingsDialog::set_update_check_button_enabled(true);
-
         match result {
             Ok(staged) => {
                 tracing::info!(
                     "업데이트 파일을 내려받아 검증했습니다: {}",
                     staged.path().display()
                 );
-                self.apply_staged_update(staged);
+                self.staged_update = Some(staged);
+                self.apply_staged_update_when_idle();
             }
             Err(error) => {
                 tracing::warn!("업데이트 다운로드 실패: {error}");
-                SettingsDialog::update_status_text(&manual_check_failure_text(&error));
+                self.finish_update_operation(&manual_check_failure_text(&error));
             }
         }
+    }
+
+    pub(super) fn apply_staged_update_when_idle(&mut self) {
+        if self.staged_update.is_none() {
+            return;
+        }
+        if FileTransProgressDialog::is_running() {
+            FileTransProgressDialog::notify_when_closed(self.hwnd, WM_APP_FILE_TRANSLATION_ENDED);
+            self.show_update_state();
+            return;
+        }
+        let Some(staged) = self.staged_update.take() else {
+            return;
+        };
+        self.update_operation = None;
+        self.refresh_update_button();
+        self.apply_staged_update(staged);
     }
 
     fn apply_staged_update(&mut self, staged: crate::update::download::StagedUpdate) {

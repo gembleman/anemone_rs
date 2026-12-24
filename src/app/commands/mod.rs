@@ -13,7 +13,6 @@ use windows_sys::Win32::{
 
 use super::{App, state};
 use crate::menu;
-use crate::window;
 
 mod clipboard;
 mod dialogs;
@@ -55,7 +54,7 @@ impl App {
         let result = (|| {
             let hook_active = self.model.runtime.hook_session.is_some();
             self.menu
-                .build(&self.model.config, hook_active)
+                .build(&self.model.config.effective(), hook_active)
                 .map_err(io_to_windows_error)?;
             if let Some(command) = self
                 .menu
@@ -85,8 +84,10 @@ impl App {
         unsafe {
             match lparam as u32 {
                 WM_LBUTTONUP => {
-                    self.model.config.window_visible = true;
-                    window::set_window_visible(self.hwnd, true);
+                    self.model
+                        .config
+                        .change(|_| true, |target, value| target.window_visible = value);
+                    self.run_effects(vec![state::Effect::SetWindowVisible(true)]);
                 }
                 WM_RBUTTONUP => {
                     let mut pt: POINT = zeroed();

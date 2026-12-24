@@ -1,11 +1,30 @@
-use windows_sys::Win32::{UI::Controls::*, UI::WindowsAndMessaging::*};
+use windows_sys::Win32::{Foundation::HWND, UI::Controls::*, UI::WindowsAndMessaging::*};
 
 use super::handlers::{
-    numeric_binding_for_edit, numeric_binding_for_trackbar, numeric_setting_value,
+    NUMERIC_CONTROL_BINDINGS, numeric_binding_for_edit, numeric_binding_for_trackbar,
+    numeric_setting_range, numeric_setting_value,
 };
 use super::model::SettingsChange;
 use super::{SettingsDialog, ctrl_id};
+use crate::config::Config;
+use crate::dialogs::TBM_GETPOS;
+use crate::dialogs::helpers::{combobox_input_text, set_dlg_item_text};
 use crate::translation::settings::TranslationSettingChange;
+
+pub(super) fn sync_numeric_controls(dialog: HWND, config: &Config) {
+    for binding in NUMERIC_CONTROL_BINDINGS {
+        let (min, max) = numeric_setting_range(binding.setting);
+        let value = numeric_setting_value(config, binding.setting).clamp(min, max);
+        unsafe {
+            let trackbar = GetDlgItem(dialog, i32::from(binding.trackbar_id));
+            if trackbar.is_null() || SendMessageW(trackbar, TBM_GETPOS, 0, 0) as i32 == value {
+                continue;
+            }
+            let _ = SendMessageW(trackbar, TBM_SETPOS, 1, value as isize);
+        }
+        set_dlg_item_text(dialog, binding.edit_id, &value.to_string());
+    }
+}
 
 impl SettingsDialog {
     pub(super) fn handle_trackbar(&mut self, id: u16, value: i32) {
@@ -130,7 +149,10 @@ impl SettingsDialog {
     }
 
     fn handle_llm_model_edit_combo(&mut self) {
-        let model = self.get_control_text(ctrl_id::LLM_MODEL_EDIT);
+        let model = self
+            .control(ctrl_id::LLM_MODEL_EDIT)
+            .map(|combo| combobox_input_text(combo, CBN_SELCHANGE))
+            .unwrap_or_default();
         let _ = self.apply_translation_change(TranslationSettingChange::LlmModel(model));
     }
 
@@ -188,36 +210,32 @@ impl SettingsDialog {
         };
         if let Err(error) = self.apply_translation_change(change) {
             tracing::warn!("번역 설정 입력을 적용할 수 없습니다: {error}");
-            match ctrl_id {
-                LOCAL_ENGINE_THREADS_EDIT => {
-                    let value = self.draft.borrow().translation.local_engine_threads;
-                    self.set_control_text(ctrl_id, &value.to_string());
-                }
-                LLM_MAX_TOKENS_EDIT => {
-                    let value = self.draft.borrow().translation.llm.max_tokens;
-                    self.set_control_text(ctrl_id, &value.to_string());
-                }
-                LLM_TEMPERATURE_EDIT => {
-                    let value = self.draft.borrow().translation.llm.temperature;
-                    self.set_control_text(ctrl_id, &format!("{value:.2}"));
-                }
-                LLM_DEBOUNCE_EDIT => {
-                    let value = self.draft.borrow().translation.llm.debounce_ms;
-                    self.set_control_text(ctrl_id, &value.to_string());
-                }
-                _ => {}
+        }
+        self.show_effective_translation_value(ctrl_id);
+    }
+
+    fn show_effective_translation_value(&self, edit_id: u16) {
+        use ctrl_id::*;
+
+        let text = {
+            let draft = self.draft.borrow();
+            let translation = &draft.translation;
+            match edit_id {
+                LOCAL_ENGINE_THREADS_EDIT => translation.local_engine_threads.to_string(),
+                LLM_MAX_TOKENS_EDIT => translation.llm.max_tokens.to_string(),
+                LLM_TEMPERATURE_EDIT => format!("{:.2}", translation.llm.temperature),
+                LLM_DEBOUNCE_EDIT => translation.llm.debounce_ms.to_string(),
+                _ => return,
             }
-        } else if ctrl_id == LOCAL_ENGINE_THREADS_EDIT {
-            let value = self.draft.borrow().translation.local_engine_threads;
-            self.set_control_text(ctrl_id, &value.to_string());
-        } else if ctrl_id == LLM_TEMPERATURE_EDIT {
-            let value = self.draft.borrow().translation.llm.temperature;
+        };
+        if edit_id == LLM_TEMPERATURE_EDIT {
+            let temperature = self.draft.borrow().translation.llm.temperature;
             self.update_trackbar_pos(
                 LLM_TEMPERATURE_TRACKBAR,
-                crate::config::limits::llm_temperature_to_slider(value),
+                crate::config::limits::llm_temperature_to_slider(temperature),
             );
-            self.set_control_text(ctrl_id, &format!("{value:.2}"));
         }
+        self.set_control_text(edit_id, &text);
     }
 
     fn update_trackbar_pos(&self, trackbar_id: u16, value: i32) {

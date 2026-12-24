@@ -23,13 +23,9 @@ fn text_received_with_no_dialog_starts_a_saved_view() {
         full_string: false,
     });
 
-    SAVED_VIEW.with(|slot| {
-        let view = slot.borrow();
-        let view = view
-            .as_ref()
-            .expect("closed dialog must retain its stream view");
-        assert_eq!(view.streams.len(), 1);
-        assert_eq!(view.streams[0].history, "보존되어야 할 문장");
+    with_session(|session| {
+        assert_eq!(session.streams.len(), 1);
+        assert_eq!(session.streams[0].history, "보존되어야 할 문장");
     });
 
     reset_session();
@@ -120,10 +116,87 @@ fn the_selected_stream_is_visible_from_another_thread() {
     assert!(!after_reset);
 }
 
+fn found_hook(address: u64) -> FoundHook {
+    FoundHook {
+        hook_type_flags: 0,
+        hook_address: address,
+        hook_param: unsafe { std::mem::zeroed() },
+        text: String::new(),
+    }
+}
+
 #[test]
-fn candidate_from_an_older_search_generation_is_ignored() {
-    assert!(search::candidate_generation_matches(7, 7));
-    assert!(!search::candidate_generation_matches(8, 7));
+fn search_started_before_the_window_closed_still_collects_results() {
+    let mut session = session::HookSession::default();
+    let now = std::time::Instant::now();
+    let generation = session.begin_search(now).expect("first search starts");
+
+    assert_eq!(session.begin_search(now), None);
+    assert!(session.add_candidate(generation, found_hook(1)));
+    assert!(!session.add_candidate(generation, found_hook(1)));
+    assert!(!session.add_candidate(generation.wrapping_sub(1), found_hook(2)));
+
+    session.clear_data();
+    let next = session.begin_search(now).expect("a new session may search");
+    assert!(next > generation);
+}
+
+#[test]
+fn connection_changes_are_kept_without_a_window() {
+    let _guard = lock_session_state();
+    notify_attached("game (PID 1, x86)".to_string());
+    assert_eq!(
+        with_session(|session| session.connection.clone()),
+        Connection::Connected("game (PID 1, x86)".to_string())
+    );
+    notify_detaching();
+    assert_eq!(
+        with_session(|session| session.connection.clone()),
+        Connection::Detaching
+    );
+    notify_detached();
+    assert_eq!(
+        with_session(|session| session.connection.clone()),
+        Connection::Disconnected
+    );
+}
+
+#[test]
+fn preview_follows_the_clicked_stream_not_the_selected_one() {
+    let selected = HookSource {
+        address: 1,
+        context: 0,
+        subcontext: 0,
+    };
+    let clicked = HookSource {
+        address: 2,
+        context: 0,
+        subcontext: 0,
+    };
+    let line = |source| HookText {
+        source,
+        hook_name: "h".into(),
+        text: "a".into(),
+        full_string: false,
+    };
+    let mut session = session::HookSession {
+        previewed: Some(clicked),
+        ..Default::default()
+    };
+
+    let other = session.observe(line(selected), Some(selected)).unwrap();
+    assert_eq!(other.preview, session::PreviewUpdate::Keep);
+    let first = session.observe(line(clicked), Some(selected)).unwrap();
+    assert_eq!(first.preview, session::PreviewUpdate::Replace);
+    let next = session.observe(line(clicked), Some(selected)).unwrap();
+    assert_eq!(next.preview, session::PreviewUpdate::Append("\r\na".into()));
+}
+
+#[test]
+fn search_text_longer_than_the_wire_field_is_rejected() {
+    let limit = lunahook_rs::protocol::PATTERN_SIZE - 1;
+    assert!(search::search_text_error(&"가".repeat(limit)).is_none());
+    assert!(search::search_text_error(&"가".repeat(limit + 1)).is_some());
 }
 
 #[test]

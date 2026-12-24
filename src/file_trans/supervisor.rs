@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(any(test, feature = "benchmark"))]
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -28,6 +28,7 @@ impl CancelHandle {
 pub struct FileTranslationTask {
     cancel: CancelHandle,
     events: Receiver<FileTranslationProgress>,
+    terminal_delivered: AtomicBool,
 }
 
 impl FileTranslationTask {
@@ -44,9 +45,23 @@ impl FileTranslationTask {
         let mut events = Vec::new();
         let mut latest_file_progress = None;
         let mut latest_total_progress = None;
+        let flush = |events: &mut Vec<FileTranslationProgress>,
+                     file: &mut Option<i32>,
+                     total: &mut Option<i32>| {
+            events.extend(file.take().map(FileTranslationProgress::FileProgress));
+            events.extend(total.take().map(FileTranslationProgress::TotalProgress));
+        };
         for _ in 0..budget.max(1) {
-            let Ok(event) = self.events.try_recv() else {
-                break;
+            let event = match self.events.try_recv() {
+                Ok(event) => event,
+                Err(TryRecvError::Disconnected)
+                    if !self.terminal_delivered.load(Ordering::Relaxed) =>
+                {
+                    FileTranslationProgress::Finished(Err(FileTranslationError::Runtime(
+                        "파일 번역 작업이 예기치 않게 중단되었습니다".into(),
+                    )))
+                }
+                Err(_) => break,
             };
             match event {
                 FileTranslationProgress::FileProgress(value) => {
@@ -55,25 +70,26 @@ impl FileTranslationTask {
                 FileTranslationProgress::TotalProgress(value) => {
                     latest_total_progress = Some(value);
                 }
-                FileTranslationProgress::Finished(result) => {
-                    if let Some(value) = latest_file_progress.take() {
-                        events.push(FileTranslationProgress::FileProgress(value));
+                other => {
+                    flush(
+                        &mut events,
+                        &mut latest_file_progress,
+                        &mut latest_total_progress,
+                    );
+                    let terminal = matches!(other, FileTranslationProgress::Finished(_));
+                    events.push(other);
+                    if terminal {
+                        self.terminal_delivered.store(true, Ordering::Relaxed);
+                        break;
                     }
-                    if let Some(value) = latest_total_progress.take() {
-                        events.push(FileTranslationProgress::TotalProgress(value));
-                    }
-                    events.push(FileTranslationProgress::Finished(result));
-                    break;
                 }
-                other => events.push(other),
             }
         }
-        if let Some(value) = latest_file_progress {
-            events.push(FileTranslationProgress::FileProgress(value));
-        }
-        if let Some(value) = latest_total_progress {
-            events.push(FileTranslationProgress::TotalProgress(value));
-        }
+        flush(
+            &mut events,
+            &mut latest_file_progress,
+            &mut latest_total_progress,
+        );
         events
     }
 
@@ -167,7 +183,11 @@ impl FileTranslationSupervisor {
                 handle,
             },
         );
-        Ok(FileTranslationTask { cancel, events })
+        Ok(FileTranslationTask {
+            cancel,
+            events,
+            terminal_delivered: AtomicBool::new(false),
+        })
     }
 
     #[cfg(test)]
@@ -265,6 +285,7 @@ mod tests {
         let task = FileTranslationTask {
             cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
             events,
+            terminal_delivered: AtomicBool::new(false),
         };
 
         assert_eq!(
@@ -274,5 +295,48 @@ mod tests {
                 FileTranslationProgress::TotalProgress(9),
             ]
         );
+    }
+
+    #[test]
+    fn progress_of_a_file_is_reported_before_the_next_file_starts() {
+        let (sender, events) = mpsc::channel();
+        for event in [
+            FileTranslationProgress::FileProgress(3),
+            FileTranslationProgress::FileName("next".into()),
+            FileTranslationProgress::FileProgress(1),
+        ] {
+            sender.send(event).unwrap();
+        }
+        let task = FileTranslationTask {
+            cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
+            events,
+            terminal_delivered: AtomicBool::new(false),
+        };
+
+        assert_eq!(
+            task.drain_events_budgeted(16),
+            vec![
+                FileTranslationProgress::FileProgress(3),
+                FileTranslationProgress::FileName("next".into()),
+                FileTranslationProgress::FileProgress(1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dead_worker_ends_the_task_with_one_error() {
+        let (sender, events) = mpsc::channel::<FileTranslationProgress>();
+        drop(sender);
+        let task = FileTranslationTask {
+            cancel: CancelHandle(Arc::new(AtomicBool::new(false))),
+            events,
+            terminal_delivered: AtomicBool::new(false),
+        };
+
+        assert!(matches!(
+            task.drain_events_budgeted(16)[..],
+            [FileTranslationProgress::Finished(Err(_))]
+        ));
+        assert!(task.drain_events_budgeted(16).is_empty());
     }
 }

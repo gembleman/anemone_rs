@@ -5,6 +5,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::hook::process_list;
 use crate::hook::{Arch, HookRequest};
 
+use super::session::{Connection, with_session};
 use super::view::{add_list_string, list_selection};
 use super::{
     CONNECTING_TEXT, DETACHING_TEXT, DISCONNECTED_TEXT, HookFindDialog, ctrl_id, set_enabled,
@@ -60,7 +61,8 @@ impl HookFindDialog {
             );
             return;
         }
-        self.enter_pending_state(CONNECTING_TEXT);
+        with_session(|session| session.connection = Connection::Connecting);
+        self.sync_connection_ui();
     }
 
     pub(super) fn detach(&mut self) {
@@ -72,31 +74,26 @@ impl HookFindDialog {
             );
             return;
         }
-        self.enter_pending_state(DETACHING_TEXT);
-    }
-
-    pub(super) fn enter_pending_state(&mut self, text: &str) {
-        unsafe {
-            let text = crate::win32::to_wide(text);
-            let _ = SetWindowTextW(self.status, text.as_ptr());
-            set_enabled(self.targets_list, false);
-            set_enabled(self.refresh_btn, false);
-            set_enabled(self.connect_btn, false);
-        }
-        self.set_management_enabled(false);
+        with_session(|session| session.connection = Connection::Detaching);
+        self.sync_connection_ui();
     }
 
     pub(super) fn sync_connection_ui(&mut self) {
-        let connected = self.target_label.is_some();
-        let label = self.target_label.as_deref().unwrap_or(DISCONNECTED_TEXT);
+        let connection = with_session(|session| session.connection.clone());
+        let (text, pending) = match &connection {
+            Connection::Disconnected => (DISCONNECTED_TEXT, false),
+            Connection::Connected(label) => (label.as_str(), false),
+            Connection::Connecting => (CONNECTING_TEXT, true),
+            Connection::Detaching => (DETACHING_TEXT, true),
+        };
         unsafe {
-            let text = crate::win32::to_wide(label);
+            let text = crate::win32::to_wide(text);
             let _ = SetWindowTextW(self.status, text.as_ptr());
-            set_enabled(self.targets_list, true);
-            set_enabled(self.refresh_btn, true);
-            set_enabled(self.connect_btn, !self.targets.is_empty());
+            set_enabled(self.targets_list, !pending);
+            set_enabled(self.refresh_btn, !pending);
+            set_enabled(self.connect_btn, !pending && !self.targets.is_empty());
         }
-        self.set_management_enabled(connected);
+        self.set_management_enabled(matches!(connection, Connection::Connected(_)));
     }
 
     pub(super) fn set_management_enabled(&mut self, enabled: bool) {
@@ -132,39 +129,6 @@ impl HookFindDialog {
                     list_selection(self.candidates_list),
                 ),
             );
-        }
-    }
-
-    pub(super) fn attached(&mut self, target_label: String) {
-        self.target_label = Some(target_label);
-        self.sync_connection_ui();
-    }
-
-    pub(super) fn attach_failed(&mut self) {
-        self.target_label = None;
-        self.clear_session_view();
-        self.sync_connection_ui();
-    }
-
-    pub(super) fn detached(&mut self) {
-        self.target_label = None;
-        self.clear_session_view();
-        self.sync_connection_ui();
-    }
-
-    pub(super) fn clear_session_view(&mut self) {
-        self.streams.clear();
-        self.stream_indices.clear();
-        self.search_in_flight_until = None;
-        self.candidates.clear();
-        self.installed_candidate = None;
-        self.installed_manual = None;
-        unsafe {
-            let _ = SendMessageW(self.streams_list, LB_RESETCONTENT, 0, 0);
-            let _ = SendMessageW(self.candidates_list, LB_RESETCONTENT, 0, 0);
-            let _ = SetWindowTextW(self.preview, crate::win32::to_wide("").as_ptr());
-            set_enabled(self.stream_select_btn, false);
-            set_enabled(self.candidate_install_btn, false);
         }
     }
 }

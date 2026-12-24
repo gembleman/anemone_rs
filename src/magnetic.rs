@@ -8,23 +8,29 @@ use windows_sys::Win32::{
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         WindowsAndMessaging::{
-            EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, GWL_EXSTYLE, GetShellWindow, GetWindowLongW, GetWindowRect,
-            GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SW_HIDE, SW_SHOW,
-            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow,
-            WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GWL_EXSTYLE, GetShellWindow,
+            GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+            SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+            SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
 };
 
-use crate::app::messages::{WM_APP_MAGNETIC_REPOSITION, WM_APP_MAGNETIC_TARGET_SELECTED};
+use crate::app::messages::{
+    WM_APP_MAGNETIC_REPOSITION, WM_APP_MAGNETIC_TARGET_LOST, WM_APP_MAGNETIC_TARGET_SELECTED,
+};
 
 struct MagneticState {
     main_hwnd: HWND,
     target_hwnd: HWND,
+    lost_target: HWND,
     selection_pending: bool,
     reposition_pending: bool,
     is_minimized: bool,
+    shown_by_user: bool,
+    moved_while_minimized: bool,
     offset_x: i32,
     offset_y: i32,
     minimize_with_target: bool,
@@ -72,9 +78,12 @@ impl MagneticManager {
             *cell.borrow_mut() = Some(MagneticState {
                 main_hwnd: self.main_hwnd,
                 target_hwnd: std::ptr::null_mut(),
+                lost_target: std::ptr::null_mut(),
                 selection_pending: false,
                 reposition_pending: false,
                 is_minimized: false,
+                shown_by_user: false,
+                moved_while_minimized: false,
                 offset_x: 0,
                 offset_y: 0,
                 minimize_with_target: self.minimize_with_target,
@@ -110,16 +119,19 @@ impl MagneticManager {
                 ERROR_INVALID_WINDOW_HANDLE as i32,
             ));
         }
-        let (offset_x, offset_y) = self.calculate_offset(target)?;
+        let (offset_x, offset_y) = calculate_offset(self.main_hwnd, target)?;
         MAGNETIC_INSTANCE.with(|cell| {
             let mut state = cell.borrow_mut();
             let state = state
                 .as_mut()
                 .ok_or_else(|| io::Error::from_raw_os_error(ERROR_INVALID_WINDOW_HANDLE as i32))?;
             state.target_hwnd = target;
+            state.lost_target = std::ptr::null_mut();
             state.selection_pending = false;
             state.reposition_pending = false;
             state.is_minimized = false;
+            state.shown_by_user = false;
+            state.moved_while_minimized = false;
             state.offset_x = offset_x;
             state.offset_y = offset_y;
             Ok(())
@@ -135,6 +147,44 @@ impl MagneticManager {
             state.reposition_pending = false;
             if !state.is_minimized && !state.target_hwnd.is_null() {
                 reposition_main_to_target(state);
+            }
+        });
+    }
+
+    pub fn show_until_next_minimize(&mut self) {
+        MAGNETIC_INSTANCE.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                state.shown_by_user = true;
+            }
+        });
+    }
+
+    pub fn hides_main_window(&self) -> bool {
+        MAGNETIC_INSTANCE.with(|cell| {
+            cell.borrow().as_ref().is_some_and(|state| {
+                state.is_minimized && state.minimize_with_target && !state.shown_by_user
+            })
+        })
+    }
+
+    pub fn lost_target(&self, target: HWND) -> bool {
+        MAGNETIC_INSTANCE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|state| !target.is_null() && state.lost_target == target)
+        })
+    }
+
+    pub fn remember_offset(&self) {
+        MAGNETIC_INSTANCE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            let Some(state) = state.as_mut().filter(|state| !state.target_hwnd.is_null()) else {
+                return;
+            };
+            if state.is_minimized {
+                state.moved_while_minimized = true;
+            } else {
+                store_current_offset(state);
             }
         });
     }
@@ -156,31 +206,12 @@ impl MagneticManager {
         }
     }
 
-    fn calculate_offset(&self, target: HWND) -> io::Result<(i32, i32)> {
-        unsafe {
-            let mut target_rect: RECT = std::mem::zeroed();
-            let mut main_rect: RECT = std::mem::zeroed();
-
-            if GetWindowRect(target, &mut target_rect) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if GetWindowRect(self.main_hwnd, &mut main_rect) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-
-            let offset_x = main_rect.left - target_rect.left;
-            let offset_y = main_rect.top - target_rect.top;
-
-            Ok((offset_x, offset_y))
-        }
-    }
-
     unsafe extern "system" fn win_event_proc(
         _hook: HWINEVENTHOOK,
         event: u32,
         hwnd: HWND,
         id_object: i32,
-        _id_child: i32,
+        id_child: i32,
         _id_event_thread: u32,
         _dwms_event_time: u32,
     ) {
@@ -198,6 +229,7 @@ impl MagneticManager {
 
             match event {
                 EVENT_SYSTEM_FOREGROUND => try_select_foreground_target(state, hwnd),
+                EVENT_OBJECT_DESTROY if id_child == 0 => on_target_destroyed(state, hwnd),
                 EVENT_OBJECT_LOCATIONCHANGE => on_target_location_changed(state, hwnd),
                 EVENT_SYSTEM_MINIMIZESTART => on_target_minimize_start(state, hwnd),
                 EVENT_SYSTEM_MINIMIZEEND => on_target_minimize_end(state, hwnd),
@@ -226,6 +258,32 @@ fn try_select_foreground_target(state: &mut MagneticState, hwnd: HWND) {
     }
 }
 
+fn on_target_destroyed(state: &mut MagneticState, hwnd: HWND) {
+    if hwnd.is_null() || hwnd != state.target_hwnd {
+        return;
+    }
+    state.target_hwnd = std::ptr::null_mut();
+    state.lost_target = hwnd;
+    state.selection_pending = true;
+    state.reposition_pending = false;
+    if std::mem::take(&mut state.is_minimized) && state.window_visible {
+        unsafe {
+            let _ = ShowWindow(state.main_hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+    if unsafe {
+        PostMessageW(
+            state.main_hwnd,
+            WM_APP_MAGNETIC_TARGET_LOST,
+            hwnd as WPARAM,
+            0 as LPARAM,
+        )
+    } == 0
+    {
+        tracing::warn!("Failed to report the lost magnetic target");
+    }
+}
+
 fn on_target_location_changed(state: &mut MagneticState, hwnd: HWND) {
     if hwnd != state.target_hwnd || state.is_minimized || state.reposition_pending {
         return;
@@ -237,10 +295,15 @@ fn on_target_location_changed(state: &mut MagneticState, hwnd: HWND) {
 }
 
 fn on_target_minimize_start(state: &mut MagneticState, hwnd: HWND) {
-    if hwnd != state.target_hwnd || !state.minimize_with_target {
+    if hwnd != state.target_hwnd {
         return;
     }
     state.is_minimized = true;
+    state.shown_by_user = false;
+    state.moved_while_minimized = false;
+    if !state.minimize_with_target {
+        return;
+    }
     unsafe {
         let _ = ShowWindow(state.main_hwnd, SW_HIDE);
     }
@@ -256,7 +319,40 @@ fn on_target_minimize_end(state: &mut MagneticState, hwnd: HWND) {
             let _ = ShowWindow(state.main_hwnd, SW_SHOWNOACTIVATE);
         }
     }
-    reposition_main_to_target(state);
+    if state.moved_while_minimized {
+        store_current_offset(state);
+    } else {
+        reposition_main_to_target(state);
+    }
+}
+
+fn calculate_offset(main: HWND, target: HWND) -> io::Result<(i32, i32)> {
+    unsafe {
+        let mut target_rect: RECT = std::mem::zeroed();
+        let mut main_rect: RECT = std::mem::zeroed();
+
+        if GetWindowRect(target, &mut target_rect) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if GetWindowRect(main, &mut main_rect) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        let offset_x = main_rect.left - target_rect.left;
+        let offset_y = main_rect.top - target_rect.top;
+
+        Ok((offset_x, offset_y))
+    }
+}
+
+fn store_current_offset(state: &mut MagneticState) {
+    match calculate_offset(state.main_hwnd, state.target_hwnd) {
+        Ok((offset_x, offset_y)) => {
+            state.offset_x = offset_x;
+            state.offset_y = offset_y;
+        }
+        Err(error) => tracing::warn!("Failed to update the magnetic offset: {error}"),
+    }
 }
 
 fn reposition_main_to_target(state: &MagneticState) {

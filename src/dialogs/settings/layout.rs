@@ -49,7 +49,8 @@ impl SettingsDialog {
             }
         }
         self.current_tab = new_tab;
-        if let Ok(engine) = self.draft.borrow().translation.get_engine() {
+        let engine = self.draft.borrow().translation.get_engine();
+        if let Ok(engine) = engine {
             self.update_engine_controls(engine);
         }
         self.adjust_dialog_size_for_tab(new_tab);

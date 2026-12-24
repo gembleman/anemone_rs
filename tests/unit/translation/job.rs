@@ -120,7 +120,9 @@ fn local_engine_rejects_unsupported_language_pair() {
     );
     assert_eq!(
         result.err(),
-        Some(TranslationConfigError::UnsupportedLanguagePair { engine: "local_engine" })
+        Some(TranslationConfigError::UnsupportedLanguagePair {
+            engine: "local_engine"
+        })
     );
 }
 

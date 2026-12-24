@@ -2,7 +2,9 @@ use std::mem::zeroed;
 
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::ScreenToClient,
+    Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, RGN_ERROR, RGN_OR, ScreenToClient, SetWindowRgn,
+    },
     UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetClientRect, GetWindowLongW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT,
         HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, MINMAXINFO, SW_HIDE,
@@ -96,15 +98,58 @@ pub fn set_min_track_size(mm: &mut MINMAXINFO, min_width: i32, min_height: i32) 
     mm.ptMinTrackSize.y = min_height;
 }
 
-pub fn point_in_any_rect(hwnd: HWND, x: i32, y: i32, rects: &[RECT]) -> bool {
-    if rects.is_empty() {
-        return false;
+#[derive(Debug, Default)]
+pub struct WindowRegion(Option<Vec<[i32; 4]>>);
+
+impl WindowRegion {
+    pub fn apply(&mut self, hwnd: HWND, rects: Option<&[RECT]>) {
+        let next = rects.map(|rects| {
+            rects
+                .iter()
+                .map(|rect| [rect.left, rect.top, rect.right, rect.bottom])
+                .collect::<Vec<_>>()
+        });
+        if next == self.0 {
+            return;
+        }
+        if set_window_region(hwnd, next.as_deref()) {
+            self.0 = next;
+        } else {
+            tracing::warn!("window region update failed");
+        }
     }
-    let mut pt = POINT { x, y };
-    unsafe {
-        let _ = ScreenToClient(hwnd, &mut pt);
-    }
-    rects
-        .iter()
-        .any(|r| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom)
 }
+
+fn set_window_region(hwnd: HWND, rects: Option<&[[i32; 4]]>) -> bool {
+    unsafe {
+        let Some(rects) = rects else {
+            return SetWindowRgn(hwnd, std::ptr::null_mut(), 1) != 0;
+        };
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_null() {
+            return false;
+        }
+        for &[left, top, right, bottom] in rects {
+            let part = CreateRectRgn(left, top, right, bottom);
+            if part.is_null() {
+                DeleteObject(region);
+                return false;
+            }
+            let combined = CombineRgn(region, region, part, RGN_OR);
+            DeleteObject(part);
+            if combined == RGN_ERROR {
+                DeleteObject(region);
+                return false;
+            }
+        }
+        if SetWindowRgn(hwnd, region, 1) == 0 {
+            DeleteObject(region);
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/window.rs"]
+mod tests;

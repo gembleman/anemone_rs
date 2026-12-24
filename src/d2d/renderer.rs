@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use windows::{
     Win32::{
         Foundation::E_UNEXPECTED,
@@ -23,7 +21,7 @@ use super::{
 pub struct D2DRenderer {
     pub(super) d2d_factory: ID2D1Factory1,
     pub(super) dwrite_factory: IDWriteFactory,
-    pub(super) brush_cache: HashMap<u32, ID2D1SolidColorBrush>,
+    pub(super) brush: Option<ID2D1SolidColorBrush>,
     pub(super) stroke_style: Option<ID2D1StrokeStyle>,
     pub(super) text_cache: [Option<TextLayoutCache>; MeasureSlot::COUNT],
     pub(super) outline_bitmap: [Option<OutlineBitmap>; MeasureSlot::COUNT],
@@ -57,7 +55,7 @@ impl D2DRenderer {
             Ok(Self {
                 d2d_factory,
                 dwrite_factory,
-                brush_cache: HashMap::new(),
+                brush: None,
                 stroke_style: Some(stroke_style),
                 text_cache: [const { None }; MeasureSlot::COUNT],
                 measure_cache: MeasureCache::new(),
@@ -78,7 +76,8 @@ impl D2DRenderer {
         target: &ID2D1RenderTarget,
         color: u32,
     ) -> Result<ID2D1SolidColorBrush> {
-        if let Some(brush) = self.brush_cache.get(&color) {
+        if let Some(brush) = &self.brush {
+            unsafe { brush.SetColor(&argb_to_color_f(color)) };
             return Ok(brush.clone());
         }
         let brush = unsafe {
@@ -90,7 +89,7 @@ impl D2DRenderer {
                 }),
             )?
         };
-        self.brush_cache.insert(color, brush.clone());
+        self.brush = Some(brush.clone());
         Ok(brush)
     }
 
@@ -197,7 +196,7 @@ impl D2DRenderer {
     }
 
     pub fn invalidate_device_caches(&mut self) {
-        self.brush_cache.clear();
+        self.brush = None;
         self.text_cache = [const { None }; MeasureSlot::COUNT];
         self.measure_cache = MeasureCache::new();
         self.outline_bitmap = [const { None }; MeasureSlot::COUNT];

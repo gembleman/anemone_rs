@@ -25,7 +25,7 @@ impl App {
                 HookEvent::AttachFailed { pid, error } => {
                     tracing::error!(pid, "후킹 연결 실패: {error}");
                     self.handle_hook_detached(true);
-                    crate::dialogs::hook_find::notify_attach_failed();
+                    crate::dialogs::hook_find::notify_detached();
                     crate::dialogs::helpers::show_error_message(
                         self.hwnd,
                         "후킹 연결 실패",
@@ -73,6 +73,7 @@ impl App {
         let saved_profile = self
             .model
             .config
+            .effective()
             .hook
             .saved_profile(&process_name, exe_sha256.as_deref())
             .cloned();
@@ -91,10 +92,19 @@ impl App {
             sha256: exe_sha256,
         }));
         self.pause_clipboard_capture("게임 후킹");
-        self.model.config.hook.enabled = true;
-        self.model.config.hook.last_target_pid = pid;
-        self.model.config.hook.last_target_name = process_name;
-        if !self.services.config_save.request(self.model.config.clone()) {
+        self.model.config.change(
+            |_| (pid, process_name),
+            |target, (pid, name)| {
+                target.hook.enabled = true;
+                target.hook.last_target_pid = pid;
+                target.hook.last_target_name = name;
+            },
+        );
+        if !self
+            .services
+            .config_save
+            .request(self.model.config.committed().clone())
+        {
             tracing::warn!("마지막 후킹 대상 저장 요청 실패");
         }
 
@@ -219,11 +229,11 @@ impl App {
             crate::dialogs::hook_find::observe_text(text);
         }
 
-        if !self.model.config.hook.enabled {
+        if !self.model.config.effective().hook.enabled {
             return;
         }
 
-        let max_len = self.model.config.hook.max_text_length;
+        let max_len = self.model.config.effective().hook.max_text_length;
         for text in ready
             .into_iter()
             .filter(|text| crate::dialogs::hook_find::accepts(text.source))

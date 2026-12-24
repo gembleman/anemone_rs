@@ -1,7 +1,7 @@
 use crate::config::TranslationConfig;
 use crate::translation::custom::CustomApiCallParams;
 use crate::translation::server_engine::ServerEngineCallParams;
-use crate::translation::{LocalEngineConfig, Language, TranslationEngine};
+use crate::translation::{Language, LocalEngineConfig, TranslationEngine};
 
 use super::{PreparedEngineKind, PreparedJob, TranslationConfigError};
 

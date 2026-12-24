@@ -65,9 +65,9 @@ fn rendered_lengths_match_unicode_text_in_every_mode() {
         store.push(entry);
     }
     for (filter, expected) in [
-        (BacklogFilter::All, [23, 7, 5]),
-        (BacklogFilter::Original, [16, 5, 5]),
-        (BacklogFilter::Translation, [7, 2, 0]),
+        (BacklogFilter::All, [20, 5, 4]),
+        (BacklogFilter::Original, [14, 4, 4]),
+        (BacklogFilter::Translation, [6, 1, 0]),
     ] {
         assert_eq!(
             store.render_entry_lengths(filter, true).collect::<Vec<_>>(),
@@ -79,7 +79,7 @@ fn rendered_lengths_match_unicode_text_in_every_mode() {
                 .iter()
                 .map(|entry| {
                     BacklogStore::render_entry(entry, filter, add_linefeed)
-                        .map(|segment| segment.text.encode_utf16().count())
+                        .map(|segment| view_length(&segment.text))
                         .sum::<usize>()
                 })
                 .collect::<Vec<_>>();
@@ -91,6 +91,48 @@ fn rendered_lengths_match_unicode_text_in_every_mode() {
             );
         }
     }
+}
+
+#[test]
+fn view_length_counts_each_line_break_as_one_position() {
+    assert_eq!(view_length("a\r\nb\rc\nd"), 7);
+    assert_eq!(view_length("\n\r"), 2);
+    assert_eq!(view_length("😀\r\n"), 3);
+    assert_eq!(view_length("a\0b"), 1);
+}
+
+#[test]
+fn export_replaces_the_target_instead_of_truncating_it() {
+    let directory =
+        std::env::temp_dir().join(format!("anemone-backlog-replace-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("backlog.txt");
+    let previous = directory.join("previous.txt");
+    std::fs::write(&path, "이전 내용").unwrap();
+    std::fs::hard_link(&path, &previous).unwrap();
+
+    let mut store = BacklogStore::new();
+    let _ = store.push(sample_entry());
+    store.export_utf8(&path).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&previous).unwrap(), "이전 내용");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("원문"));
+    assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn shutdown_wait_covers_a_running_export_up_to_its_limit() {
+    static TRACKER: ExportTracker = ExportTracker::new();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    TRACKER
+        .spawn(move || {
+            let _ = released.recv();
+        })
+        .unwrap();
+    assert_eq!(TRACKER.wait(Duration::from_millis(20)), 1);
+    release.send(()).unwrap();
+    assert_eq!(TRACKER.wait(Duration::from_secs(5)), 0);
 }
 
 #[test]

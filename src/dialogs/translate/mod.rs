@@ -201,7 +201,7 @@ impl TranslateDialog {
         )
     }
 
-    pub(crate) fn current_session() -> Option<u64> {
-        DialogHost::<Self>::with_state(|dialog| dialog.session)
+    pub(crate) fn activate() -> bool {
+        DialogHost::<Self>::activate().is_some()
     }
 }

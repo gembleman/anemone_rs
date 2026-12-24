@@ -146,6 +146,7 @@ impl TranslateDialog {
         }
         if self.get_source_text() != self.last_submitted_source {
             self.in_flight_id = None;
+            self.set_dest_text("");
             return;
         }
         self.in_flight_id = None;
@@ -189,6 +190,7 @@ impl TranslateDialog {
     pub(super) fn invalidate_translation_route(&mut self) {
         if self.in_flight_id.take().is_some() {
             self.translation_service.cancel(self.hwnd);
+            self.set_dest_text("");
         }
         self.last_submitted_source.clear();
     }

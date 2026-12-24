@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{
     Foundation::{E_FAIL, HWND, POINT, RECT},
-    Graphics::Gdi::UpdateWindow,
+    Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, UpdateWindow,
+    },
     UI::Controls::{TCHITTESTINFO, TCM_HITTEST},
     UI::HiDpi::AdjustWindowRectExForDpi,
     UI::Input::KeyboardAndMouse::ReleaseCapture,
@@ -21,7 +23,13 @@ pub fn show_error_message(owner: HWND, title: &str, message: &str) {
     }
 }
 
-type Deferred = (isize, u32, usize, isize);
+struct Deferred {
+    hwnd: isize,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    suggested_rect: Option<RECT>,
+}
 type PretranslateFn = unsafe fn(HWND, &MSG) -> bool;
 type ResourceDialog = (HWND, PretranslateFn);
 thread_local! {
@@ -30,10 +38,16 @@ thread_local! {
 }
 
 pub unsafe fn defer_dialog_message(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) {
-    DEFERRED_DIALOG_MESSAGES.with(|q| {
-        q.borrow_mut()
-            .push_back((hwnd as isize, msg, wparam, lparam))
+    push_deferred(Deferred {
+        hwnd: hwnd as isize,
+        msg,
+        wparam,
+        lparam,
+        suggested_rect: None,
     });
+}
+fn push_deferred(message: Deferred) {
+    DEFERRED_DIALOG_MESSAGES.with(|q| q.borrow_mut().push_back(message));
 }
 pub fn flush_deferred_dialog_messages(hwnd: HWND) {
     let raw = hwnd as isize;
@@ -42,7 +56,7 @@ pub fn flush_deferred_dialog_messages(hwnd: HWND) {
         let mut out = Vec::new();
         let mut keep = VecDeque::new();
         while let Some(v) = q.pop_front() {
-            if v.0 == raw {
+            if v.hwnd == raw {
                 out.push(v)
             } else {
                 keep.push_back(v)
@@ -51,14 +65,33 @@ pub fn flush_deferred_dialog_messages(hwnd: HWND) {
         *q = keep;
         out
     });
-    for (_, msg, wp, lp) in pending {
+    for message in pending {
         unsafe {
-            PostMessageW(hwnd, msg, wp, lp);
+            match message.suggested_rect {
+                Some(rect) => {
+                    SendMessageW(
+                        hwnd,
+                        message.msg,
+                        message.wparam,
+                        (&rect as *const RECT) as isize,
+                    );
+                }
+                None => {
+                    PostMessageW(hwnd, message.msg, message.wparam, message.lparam);
+                }
+            }
         }
     }
 }
-pub unsafe fn defer_dialog_dpi_change(hwnd: HWND, wparam: usize, _lparam: isize) {
-    unsafe { defer_dialog_message(hwnd, WM_DPICHANGED, wparam, 0) };
+pub unsafe fn defer_dialog_dpi_change(hwnd: HWND, wparam: usize, lparam: isize) {
+    let suggested_rect = unsafe { (lparam as *const RECT).as_ref() }.copied();
+    push_deferred(Deferred {
+        hwnd: hwnd as isize,
+        msg: WM_DPICHANGED,
+        wparam,
+        lparam: 0,
+        suggested_rect,
+    });
 }
 
 pub fn register_resource_dialog(hwnd: HWND, pretranslate_message: PretranslateFn) {
@@ -134,6 +167,15 @@ pub fn enable_tab_client_drag(tab: HWND, subclass_id: usize) {
     }
 }
 
+fn centered_within(owner: RECT, width: i32, height: i32, work: RECT) -> (i32, i32) {
+    let x = owner.left + (owner.right - owner.left - width) / 2;
+    let y = owner.top + (owner.bottom - owner.top - height) / 2;
+    (
+        x.min(work.right - width).max(work.left),
+        y.min(work.bottom - height).max(work.top),
+    )
+}
+
 pub unsafe fn center_dialog_on_monitor(hwnd: HWND, parent: HWND) {
     let mut r = RECT::default();
     let mut p = RECT::default();
@@ -143,11 +185,22 @@ pub unsafe fn center_dialog_on_monitor(hwnd: HWND, parent: HWND) {
         }
         let w = r.right - r.left;
         let h = r.bottom - r.top;
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor = MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST);
+        let work = if GetMonitorInfoW(monitor, &mut info) != 0 {
+            info.rcWork
+        } else {
+            p
+        };
+        let (x, y) = centered_within(p, w, h, work);
         SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
-            p.left + (p.right - p.left - w) / 2,
-            p.top + (p.bottom - p.top - h) / 2,
+            x,
+            y,
             0,
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
@@ -155,23 +208,21 @@ pub unsafe fn center_dialog_on_monitor(hwnd: HWND, parent: HWND) {
     }
 }
 
-pub fn design_to_window_size(hwnd: HWND, design_w: i32, design_h: i32) -> (i32, i32) {
+fn window_size_for_client(design_w: i32, design_h: i32, dpi: u32) -> (i32, i32) {
     let mut r = RECT {
         left: 0,
         top: 0,
-        right: design_w,
-        bottom: design_h,
+        right: crate::dpi::scale(design_w, dpi),
+        bottom: crate::dpi::scale(design_h, dpi),
     };
     unsafe {
-        AdjustWindowRectExForDpi(
-            &mut r,
-            WS_OVERLAPPEDWINDOW,
-            0,
-            0,
-            crate::dpi::dpi_for_window(hwnd),
-        );
+        AdjustWindowRectExForDpi(&mut r, WS_OVERLAPPEDWINDOW, 0, 0, dpi);
     }
     (r.right - r.left, r.bottom - r.top)
+}
+
+pub fn design_to_window_size(hwnd: HWND, design_w: i32, design_h: i32) -> (i32, i32) {
+    window_size_for_client(design_w, design_h, crate::dpi::dpi_for_window(hwnd))
 }
 pub fn rescale_dialog_children_for_dpi(_hwnd: HWND, _old_dpi: u32, _new_dpi: u32) {}
 pub unsafe fn show_dialog_window(hwnd: HWND) {
@@ -220,6 +271,29 @@ pub fn set_dlg_item_text(hwnd: HWND, ctrl_id: u16, text: &str) {
 }
 pub fn get_dlg_item_text(hwnd: HWND, ctrl_id: u16) -> String {
     get_window_text(unsafe { GetDlgItem(hwnd, ctrl_id as i32) })
+}
+pub(crate) fn combobox_input_text(combo: HWND, notify_code: u32) -> String {
+    if notify_code == CBN_SELCHANGE {
+        unsafe {
+            let selected = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+            if selected >= 0 {
+                let length = SendMessageW(combo, CB_GETLBTEXTLEN, selected as usize, 0);
+                if length >= 0 {
+                    let mut buffer = vec![0u16; length as usize + 1];
+                    let copied = SendMessageW(
+                        combo,
+                        CB_GETLBTEXT,
+                        selected as usize,
+                        buffer.as_mut_ptr() as isize,
+                    );
+                    if copied >= 0 {
+                        return String::from_utf16_lossy(&buffer[..copied as usize]);
+                    }
+                }
+            }
+        }
+    }
+    get_window_text(combo)
 }
 pub(crate) fn combobox_add_item(hwnd: HWND, text: &str) {
     let wide = to_wide(text);

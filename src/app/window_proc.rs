@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT},
     UI::WindowsAndMessaging::{
         DefWindowProcW, GetClientRect, GetWindowRect, HTCAPTION, HTTRANSPARENT, MINMAXINFO,
-        PostMessageW, PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        PostMessageW, PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos,
         WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
         WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_NCHITTEST,
         WM_NCRBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_TIMER,
@@ -16,13 +16,16 @@ use windows_sys::Win32::{
 };
 
 use super::messages::{
-    WM_APP_ACTION, WM_APP_DRAIN_DEFERRED, WM_APP_HOOK_STATE, WM_APP_MAGNETIC_REPOSITION,
-    WM_APP_MAGNETIC_TARGET_SELECTED, WM_APP_REFRESH, WM_APP_SET_MAGNETIC, WM_DEFERRED_PAINT,
-    WM_DEFERRED_RESIZE, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON, WM_UPDATE_PROGRESS,
-    WM_UPDATE_RESULT,
+    WM_APP_ACTION, WM_APP_DRAIN_DEFERRED, WM_APP_FILE_TRANSLATION_ENDED, WM_APP_HOOK_STATE,
+    WM_APP_MAGNETIC_REPOSITION, WM_APP_MAGNETIC_TARGET_LOST, WM_APP_MAGNETIC_TARGET_SELECTED,
+    WM_APP_REFRESH, WM_DEFERRED_PAINT, WM_DEFERRED_RESIZE, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
+    WM_UPDATE_PROGRESS, WM_UPDATE_RESULT,
 };
-use super::{APP, App};
+use super::{APP, App, TRAY_RESTORE_TIMER};
 use crate::window;
+
+const TRAY_RESTORE_ATTEMPTS: u8 = 10;
+const TRAY_RESTORE_DELAY_MS: u32 = 1_000;
 
 pub(super) const MIN_WINDOW_SIZE: i32 = 100;
 const RESIZE_BORDER_WIDTH: i32 = 8;
@@ -68,13 +71,14 @@ fn reentry_policy(msg: u32, taskbar_created_msg: u32) -> ReentryPolicy {
                 | WM_APP_ACTION
                 | WM_APP_DRAIN_DEFERRED
                 | WM_APP_MAGNETIC_REPOSITION
+                | WM_APP_MAGNETIC_TARGET_LOST
                 | WM_APP_MAGNETIC_TARGET_SELECTED
-                | WM_APP_SET_MAGNETIC
                 | WM_APP_HOOK_STATE
                 | WM_DEFERRED_RESIZE
                 | WM_DEFERRED_PAINT
                 | WM_TRANSLATION_COMPLETE
                 | WM_UPDATE_RESULT
+                | WM_APP_FILE_TRANSLATION_ENDED
                 | WM_UPDATE_PROGRESS
         ) =>
         {
@@ -94,7 +98,8 @@ impl App {
     ) -> Option<LRESULT> {
         unsafe {
             if self.taskbar_created_msg != 0 && msg == self.taskbar_created_msg {
-                self.tray.restore();
+                self.tray_restore_attempts = 0;
+                self.restore_tray_icon(hwnd);
                 return Some(0);
             }
             if msg == WM_DESTROY {
@@ -144,16 +149,45 @@ impl App {
         }
     }
 
+    pub(super) fn restore_tray_icon(&mut self, hwnd: HWND) {
+        if !self.tray.restore() {
+            self.schedule_tray_restore(hwnd);
+        }
+    }
+
+    pub(super) fn schedule_tray_restore(&mut self, hwnd: HWND) {
+        if self.tray_restore_attempts >= TRAY_RESTORE_ATTEMPTS {
+            tracing::warn!("tray icon could not be restored");
+            return;
+        }
+        self.tray_restore_attempts += 1;
+        if unsafe { SetTimer(hwnd, TRAY_RESTORE_TIMER, TRAY_RESTORE_DELAY_MS, None) } == 0 {
+            tracing::warn!("tray icon restore retry could not be scheduled");
+        }
+    }
+
     pub(super) fn remember_window_placement(&mut self, hwnd: HWND) {
         let mut rect = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
             tracing::warn!("GetWindowRect failed while recording window placement");
             return;
         }
-        self.model.config.window_x = Some(rect.left);
-        self.model.config.window_y = Some(rect.top);
-        self.model.config.window_width = Some(rect.right - rect.left);
-        self.model.config.window_height = Some(rect.bottom - rect.top);
+        self.model.config.change(
+            |_| {
+                (
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                )
+            },
+            |target, (x, y, width, height)| {
+                target.window_x = Some(x);
+                target.window_y = Some(y);
+                target.window_width = Some(width);
+                target.window_height = Some(height);
+            },
+        );
     }
 
     pub(super) fn sync_client_size(&mut self, hwnd: HWND) -> bool {
@@ -282,12 +316,7 @@ impl App {
                     let x = (lparam & 0xFFFF) as i16 as i32;
                     let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
                     if let Ok(app_ref) = app.try_borrow() {
-                        if app_ref.model.config.click_through {
-                            return HTTRANSPARENT as isize;
-                        }
-                        if !app_ref.full_hit_region
-                            && !window::point_in_any_rect(hwnd, x, y, &app_ref.hit_region)
-                        {
+                        if app_ref.model.config.effective().click_through {
                             return HTTRANSPARENT as isize;
                         }
                     }

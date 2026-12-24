@@ -6,7 +6,7 @@ use super::TranslationRequest;
 use super::dispatch::TranslationDispatch;
 use crate::translation::llm::LlmProvider;
 use crate::translation::{
-    DeepLStrategy, LocalEngineConfig, Language, PreparedEngineKind, TranslationError,
+    DeepLStrategy, Language, LocalEngineConfig, PreparedEngineKind, TranslationError,
     TranslationResult,
 };
 

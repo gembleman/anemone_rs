@@ -11,7 +11,10 @@ pub enum TranslationSettingChange {
     TargetLanguage(Language),
     LlmProvider(LlmProvider),
     DeepLStrategyRoundRobin(bool),
-    AddDeepLKey { tier: DeepLApiTier, key: String },
+    AddDeepLKey {
+        tier: DeepLApiTier,
+        key: String,
+    },
     RemoveDeepLKey(usize),
     PapagoClientId(String),
     PapagoClientSecret(String),
@@ -69,9 +72,7 @@ impl TranslationSettingsEditor {
             RemoveDeepLKey(index) => apply_remove_deepl_key(config, index),
             PapagoClientId(value) => set_if_changed(&mut config.papago_client_id, value),
             PapagoClientSecret(value) => set_if_changed(&mut config.papago_client_secret, value),
-            ServerEngineApiKey(value) => {
-                set_if_changed(&mut config.server_engine_api_key, value)
-            }
+            ServerEngineApiKey(value) => set_if_changed(&mut config.server_engine_api_key, value),
             LocalEnginePath(value) => set_if_changed(&mut config.local_engine_path, value),
             LocalEngineThreadsText(value) => apply_local_engine_threads(config, value)?,
             LlmModel(value) => set_if_changed(&mut config.llm.model, value),

@@ -14,6 +14,28 @@ use super::{
     style::TextRenderStyle,
 };
 
+impl TextRenderStyle {
+    pub(crate) fn hit_inflate(&self) -> f32 {
+        let shadow = if self.shadow_enabled {
+            self.shadow_offset_x
+                .saturating_abs()
+                .saturating_add(self.shadow_offset_y.saturating_abs())
+        } else {
+            0
+        };
+        let glyph_overhang = if matches!(self.font_style, 2 | 3) {
+            self.font_size / 2
+        } else {
+            self.font_size / 4
+        };
+        self.outline1_size
+            .saturating_add(self.outline2_size)
+            .saturating_add(shadow)
+            .saturating_add(glyph_overhang)
+            .saturating_add(1) as f32
+    }
+}
+
 impl D2DRenderer {
     pub fn compute_text_line_rects(
         &mut self,
@@ -113,3 +135,7 @@ impl D2DRenderer {
         Ok(&cache.rects)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/d2d/text_hit_test.rs"]
+mod tests;

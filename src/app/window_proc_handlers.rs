@@ -9,14 +9,14 @@ use windows_sys::Win32::{
 };
 
 use super::messages::{
-    WM_APP_ACTION, WM_APP_DRAIN_DEFERRED, WM_APP_HOOK_STATE, WM_APP_MAGNETIC_REPOSITION,
-    WM_APP_MAGNETIC_TARGET_SELECTED, WM_APP_REFRESH, WM_APP_SET_MAGNETIC, WM_DEFERRED_PAINT,
-    WM_DEFERRED_RESIZE, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON, WM_UPDATE_PROGRESS,
-    WM_UPDATE_RESULT,
+    WM_APP_ACTION, WM_APP_DRAIN_DEFERRED, WM_APP_FILE_TRANSLATION_ENDED, WM_APP_HOOK_STATE,
+    WM_APP_MAGNETIC_REPOSITION, WM_APP_MAGNETIC_TARGET_LOST, WM_APP_MAGNETIC_TARGET_SELECTED,
+    WM_APP_REFRESH, WM_DEFERRED_PAINT, WM_DEFERRED_RESIZE, WM_TRANSLATION_COMPLETE, WM_TRAY_ICON,
+    WM_UPDATE_PROGRESS, WM_UPDATE_RESULT,
 };
 use super::{
     App, CLIPBOARD_DEBOUNCE_TIMER, CLIPBOARD_READ_RETRY_TIMER, COMPOSITION_RETRY_TIMER,
-    FRAME_RETRY_TIMER, HOOK_MERGE_TIMER, MAGNETIC_NOTICE_TIMER,
+    FRAME_RETRY_TIMER, HOOK_MERGE_TIMER, MAGNETIC_NOTICE_TIMER, TRAY_RESTORE_TIMER,
 };
 
 impl App {
@@ -46,6 +46,9 @@ impl App {
                 WM_EXITSIZEMOVE => {
                     self.model.runtime.resizing = false;
                     self.remember_window_placement(hwnd);
+                    if let Some(magnetic) = self.magnetic.as_ref() {
+                        magnetic.remember_offset();
+                    }
                     if let Some(size) = self.model.runtime.pending_resize.take() {
                         if let Err(e) = self.resize(size.width, size.height) {
                             tracing::warn!("exit-resize failed: {e}");
@@ -61,6 +64,7 @@ impl App {
                 }
 
                 WM_DISPLAYCHANGE => {
+                    super::lifecycle::move_onto_screen(hwnd);
                     if let Err(e) = self.paint() {
                         tracing::warn!("paint failed on display change: {e}");
                     }
@@ -153,6 +157,12 @@ impl App {
                     Some(0)
                 }
 
+                WM_TIMER if wparam == TRAY_RESTORE_TIMER => {
+                    let _ = KillTimer(hwnd, TRAY_RESTORE_TIMER);
+                    self.restore_tray_icon(hwnd);
+                    Some(0)
+                }
+
                 WM_TIMER if wparam == FRAME_RETRY_TIMER => {
                     let _ = KillTimer(hwnd, FRAME_RETRY_TIMER);
                     self.frame_retry_scheduled = false;
@@ -216,13 +226,13 @@ impl App {
 
             _ if msg == WM_APP_DRAIN_DEFERRED => Some(0),
 
-            _ if msg == WM_APP_SET_MAGNETIC => {
-                self.apply_magnetic_request(wparam != 0);
+            _ if msg == WM_APP_MAGNETIC_TARGET_SELECTED => {
+                self.handle_magnetic_target_selected(wparam as HWND);
                 Some(0)
             }
 
-            _ if msg == WM_APP_MAGNETIC_TARGET_SELECTED => {
-                self.handle_magnetic_target_selected(wparam as HWND);
+            _ if msg == WM_APP_MAGNETIC_TARGET_LOST => {
+                self.handle_magnetic_target_lost(wparam as HWND);
                 Some(0)
             }
 
@@ -252,6 +262,11 @@ impl App {
 
             _ if msg == WM_UPDATE_RESULT => {
                 self.handle_update_result();
+                Some(0)
+            }
+
+            _ if msg == WM_APP_FILE_TRANSLATION_ENDED => {
+                self.apply_staged_update_when_idle();
                 Some(0)
             }
 

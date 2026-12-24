@@ -55,7 +55,7 @@ fn every_cli_engine_variant_maps_to_the_matching_translation_engine() {
     use crate::translation::TranslationEngine;
 
     let cases = [
-        (super::Engine::LocalEngine, TranslationEngine::LocalEngine),
+        (super::Engine::Local, TranslationEngine::LocalEngine),
         (super::Engine::Google, TranslationEngine::Google),
         (super::Engine::DeepL, TranslationEngine::DeepL),
         (super::Engine::Papago, TranslationEngine::Papago),

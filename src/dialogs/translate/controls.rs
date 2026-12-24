@@ -214,7 +214,7 @@ impl TranslateDialog {
             }
             EDIT_LLM_MODEL if notify_code == CBN_SELCHANGE || notify_code == CBN_EDITCHANGE => {
                 self.invalidate_translation_route();
-                self.apply_llm_model();
+                self.apply_llm_model(notify_code);
             }
             EDIT_LLM_API_KEY if notify_code == EN_CHANGE => {
                 self.invalidate_translation_route();

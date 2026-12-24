@@ -47,3 +47,22 @@ fn reset_hotkeys_restores_defaults_only_when_needed() {
     assert_eq!(hotkeys, defaults);
     assert!(!reset_hotkeys(&mut hotkeys));
 }
+
+#[test]
+fn modified_dialog_keys_are_captured_by_the_list() {
+    for key in [VK_TAB, VK_RETURN, VK_ESCAPE] {
+        for (ctrl, alt, win) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert_eq!(
+                list_dialog_code(key as u32, ctrl, alt, win),
+                DLGC_WANTMESSAGE
+            );
+        }
+        assert_eq!(list_dialog_code(key as u32, false, false, false), 0);
+        assert!(hotkey_from_state(key as u32, true, false, false, false).is_valid());
+    }
+    assert_eq!(list_dialog_code(u32::from(b'A'), true, false, false), 0);
+}

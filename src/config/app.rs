@@ -191,22 +191,6 @@ impl Config {
         Ok(())
     }
 
-    pub fn toggle_window_visible(&mut self) {
-        self.window_visible = !self.window_visible;
-    }
-
-    pub fn toggle_click_through(&mut self) {
-        self.click_through = !self.click_through;
-    }
-
-    pub fn toggle_background_visible(&mut self) {
-        self.background_visible = !self.background_visible;
-    }
-
-    pub fn toggle_border_visible(&mut self) {
-        self.border_visible = !self.border_visible;
-    }
-
     pub fn get_text_style_mut(&mut self, text_type: TextType) -> &mut TextStyle {
         match text_type {
             TextType::Name => &mut self.name_style,

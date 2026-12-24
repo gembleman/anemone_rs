@@ -29,7 +29,7 @@ impl App {
         let Some(hotkey) = self.hotkey.as_mut() else {
             return;
         };
-        let failures = hotkey.apply(&self.model.config.hotkeys);
+        let failures = hotkey.apply(&self.model.config.committed().hotkeys);
         show_hotkey_registration_failures(self.hwnd, &failures);
     }
 
