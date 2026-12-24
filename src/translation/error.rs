@@ -6,9 +6,6 @@ pub enum TranslationError {
     #[error("빈 텍스트입니다.")]
     EmptyText,
 
-    #[error("엔진이 초기화되지 않았습니다: {0}")]
-    EngineNotInitialized(&'static str),
-
     #[error("지원하지 않는 언어 쌍입니다.")]
     UnsupportedLanguagePair,
 
@@ -84,7 +81,6 @@ impl TranslationError {
     pub fn log_category(&self) -> &'static str {
         match self {
             Self::EmptyText => "empty_text",
-            Self::EngineNotInitialized(_) => "engine_not_initialized",
             Self::UnsupportedLanguagePair => "unsupported_language_pair",
             Self::UnsupportedLanguage { .. } => "unsupported_language",
             Self::MissingApiKey => "missing_api_key",

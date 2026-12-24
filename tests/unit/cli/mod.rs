@@ -3,9 +3,9 @@ use std::ffi::OsString;
 
 use super::{Cli, CliOutcome, run_with_argv};
 
-#[cfg(mys_private)]
-#[path = "mod_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "mod_server.rs"]
+mod server;
 
 fn argv(args: &[&str]) -> Vec<OsString> {
     args.iter().map(OsString::from).collect()
@@ -55,7 +55,7 @@ fn every_cli_engine_variant_maps_to_the_matching_translation_engine() {
     use crate::translation::TranslationEngine;
 
     let cases = [
-        (super::Engine::EzTrans, TranslationEngine::EzTrans),
+        (super::Engine::LocalEngine, TranslationEngine::LocalEngine),
         (super::Engine::Google, TranslationEngine::Google),
         (super::Engine::DeepL, TranslationEngine::DeepL),
         (super::Engine::Papago, TranslationEngine::Papago),
@@ -138,19 +138,19 @@ fn accepts_custom_engine() {
 }
 
 #[test]
-fn rejects_mys_translater_engine() {
+fn rejects_server_engine_engine() {
     assert!(
         Cli::try_parse_from([
             "anemone_rs",
             "translate",
             "테스트",
             "--engine",
-            "mys_translater",
+            "server_engine",
         ])
         .is_err()
     );
     assert!(
-        Cli::try_parse_from(["anemone_rs", "list-langs", "--engine", "mys_translater",]).is_err()
+        Cli::try_parse_from(["anemone_rs", "list-langs", "--engine", "server_engine",]).is_err()
     );
 }
 

@@ -5,7 +5,7 @@ use crate::config::TranslationConfig;
 use crate::translation::TranslationEngine;
 
 pub(crate) const ENGINES: [TranslationEngine; 6] = [
-    TranslationEngine::EzTrans,
+    TranslationEngine::LocalEngine,
     TranslationEngine::Google,
     TranslationEngine::DeepL,
     TranslationEngine::Papago,
@@ -49,8 +49,8 @@ mod tests {
 
     #[test]
     fn hook_only_engine_is_not_in_non_overlay_dialogs() {
-        assert!(!ENGINES.contains(&TranslationEngine::MysTranslater));
-        assert_eq!(index_from_engine(TranslationEngine::MysTranslater), None);
+        assert!(!ENGINES.contains(&TranslationEngine::ServerEngine));
+        assert_eq!(index_from_engine(TranslationEngine::ServerEngine), None);
     }
 
     #[test]

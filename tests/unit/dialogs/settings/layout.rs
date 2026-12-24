@@ -1,9 +1,9 @@
 use super::SettingsDialog;
 use crate::translation::TranslationEngine;
 
-#[cfg(mys_private)]
-#[path = "layout_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "layout_server.rs"]
+mod server;
 
 #[test]
 fn translation_panel_height_follows_the_selected_engine() {
@@ -13,7 +13,7 @@ fn translation_panel_height_follows_the_selected_engine() {
     );
     assert!(
         SettingsDialog::translation_height_for_engine(TranslationEngine::Papago)
-            < SettingsDialog::translation_height_for_engine(TranslationEngine::EzTrans)
+            < SettingsDialog::translation_height_for_engine(TranslationEngine::LocalEngine)
     );
     assert!(
         SettingsDialog::translation_height_for_engine(TranslationEngine::DeepL)

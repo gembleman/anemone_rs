@@ -1,12 +1,27 @@
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::TranslationRequest;
 use super::dispatch::TranslationDispatch;
 use crate::translation::llm::LlmProvider;
 use crate::translation::{
-    DeepLStrategy, Language, PreparedEngineKind, TranslationError, TranslationResult,
+    DeepLStrategy, LocalEngineConfig, Language, PreparedEngineKind, TranslationError,
+    TranslationResult,
 };
+
+pub(super) struct Translated {
+    pub(super) text: String,
+    pub(super) cache_engine_id: Option<String>,
+}
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
 
 impl TranslationDispatch {
     const MAX_RETRIES: u32 = 3;
@@ -75,8 +90,17 @@ impl TranslationDispatch {
         req: &TranslationRequest,
         client: &reqwest::Client,
     ) -> TranslationResult {
+        Self::translate_identified(req, client)
+            .await
+            .map(|translated| translated.text)
+    }
+
+    pub(super) async fn translate_identified(
+        req: &TranslationRequest,
+        client: &reqwest::Client,
+    ) -> Result<Translated, TranslationError> {
         let mut last_err = None;
-        let request_id = super::super::mys_translater::next_request_id();
+        let request_id = super::super::server_engine::next_request_id();
 
         let length = req.text.chars().count();
         let max = req.job.engine().max_input_chars();
@@ -136,33 +160,11 @@ impl TranslationDispatch {
         req: &TranslationRequest,
         client: &reqwest::Client,
         request_id: u64,
-    ) -> TranslationResult {
+    ) -> Result<Translated, TranslationError> {
         let languages = req.job.languages();
         let result = match req.job.engine().kind() {
-            PreparedEngineKind::EzTrans { .. } => {
-                let text = std::sync::Arc::clone(&req.text);
-                let source = languages.source();
-                let target = languages.target();
-
-                let process = match req.job.engine().eztrans_process() {
-                    Some(process) => process.clone(),
-                    None => {
-                        return Err(TranslationError::Engine(
-                            "EzTrans 실행 설정을 찾을 수 없습니다".into(),
-                        ));
-                    }
-                };
-
-                match tokio::task::spawn_blocking(move || {
-                    super::super::prepare_eztrans(&process.dictionary_path, &process.ehnd_path)
-                        .map_err(TranslationError::Engine)?;
-                    super::super::translate_with_eztrans(&text, source, target)
-                })
-                .await
-                {
-                    Ok(result) => result,
-                    Err(e) => Err(TranslationError::Engine(format!("EzTrans 실행 오류: {e}"))),
-                }
+            PreparedEngineKind::LocalEngine { process, .. } => {
+                return Self::translate_local_engine(req, process.clone()).await;
             }
             PreparedEngineKind::Google => {
                 super::super::google::translate_async_with_client(
@@ -236,8 +238,8 @@ impl TranslationDispatch {
                 }
                 result
             }
-            PreparedEngineKind::MysTranslater(params) => {
-                super::super::mys_translater::translate_async_with_client_for_request(
+            PreparedEngineKind::ServerEngine(params) => {
+                super::super::server_engine::translate_async_with_client_for_request(
                     client,
                     &req.text,
                     languages.source(),
@@ -258,6 +260,53 @@ impl TranslationDispatch {
                 .await
             }
         };
-        result.map(|translated| req.job.postprocess(translated))
+        result.map(|text| Translated {
+            text,
+            cache_engine_id: req.job.engine().cache_engine_id(),
+        })
+    }
+
+    async fn translate_local_engine(
+        req: &TranslationRequest,
+        process: LocalEngineConfig,
+    ) -> Result<Translated, TranslationError> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let _cancel_on_drop = CancelOnDrop(Arc::clone(&cancelled));
+        let text = Arc::clone(&req.text);
+        let job = req.job.clone();
+        tokio::task::spawn_blocking(move || {
+            let source_lines = text.split('\n').collect::<Vec<_>>();
+            let lines = source_lines
+                .iter()
+                .map(|line| line.strip_suffix('\r').unwrap_or(line))
+                .collect::<Vec<_>>();
+            let translation = crate::translation::local_engine::shared(&process)
+                .map_err(TranslationError::Engine)?
+                .translate_lines(&lines, &cancelled)
+                .map_err(|error| TranslationError::Engine(error.to_string()))?;
+            let text = translation
+                .lines
+                .into_iter()
+                .zip(source_lines)
+                .map(|(translated, source)| {
+                    translated.map_or_else(
+                        || source.to_string(),
+                        |text| {
+                            let ending = if source.ends_with('\r') { "\r" } else { "" };
+                            job.postprocess(text) + ending
+                        },
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(Translated {
+                text,
+                cache_engine_id: translation
+                    .identity
+                    .map(|identity| job.engine().local_engine_cache_id(&identity)),
+            })
+        })
+        .await
+        .map_err(|error| TranslationError::Engine(format!("로컬 엔진 실행 오류: {error}")))?
     }
 }

@@ -9,10 +9,10 @@ impl SettingsDialog {
         self.initialize_numeric_controls(&config)?;
         self.initialize_checkbox_controls(&config)?;
         self.initialize_translation_engine_selection(&config)?;
-        self.initialize_eztrans_values(&config)?;
+        self.initialize_local_engine_values(&config)?;
         self.initialize_deepl_values(&config)?;
         self.initialize_papago_values(&config)?;
-        self.initialize_mys_translater_values(&config)?;
+        self.initialize_server_engine_values(&config)?;
         self.initialize_llm_values(&config)?;
         self.initialize_llm_advanced_values(&config)
     }
@@ -114,23 +114,22 @@ impl SettingsDialog {
         Ok(())
     }
 
-    fn initialize_eztrans_values(&self, config: &Config) -> Result<()> {
+    fn initialize_local_engine_values(&self, config: &Config) -> Result<()> {
         self.set_text(
-            ctrl_id::EZTRANS_DICTIONARY_EDIT,
-            &config.translation.eztrans_dictionary_path,
+            ctrl_id::LOCAL_ENGINE_PATH_EDIT,
+            &config.translation.local_engine_path,
         )?;
-        self.set_text(ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL, "")?;
+        self.set_text(ctrl_id::LOCAL_ENGINE_WARNING_LABEL, "")?;
         self.set_text(
-            ctrl_id::EZTRANS_EHND_EDIT,
-            &config.translation.eztrans_ehnd_path,
-        )?;
-        self.set_text(ctrl_id::EZTRANS_EHND_WARNING_LABEL, "")?;
-        self.set_text(
-            ctrl_id::EZTRANS_DICTIONARY_COUNT_LABEL,
+            ctrl_id::POSTPROCESS_COUNT_LABEL,
             &format!(
                 "후처리 사전: {}",
-                config.translation.eztrans_postprocess_dictionary.len()
+                config.translation.postprocess_dictionary.len()
             ),
+        )?;
+        self.set_text(
+            ctrl_id::LOCAL_ENGINE_THREADS_EDIT,
+            &config.translation.local_engine_threads.to_string(),
         )
     }
 
@@ -166,8 +165,8 @@ impl SettingsDialog {
         )
     }
 
-    fn initialize_mys_translater_values(&self, _config: &Config) -> Result<()> {
-        self.refresh_mys_token_status();
+    fn initialize_server_engine_values(&self, _config: &Config) -> Result<()> {
+        self.refresh_server_token_status();
         Ok(())
     }
 

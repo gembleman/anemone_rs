@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use super::pipeline::{FilePipelineServices, run_with_services};
 use super::{FileTranslationError, FileTranslationProgress, FileTranslationRequest};
 use crate::sync_util::lock_or_recover;
-use crate::translation::EzTransProcessPoolRegistry;
 
 #[derive(Clone)]
 pub struct CancelHandle(pub(super) Arc<AtomicBool>);
@@ -132,10 +131,7 @@ impl FileTranslationSupervisor {
             accepting: AtomicBool::new(true),
             next_id: AtomicU64::new(1),
             workers: Mutex::new(HashMap::new()),
-            pipeline_services: FilePipelineServices::new(
-                http_client,
-                Arc::new(EzTransProcessPoolRegistry::new()),
-            ),
+            pipeline_services: FilePipelineServices::new(http_client),
         }
     }
 

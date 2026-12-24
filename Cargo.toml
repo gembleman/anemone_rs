@@ -45,6 +45,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Pipes",
@@ -63,7 +64,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"
-eztrans_core = { path = "../eztrans_scratch/eztrans64_rs/crates/eztrans_core" }
 lunahook_rs = { path = "../eztrans_scratch/lunahook_rs" }
 time = { version = "0.3", default-features = false, features = [
     "local-offset",
@@ -101,6 +101,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 aho-corasick = { version = "1.1.5", default-features = false, features = [
     "std",
 ] }
+parking_lot = "0.13.0"
 
 [build-dependencies]
 winresource = "0.1"

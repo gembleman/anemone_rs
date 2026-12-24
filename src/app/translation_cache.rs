@@ -193,7 +193,7 @@ impl TranslationCacheStore {
             [],
         )
         .map_err(CacheError::Query)?;
-        crate::translation::mys_usage::initialize_schema(&conn).map_err(CacheError::Query)?;
+        crate::translation::server_usage::initialize_schema(&conn).map_err(CacheError::Query)?;
         Ok(conn)
     }
 

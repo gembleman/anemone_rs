@@ -41,8 +41,11 @@ impl GlossaryDialog {
         Self::show_for(parent, settings, DictionaryTarget::Llm)
     }
 
-    pub(crate) fn show_eztrans(parent: HWND, settings: Rc<RefCell<SettingsDraft>>) -> Result<HWND> {
-        Self::show_for(parent, settings, DictionaryTarget::EzTransPostprocess)
+    pub(crate) fn show_postprocess(
+        parent: HWND,
+        settings: Rc<RefCell<SettingsDraft>>,
+    ) -> Result<HWND> {
+        Self::show_for(parent, settings, DictionaryTarget::Postprocess)
     }
 
     fn show_for(
@@ -75,7 +78,7 @@ impl GlossaryDialog {
         self.refresh_listbox();
         let title = match self.draft.target() {
             DictionaryTarget::Llm => "LLM 사전 편집",
-            DictionaryTarget::EzTransPostprocess => "EzTrans 후처리 사전 편집",
+            DictionaryTarget::Postprocess => "로컬 엔진 후처리 사전 편집",
         };
         set_window_text(self.hwnd, title)?;
         Ok(())
@@ -88,7 +91,7 @@ impl GlossaryDialog {
                 self.draft.clone().commit(&mut self.settings.borrow_mut());
                 let message = match self.draft.target() {
                     DictionaryTarget::Llm => WM_GLOSSARY_APPLIED,
-                    DictionaryTarget::EzTransPostprocess => WM_EZTRANS_DICTIONARY_APPLIED,
+                    DictionaryTarget::Postprocess => WM_POSTPROCESS_APPLIED,
                 };
                 let _ = unsafe { PostMessageW(self.owner, message, 0, 0) };
             }
@@ -171,8 +174,8 @@ impl HostedDialog for GlossaryDialog {
     fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
         let draft = match init.target {
             DictionaryTarget::Llm => GlossaryDraft::from_config(&init.settings.borrow()),
-            DictionaryTarget::EzTransPostprocess => {
-                GlossaryDraft::from_eztrans_config(&init.settings.borrow())
+            DictionaryTarget::Postprocess => {
+                GlossaryDraft::from_postprocess_config(&init.settings.borrow())
             }
         };
         let dialog = Self {
@@ -209,4 +212,4 @@ impl HostedDialog for GlossaryDialog {
 }
 
 pub(crate) const WM_GLOSSARY_APPLIED: u32 = WM_APP + 20;
-pub(crate) const WM_EZTRANS_DICTIONARY_APPLIED: u32 = WM_APP + 21;
+pub(crate) const WM_POSTPROCESS_APPLIED: u32 = WM_APP + 21;

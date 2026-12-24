@@ -1,8 +1,8 @@
 use super::mem::MemSnapshot;
 use super::{
-    BoundedTranslationCache, read_input_line, translate_eztrans_window, validate_and_count_reader,
+    BoundedTranslationCache, read_input_line, translate_window, validate_and_count_reader,
 };
-use crate::translation::BenchmarkEzTransBatchTranslator as EzTransBatchTranslator;
+use crate::translation::BenchmarkBatchTranslator as BatchTranslator;
 use std::fs::File;
 use std::io::BufReader;
 use std::sync::Arc;
@@ -41,37 +41,25 @@ fn measures_utf8_preflight_allocations() {
 }
 
 struct MockBatchTranslator {
-    process_count: usize,
     translated_lines: AtomicUsize,
 }
 
-impl EzTransBatchTranslator for MockBatchTranslator {
-    fn process_count(&self) -> usize {
-        self.process_count
-    }
-
-    fn translate_batches(
+impl BatchTranslator for MockBatchTranslator {
+    fn translate(
         &self,
-        batches: Vec<Vec<Arc<str>>>,
+        lines: &[Arc<str>],
         _cancelled: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Vec<Vec<String>>, String> {
-        self.translated_lines.fetch_add(
-            batches.iter().map(Vec::len).sum::<usize>(),
-            Ordering::Relaxed,
-        );
-        Ok(batches
-            .into_iter()
-            .map(|batch| {
-                batch
-                    .into_iter()
-                    .map(|text| format!("번역:{text}"))
-                    .collect()
-            })
+    ) -> Result<Vec<Option<String>>, crate::translation::BenchmarkBatchError> {
+        self.translated_lines
+            .fetch_add(lines.len(), Ordering::Relaxed);
+        Ok(lines
+            .iter()
+            .map(|text| Some(format!("번역:{text}")))
             .collect())
     }
 }
 
-fn eztrans_job() -> crate::file_trans::FileTranslationRequest {
+fn local_engine_job() -> crate::file_trans::FileTranslationRequest {
     use crate::translation::{Language, PreparedJob};
     crate::file_trans::FileTranslationRequest {
         input_files: Vec::new(),
@@ -79,14 +67,7 @@ fn eztrans_job() -> crate::file_trans::FileTranslationRequest {
         write_type: super::WriteType::TranslationOnly,
         no_trans_linefeed: true,
         cancel_token: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        translation: PreparedJob::eztrans(
-            "test.dll".into(),
-            "test-dat".into(),
-            1,
-            Language::Jpn,
-            Language::Kor,
-        )
-        .unwrap(),
+        translation: PreparedJob::google(Language::Jpn, Language::Kor).unwrap(),
     }
 }
 
@@ -104,10 +85,9 @@ fn large_fixture_streams_in_bounded_windows_and_translates_each_unique_line_once
     );
 
     let translator = MockBatchTranslator {
-        process_count: 8,
         translated_lines: AtomicUsize::new(0),
     };
-    let job = eztrans_job();
+    let job = local_engine_job();
     let mut cache = BoundedTranslationCache::new(100_000);
     let mut reader = BufReader::with_capacity(256 * 1024, File::open(&path).unwrap());
     let mut first_line = true;
@@ -126,7 +106,7 @@ fn large_fixture_streams_in_bounded_windows_and_translates_each_unique_line_once
         if window.is_empty() {
             break;
         }
-        let translated = translate_eztrans_window(&window, &job, &translator, &mut cache).unwrap();
+        let translated = translate_window(&window, &job, &translator, &mut cache).unwrap();
         assert_eq!(translated.len(), window.len());
         assert_eq!(
             translated[0].as_deref(),

@@ -9,8 +9,8 @@ pub const TEXT_SIZE_MAX: i32 = 100;
 pub const OUTLINE_SIZE_MIN: i32 = 0;
 pub const OUTLINE_SIZE_MAX: i32 = 20;
 
-pub const EZTRANS_PROCESS_COUNT_MIN: u32 = 1;
-pub const EZTRANS_PROCESS_COUNT_MAX: u32 = 16;
+pub const LOCAL_ENGINE_THREADS_MIN: u32 = 1;
+pub const LOCAL_ENGINE_THREADS_MAX: u32 = 8;
 pub const LLM_MAX_TOKENS_MIN: u32 = 1;
 pub const LLM_MAX_TOKENS_MAX: u32 = 32_000;
 pub const LLM_DEBOUNCE_MS_MIN: u32 = 0;
@@ -47,15 +47,8 @@ pub fn outline_size(value: i32) -> i32 {
     value.clamp(OUTLINE_SIZE_MIN, OUTLINE_SIZE_MAX)
 }
 
-pub fn eztrans_process_count(value: u32) -> u32 {
-    value.clamp(EZTRANS_PROCESS_COUNT_MIN, EZTRANS_PROCESS_COUNT_MAX)
-}
-
-pub fn eztrans_process_count_usize(value: usize) -> usize {
-    value.clamp(
-        EZTRANS_PROCESS_COUNT_MIN as usize,
-        EZTRANS_PROCESS_COUNT_MAX as usize,
-    )
+pub fn local_engine_threads(value: u32) -> u32 {
+    value.clamp(LOCAL_ENGINE_THREADS_MIN, LOCAL_ENGINE_THREADS_MAX)
 }
 
 pub fn llm_max_tokens(value: u32) -> u32 {

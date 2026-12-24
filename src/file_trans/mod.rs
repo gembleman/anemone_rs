@@ -1,10 +1,10 @@
 mod error;
-mod eztrans;
 mod input;
 mod output;
 mod pipeline;
 mod progress;
 mod supervisor;
+mod window;
 
 use std::collections::HashSet;
 use std::fs;
@@ -15,7 +15,6 @@ use std::sync::atomic::AtomicBool;
 use crate::translation::PreparedJob;
 
 pub use error::FileTranslationError;
-pub(crate) use eztrans::split_eztrans_batch;
 pub(crate) use input::read_utf8_preview;
 pub(crate) use pipeline::run;
 pub use progress::{FileTranslationProgress, FileTranslationSummary};
@@ -23,10 +22,8 @@ pub use supervisor::{FileTranslationSupervisor, FileTranslationTask};
 
 #[cfg(feature = "benchmark")]
 pub mod benchmark_support {
-    pub use super::eztrans::{
-        BoundedTranslationCache, split_eztrans_batch, translate_eztrans_window,
-    };
     pub use super::input::{read_input_line, validate_and_count_reader};
+    pub use super::window::{BoundedTranslationCache, translate_window};
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -161,13 +158,13 @@ pub(crate) fn default_output_paths(
 mod tests;
 
 #[cfg(test)]
-use eztrans::{BoundedTranslationCache, partition_eztrans_batches, translate_eztrans_window};
-#[cfg(test)]
 use input::{InputLine, LineEnding, read_input_line, validate_and_count_reader};
 #[cfg(test)]
 use output::{PendingOutput, write_output};
 #[cfg(test)]
 use pipeline::{TranslationContext, translate_line};
+#[cfg(test)]
+use window::{BoundedTranslationCache, translate_window};
 
 #[cfg(test)]
 #[path = "../../tests/unit/file_trans/worker.rs"]

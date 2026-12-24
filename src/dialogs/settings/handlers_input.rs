@@ -67,7 +67,7 @@ impl SettingsDialog {
         }
         self.apply_engine_state(engine);
         if engine.requires_hook_session() && !crate::hook::session_active() {
-            self.show_mys_translater_hook_notice();
+            self.show_server_engine_hook_notice();
         }
     }
 
@@ -148,12 +148,12 @@ impl SettingsDialog {
             .apply_translation_change(TranslationSettingChange::DeepLStrategyRoundRobin(sel == 1));
     }
 
-    fn show_mys_translater_hook_notice(&self) {
+    fn show_server_engine_hook_notice(&self) {
         unsafe {
             let _ = MessageBoxW(
                 self.hwnd,
-                crate::win32::to_wide("MyS Translater는 게임 텍스트를 후킹해 번역하는 엔진입니다.\n먼저 메뉴의 '후킹 관리…'에서 게임을 후킹해 주세요.").as_ptr(),
-                crate::win32::to_wide("MyS Translater").as_ptr(),
+                crate::win32::to_wide("서버 엔진은 게임 텍스트를 후킹해 번역하는 엔진입니다.\n먼저 메뉴의 '후킹 관리…'에서 게임을 후킹해 주세요.").as_ptr(),
+                crate::win32::to_wide("서버 엔진").as_ptr(),
                 MB_OK | MB_ICONINFORMATION,
             );
         }
@@ -177,6 +177,7 @@ impl SettingsDialog {
         let change = match ctrl_id {
             PAPAGO_ID_EDIT => TranslationSettingChange::PapagoClientId(text),
             PAPAGO_SECRET_EDIT => TranslationSettingChange::PapagoClientSecret(text),
+            LOCAL_ENGINE_THREADS_EDIT => TranslationSettingChange::LocalEngineThreadsText(text),
             LLM_MODEL_EDIT => TranslationSettingChange::LlmModel(text),
             LLM_API_KEY_EDIT => TranslationSettingChange::LlmApiKey(text),
             LLM_SYSTEM_PROMPT_EDIT => TranslationSettingChange::LlmSystemPrompt(text),
@@ -188,6 +189,10 @@ impl SettingsDialog {
         if let Err(error) = self.apply_translation_change(change) {
             tracing::warn!("번역 설정 입력을 적용할 수 없습니다: {error}");
             match ctrl_id {
+                LOCAL_ENGINE_THREADS_EDIT => {
+                    let value = self.draft.borrow().translation.local_engine_threads;
+                    self.set_control_text(ctrl_id, &value.to_string());
+                }
                 LLM_MAX_TOKENS_EDIT => {
                     let value = self.draft.borrow().translation.llm.max_tokens;
                     self.set_control_text(ctrl_id, &value.to_string());
@@ -202,6 +207,9 @@ impl SettingsDialog {
                 }
                 _ => {}
             }
+        } else if ctrl_id == LOCAL_ENGINE_THREADS_EDIT {
+            let value = self.draft.borrow().translation.local_engine_threads;
+            self.set_control_text(ctrl_id, &value.to_string());
         } else if ctrl_id == LLM_TEMPERATURE_EDIT {
             let value = self.draft.borrow().translation.llm.temperature;
             self.update_trackbar_pos(

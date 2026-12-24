@@ -1,17 +1,17 @@
 use aho_corasick::{AhoCorasick, MatchKind};
 
-use crate::config::EzTransPostprocessEntry;
+use crate::config::PostprocessEntry;
 
 #[cfg(feature = "benchmark")]
-pub use self::apply_eztrans_dictionary as benchmark_apply_eztrans_dictionary;
+pub use self::apply_postprocess_dictionary as benchmark_apply_postprocess_dictionary;
 
-pub struct EzTransPostprocessMatcher {
+pub struct PostprocessMatcher {
     replacements: Vec<String>,
     automaton: AhoCorasick,
 }
 
-impl EzTransPostprocessMatcher {
-    pub fn new(dictionary: &[EzTransPostprocessEntry]) -> Option<Self> {
+impl PostprocessMatcher {
+    pub fn new(dictionary: &[PostprocessEntry]) -> Option<Self> {
         let entries = dictionary
             .iter()
             .filter(|entry| !entry.source.is_empty())
@@ -25,7 +25,7 @@ impl EzTransPostprocessMatcher {
         {
             Ok(automaton) => automaton,
             Err(error) => {
-                tracing::warn!("EzTrans 후처리 automaton 구성 실패: {error}");
+                tracing::warn!("로컬 엔진 후처리 automaton 구성 실패: {error}");
                 return None;
             }
         };
@@ -59,11 +59,8 @@ impl EzTransPostprocessMatcher {
 }
 
 #[cfg(any(test, feature = "benchmark"))]
-pub fn apply_eztrans_dictionary(
-    translated: String,
-    dictionary: &[EzTransPostprocessEntry],
-) -> String {
-    match EzTransPostprocessMatcher::new(dictionary) {
+pub fn apply_postprocess_dictionary(translated: String, dictionary: &[PostprocessEntry]) -> String {
+    match PostprocessMatcher::new(dictionary) {
         Some(matcher) => matcher.apply(translated),
         None => translated,
     }

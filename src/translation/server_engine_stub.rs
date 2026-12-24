@@ -3,19 +3,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::Language;
 use super::{TranslationError, TranslationResult};
 
+pub(crate) const DISPLAY_NAME: &str = "서버 엔진";
 const UNAVAILABLE: &str =
-    "이 빌드에는 MyS Translater 엔진이 들어 있지 않습니다. 다른 번역 엔진을 선택해 주세요.";
+    "이 빌드에는 서버 엔진이 들어 있지 않습니다. 다른 번역 엔진을 선택해 주세요.";
 
 static NEXT_CALL_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 #[allow(dead_code)]
-pub struct MysTranslaterCallParams {
+pub struct ServerEngineCallParams {
     pub base_url: String,
     pub api_token: String,
 }
 
-impl MysTranslaterCallParams {
+impl ServerEngineCallParams {
     pub fn validate(&self) -> Result<(), String> {
         Err(UNAVAILABLE.to_string())
     }
@@ -34,7 +35,7 @@ pub(crate) async fn translate_async_with_client_for_request(
     _text: &str,
     _source: Language,
     _target: Language,
-    _params: &MysTranslaterCallParams,
+    _params: &ServerEngineCallParams,
     _request_id: u64,
 ) -> TranslationResult {
     Err(TranslationError::Engine(UNAVAILABLE.to_string()))

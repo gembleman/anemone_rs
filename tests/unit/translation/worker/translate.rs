@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-#[cfg(mys_private)]
-#[path = "translate_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "translate_server.rs"]
+mod server;
 
 #[test]
 fn retry_after_overrides_exponential_backoff() {

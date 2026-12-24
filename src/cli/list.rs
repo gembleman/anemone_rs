@@ -19,7 +19,7 @@ pub(super) fn engines() -> Result<(), String> {
 pub(super) fn languages(args: LanguagesArgs) -> Result<(), String> {
     let engine = args
         .engine
-        .map_or(TranslationEngine::Google, TranslationEngine::from);
+        .map_or_else(TranslationEngine::default, TranslationEngine::from);
     let source = engine.supported_source_languages();
     let target = engine.supported_target_languages();
 

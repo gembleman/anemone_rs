@@ -1,8 +1,8 @@
 use super::*;
 
-#[cfg(mys_private)]
-#[path = "persistence_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "persistence_server.rs"]
+mod server;
 
 #[test]
 fn save_replaces_the_previous_generation_without_leaving_extra_files() {

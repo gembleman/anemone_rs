@@ -5,11 +5,9 @@ use std::sync::atomic::Ordering;
 
 use super::translate::translate_lines;
 use super::{FILE_HTTP_BATCH_LINES, FileJob, FileRuntime, PROGRESS_REPORT_INTERVAL};
-use crate::file_trans::eztrans::{
-    EZTRANS_WINDOW_MAX_CHARS, EZTRANS_WINDOW_MAX_LINES, translate_eztrans_window,
-};
 use crate::file_trans::input::{InputLine, open_utf8_translation_input, read_input_line};
 use crate::file_trans::output::{PendingOutput, write_output};
+use crate::file_trans::window::{WINDOW_MAX_CHARS, WINDOW_MAX_LINES, translate_window};
 use crate::file_trans::{FileTranslationError, FileTranslationProgress, FileTranslationRequest};
 
 pub(super) fn process_single_file(
@@ -44,7 +42,6 @@ pub(super) fn process_single_file(
                 lines,
                 translated_lines,
                 has_more_after: next_line.is_some(),
-                line_count: file.line_count,
                 job_data: file.job_data,
             },
             &mut line_index,
@@ -63,7 +60,7 @@ fn collect_batch<R: BufRead>(
     first_line: InputLine,
 ) -> Result<(Vec<InputLine>, Option<InputLine>), FileTranslationError> {
     if job_data.translation.engine().is_blocking() {
-        collect_eztrans_window(reader, input_path, first_line)
+        collect_window(reader, input_path, first_line)
     } else {
         collect_http_batch(reader, input_path, first_line)
     }
@@ -88,7 +85,7 @@ fn collect_http_batch<R: BufRead>(
     }
 }
 
-fn collect_eztrans_window<R: BufRead>(
+fn collect_window<R: BufRead>(
     reader: &mut R,
     input_path: &Path,
     mut line: InputLine,
@@ -99,11 +96,11 @@ fn collect_eztrans_window<R: BufRead>(
         let separator_chars = usize::from(!lines.is_empty());
         let line_chars = line.text.chars().count();
         let exceeds_window = !lines.is_empty()
-            && (lines.len() >= EZTRANS_WINDOW_MAX_LINES
+            && (lines.len() >= WINDOW_MAX_LINES
                 || window_chars
                     .saturating_add(separator_chars)
                     .saturating_add(line_chars)
-                    > EZTRANS_WINDOW_MAX_CHARS);
+                    > WINDOW_MAX_CHARS);
         if exceeds_window {
             return Ok((lines, Some(line)));
         }
@@ -125,28 +122,28 @@ fn translate_batch(
     runtime: &mut FileRuntime<'_>,
 ) -> Result<BatchTranslations, FileTranslationError> {
     if job_data.translation.engine().is_blocking() {
-        let pool = runtime.eztrans_pool.ok_or_else(|| {
-            FileTranslationError::backend("EzTrans 파일 번역 helper 풀이 준비되지 않았습니다")
+        let translator = runtime.batch_translator.ok_or_else(|| {
+            FileTranslationError::backend("파일 번역 helper가 준비되지 않았습니다")
         })?;
-        translate_eztrans_window(lines, job_data, pool, &mut runtime.eztrans_cache)
-            .map(BatchTranslations::EzTrans)
+        translate_window(lines, job_data, translator, &mut runtime.window_cache)
+            .map(BatchTranslations::Window)
     } else {
         translate_lines(lines, job_data, runtime.translation).map(BatchTranslations::Http)
     }
 }
 
 enum BatchTranslations {
-    EzTrans(Vec<Option<Arc<str>>>),
+    Window(Vec<Option<Arc<str>>>),
     Http(Vec<String>),
 }
 
 impl BatchTranslations {
     fn iter(&self) -> impl Iterator<Item = Option<&str>> {
-        let (eztrans, http) = match self {
-            Self::EzTrans(lines) => (lines.as_slice(), &[][..]),
+        let (window, http) = match self {
+            Self::Window(lines) => (lines.as_slice(), &[][..]),
             Self::Http(lines) => (&[][..], lines.as_slice()),
         };
-        eztrans
+        window
             .iter()
             .map(|line| line.as_deref())
             .chain(http.iter().map(|line| Some(line.as_str())))
@@ -157,7 +154,6 @@ struct BatchWrite<'a> {
     lines: Vec<InputLine>,
     translated_lines: BatchTranslations,
     has_more_after: bool,
-    line_count: usize,
     job_data: &'a FileTranslationRequest,
 }
 
@@ -187,7 +183,7 @@ fn write_batch(
         *line_index += 1;
         *global_current += 1;
         if *line_index == 1
-            || *line_index == batch.line_count
+            || batch_index + 1 == batch_len
             || line_index.is_multiple_of(PROGRESS_REPORT_INTERVAL)
         {
             report(FileTranslationProgress::FileProgress(*line_index as i32));

@@ -14,6 +14,10 @@ use std::sync::mpsc as std_mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(server_private)]
+#[path = "dispatch_local_engine.rs"]
+mod local_engine;
+
 #[derive(Default)]
 struct TestNotifier {
     notifications: AtomicUsize,
@@ -148,7 +152,16 @@ fn late_response_after_unregister_is_discarded_without_notification() {
     old_route.set_latest(1);
     shared.unregister(target);
 
-    TranslationDispatch::route_response(&shared, target, &old_route, 1, Ok("late".to_string()));
+    TranslationDispatch::route_response(
+        &shared,
+        target,
+        &old_route,
+        1,
+        TranslationResponse {
+            result: Ok("late".to_string()),
+            cache_engine_id: None,
+        },
+    );
 
     assert!(shared.state.lock().unwrap().pending.is_empty());
     assert_eq!(notifier.notifications.load(Ordering::Relaxed), 0);

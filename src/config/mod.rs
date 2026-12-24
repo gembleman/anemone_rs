@@ -4,9 +4,9 @@ mod hook;
 pub mod hotkey;
 pub(crate) mod limits;
 mod llm;
-#[cfg_attr(not(mys_private), path = "secret_stub.rs")]
+#[cfg_attr(not(server_private), path = "secret_stub.rs")]
 pub(crate) mod secret;
-#[cfg(mys_private)]
+#[cfg(server_private)]
 mod secret_key;
 mod text;
 mod translation;
@@ -20,5 +20,5 @@ pub use hotkey::{HotkeyConfig, HotkeySlot, HotkeySpec};
 pub use llm::{LlmConfig, LlmGlossaryEntry};
 pub use text::{ColorType, TextAlign, TextStyle, TextType};
 pub use translation::{
-    EzTransPostprocessEntry, TranslationConfig, TranslationRoute, TranslationRouteConfig,
+    PostprocessEntry, TranslationConfig, TranslationRoute, TranslationRouteConfig,
 };

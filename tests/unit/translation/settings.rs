@@ -9,13 +9,7 @@ fn clamps_numeric_inputs_and_reports_domain_change() {
     )
     .unwrap();
     assert_eq!(config.llm.max_tokens, 32_000);
-    assert_eq!(
-        result,
-        TranslationSettingsChangeResult {
-            changed: true,
-            runtime_sync_required: false
-        }
-    );
+    assert!(result);
 }
 
 #[test]
@@ -47,26 +41,6 @@ fn invalid_numeric_inputs_leave_config_unchanged() {
 }
 
 #[test]
-fn engine_and_eztrans_changes_request_runtime_sync() {
-    let mut config = TranslationConfig::default();
-    let result = TranslationSettingsEditor::apply(
-        &mut config,
-        TranslationSettingChange::Engine(TranslationEngine::Google),
-    )
-    .unwrap();
-    assert!(result.runtime_sync_required);
-    let result = TranslationSettingsEditor::apply(
-        &mut config,
-        TranslationSettingChange::AddDeepLKey {
-            tier: DeepLApiTier::Pro,
-            key: "secret".into(),
-        },
-    )
-    .unwrap();
-    assert!(!result.runtime_sync_required);
-}
-
-#[test]
 fn auxiliary_deepl_keys_are_normalized_and_kept_unique() {
     let mut config = TranslationConfig::default();
     assert!(
@@ -78,7 +52,6 @@ fn auxiliary_deepl_keys_are_normalized_and_kept_unique() {
             }
         )
         .unwrap()
-        .changed
     );
     assert_eq!(config.deepl_keys, ["key"]);
     assert!(
@@ -90,12 +63,10 @@ fn auxiliary_deepl_keys_are_normalized_and_kept_unique() {
             }
         )
         .unwrap()
-        .changed
     );
     assert!(
         TranslationSettingsEditor::apply(&mut config, TranslationSettingChange::RemoveDeepLKey(0))
             .unwrap()
-            .changed
     );
     assert!(config.deepl_keys.is_empty());
 }
@@ -146,7 +117,7 @@ fn reasoning_effort_selection_updates_llm_config() {
         TranslationSettingChange::LlmReasoningEffort(Some(ReasoningEffort::High)),
     )
     .unwrap();
-    assert!(result.changed);
+    assert!(result);
     assert_eq!(config.llm.reasoning_effort, Some(ReasoningEffort::High));
 
     let result = TranslationSettingsEditor::apply(
@@ -154,7 +125,7 @@ fn reasoning_effort_selection_updates_llm_config() {
         TranslationSettingChange::LlmReasoningEffort(None),
     )
     .unwrap();
-    assert!(result.changed);
+    assert!(result);
     assert_eq!(config.llm.reasoning_effort, None);
 }
 
@@ -185,7 +156,7 @@ fn llm_provider_change_restores_each_providers_settings() {
         TranslationSettingChange::LlmProvider(LlmProvider::Anthropic),
     )
     .unwrap();
-    assert!(result.changed);
+    assert!(result);
     assert_eq!(config.llm.model, "");
     assert_eq!(config.llm.api_key, "");
     assert_eq!(
@@ -283,26 +254,20 @@ fn engine_change_normalizes_unsupported_languages() {
 
     let result = TranslationSettingsEditor::apply(
         &mut config,
-        TranslationSettingChange::Engine(TranslationEngine::EzTrans),
+        TranslationSettingChange::Engine(TranslationEngine::LocalEngine),
     )
     .unwrap();
 
-    assert_eq!(config.engine, "eztrans");
+    assert_eq!(config.engine, "local_engine");
     assert_eq!(config.source_lang, "ja");
     assert_eq!(config.target_lang, "ko");
-    assert_eq!(
-        result,
-        TranslationSettingsChangeResult {
-            changed: true,
-            runtime_sync_required: true,
-        }
-    );
+    assert!(result);
 }
 
 #[test]
 fn engine_change_preserves_supported_languages() {
     let mut config = TranslationConfig {
-        engine: "eztrans".into(),
+        engine: "local_engine".into(),
         source_lang: "ja".into(),
         target_lang: "ko".into(),
         ..TranslationConfig::default()
@@ -329,7 +294,7 @@ fn normalized_engine_change_builds_translation_job_spec() {
 
     TranslationSettingsEditor::apply(
         &mut config,
-        TranslationSettingChange::Engine(TranslationEngine::EzTrans),
+        TranslationSettingChange::Engine(TranslationEngine::LocalEngine),
     )
     .unwrap();
 
@@ -338,18 +303,18 @@ fn normalized_engine_change_builds_translation_job_spec() {
 
 #[test]
 fn identical_engine_language_and_string_changes_have_no_follow_up_policy() {
-    let mut config = TranslationConfig::default();
+    let mut config = TranslationConfig {
+        engine: "local_engine".into(),
+        ..TranslationConfig::default()
+    };
 
     for change in [
-        TranslationSettingChange::Engine(TranslationEngine::EzTrans),
+        TranslationSettingChange::Engine(TranslationEngine::LocalEngine),
         TranslationSettingChange::SourceLanguage(Language::Jpn),
         TranslationSettingChange::TargetLanguage(Language::Kor),
         TranslationSettingChange::LlmModel(config.llm.model.clone()),
     ] {
-        assert_eq!(
-            TranslationSettingsEditor::apply(&mut config, change).unwrap(),
-            TranslationSettingsChangeResult::default()
-        );
+        assert!(!TranslationSettingsEditor::apply(&mut config, change).unwrap());
     }
 }
 
@@ -378,108 +343,5 @@ fn custom_api_selection_changes_only_the_registered_name() {
     assert_eq!(config.custom_api, "second");
     assert_eq!(config.custom_apis[0].name, "first");
     assert_eq!(config.custom_apis[1].name, "second");
-    assert!(result.changed);
-    assert!(!result.runtime_sync_required);
-}
-
-fn eztrans_fixture_dir(case: &str) -> std::path::PathBuf {
-    let directory = std::env::temp_dir().join(format!("anemone_eztrans_{case}"));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-#[test]
-fn both_eztrans_paths_are_required() {
-    assert!(TranslationSettingsEditor::eztrans_dictionary_invalid(""));
-    assert!(TranslationSettingsEditor::eztrans_dictionary_invalid("   "));
-    assert!(TranslationSettingsEditor::eztrans_ehnd_invalid(""));
-    assert!(TranslationSettingsEditor::eztrans_ehnd_invalid("   "));
-}
-
-#[test]
-fn the_flat_dictionary_name_is_accepted_regardless_of_casing() {
-    let directory = eztrans_fixture_dir("dictionary_ok");
-    let dictionary = directory.join("JISJK.FLAT.BIN");
-    std::fs::write(&dictionary, b"stub").unwrap();
-
-    assert!(!TranslationSettingsEditor::eztrans_dictionary_invalid(
-        &dictionary.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_flat_file_with_an_unexpected_name_is_reported_as_invalid() {
-    let directory = eztrans_fixture_dir("dictionary_wrong_name");
-    let unrelated = directory.join("SomeOther.bin");
-    std::fs::write(&unrelated, b"stub").unwrap();
-
-    assert!(TranslationSettingsEditor::eztrans_dictionary_invalid(
-        &unrelated.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_directory_is_not_accepted_as_the_dictionary() {
-    let directory = eztrans_fixture_dir("dictionary_is_dir");
-
-    assert!(TranslationSettingsEditor::eztrans_dictionary_invalid(
-        &directory.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_legacy_dll_is_not_accepted_as_the_dictionary() {
-    let directory = eztrans_fixture_dir("dictionary_legacy_dll");
-    let dictionary = directory.join("JisJK.dll");
-    std::fs::write(&dictionary, b"stub").unwrap();
-
-    assert!(TranslationSettingsEditor::eztrans_dictionary_invalid(
-        &dictionary.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn an_ehnd_folder_is_accepted() {
-    let root = eztrans_fixture_dir("ehnd_ok");
-    let directory = root.join("Ehnd");
-    std::fs::create_dir(&directory).unwrap();
-
-    assert!(!TranslationSettingsEditor::eztrans_ehnd_invalid(
-        &directory.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_folder_not_named_ehnd_is_reported_as_invalid() {
-    let directory = eztrans_fixture_dir("not_ehnd");
-
-    assert!(TranslationSettingsEditor::eztrans_ehnd_invalid(
-        &directory.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn a_file_is_not_accepted_as_the_ehnd_folder() {
-    let directory = eztrans_fixture_dir("ehnd_is_file");
-    let file = directory.join("Ehnd");
-    std::fs::write(&file, b"stub").unwrap();
-
-    assert!(TranslationSettingsEditor::eztrans_ehnd_invalid(
-        &file.to_string_lossy()
-    ));
-
-    let _ = std::fs::remove_dir_all(&directory);
+    assert!(result);
 }

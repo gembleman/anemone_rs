@@ -1,9 +1,15 @@
 use super::*;
 use crate::translation::TranslationError;
 
-#[cfg(mys_private)]
-#[path = "job_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "job_server.rs"]
+mod server;
+
+static CACHED_JOB_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn exclusive_job_cache() -> std::sync::MutexGuard<'static, ()> {
+    crate::sync_util::lock_or_recover(&CACHED_JOB_TESTS)
+}
 
 #[test]
 fn rejects_missing_credentials_without_exposing_values() {
@@ -21,43 +27,40 @@ fn rejects_missing_credentials_without_exposing_values() {
 
 #[test]
 fn from_config_cached_reuses_the_job_for_unchanged_config() {
-    let mut config = TranslationConfig {
-        engine: "eztrans".into(),
-        eztrans_postprocess_dictionary: vec![EzTransPostprocessEntry {
+    let _cache = exclusive_job_cache();
+    let config = TranslationConfig {
+        engine: "local_engine".into(),
+        postprocess_dictionary: vec![PostprocessEntry {
             source: "foo".into(),
             target: "bar".into(),
         }],
         ..TranslationConfig::default()
     };
-    config.eztrans_dictionary_path = "engine.dll".into();
-    config.eztrans_ehnd_path = "ehnd".into();
-
     let first = PreparedJob::from_config_cached(&config).unwrap();
     let second = PreparedJob::from_config_cached(&config).unwrap();
     assert!(
         Arc::ptr_eq(&first, &second),
         "같은 설정은 같은 PreparedJob 인스턴스를 재사용해야 합니다"
     );
-    let id = first.engine().cache_engine_id();
-    assert_eq!(second.engine().cache_engine_id(), id);
-    assert_ne!(id, "eztrans");
+    let id = first.engine().local_engine_cache_id("helper");
+    assert_eq!(second.engine().local_engine_cache_id("helper"), id);
+    assert_ne!(id, "local_engine:helper");
 }
 
 #[test]
 fn from_config_cached_rebuilds_when_the_dictionary_changes() {
+    let _cache = exclusive_job_cache();
     let mut config = TranslationConfig {
-        engine: "eztrans".into(),
+        engine: "local_engine".into(),
         ..TranslationConfig::default()
     };
-    config.eztrans_dictionary_path = "engine.dll".into();
-    config.eztrans_ehnd_path = "ehnd".into();
-    config.eztrans_postprocess_dictionary = vec![EzTransPostprocessEntry {
+    config.postprocess_dictionary = vec![PostprocessEntry {
         source: "A".into(),
         target: "B".into(),
     }];
 
     let with_dictionary_a = PreparedJob::from_config_cached(&config).unwrap();
-    config.eztrans_postprocess_dictionary = vec![EzTransPostprocessEntry {
+    config.postprocess_dictionary = vec![PostprocessEntry {
         source: "C".into(),
         target: "D".into(),
     }];
@@ -68,13 +71,14 @@ fn from_config_cached_rebuilds_when_the_dictionary_changes() {
         "사전이 바뀌면 새로 빌드해야 합니다"
     );
     assert_ne!(
-        with_dictionary_a.engine().cache_engine_id(),
-        with_dictionary_b.engine().cache_engine_id()
+        with_dictionary_a.engine().local_engine_cache_id("helper"),
+        with_dictionary_b.engine().local_engine_cache_id("helper")
     );
 }
 
 #[test]
 fn from_config_cached_rebuilds_when_llm_model_changes() {
+    let _cache = exclusive_job_cache();
     let mut config = TranslationConfig {
         engine: "llm".into(),
         llm: crate::config::LlmConfig {
@@ -90,30 +94,33 @@ fn from_config_cached_rebuilds_when_llm_model_changes() {
     let model_b = PreparedJob::from_config_cached(&config).unwrap();
 
     assert!(!Arc::ptr_eq(&model_a, &model_b));
-    assert_eq!(model_a.engine().cache_engine_id(), "llm:model-a");
-    assert_eq!(model_b.engine().cache_engine_id(), "llm:model-b");
+    assert!(
+        model_a
+            .engine()
+            .cache_engine_id()
+            .unwrap()
+            .starts_with("llm:model-a:")
+    );
+    assert!(
+        model_b
+            .engine()
+            .cache_engine_id()
+            .unwrap()
+            .starts_with("llm:model-b:")
+    );
 }
 
 #[test]
-fn validates_eztrans_paths_and_language_pair() {
-    let mut config = TranslationConfig {
-        engine: "eztrans".into(),
-        ..TranslationConfig::default()
-    };
-    config.eztrans_dictionary_path.clear();
-    assert_eq!(
-        PreparedJob::from_config(&config).err(),
-        Some(TranslationConfigError::MissingEzTransPath)
-    );
+fn local_engine_rejects_unsupported_language_pair() {
     let result = PreparedJob::with_engine_languages(
         &TranslationConfig::default(),
-        TranslationEngine::EzTrans,
+        TranslationEngine::LocalEngine,
         Language::Kor,
         Language::Jpn,
     );
     assert_eq!(
         result.err(),
-        Some(TranslationConfigError::UnsupportedLanguagePair { engine: "eztrans" })
+        Some(TranslationConfigError::UnsupportedLanguagePair { engine: "local_engine" })
     );
 }
 
@@ -166,81 +173,92 @@ fn prepared_engine_exposes_capabilities_without_credentials() {
         LanguagePair::new(Language::Jpn, Language::Kor)
     );
 
-    let eztrans = PreparedJob::eztrans(
-        "engine.dll".into(),
-        "ehnd".into(),
-        99,
-        Language::Jpn,
-        Language::Kor,
-    )
+    let local_engine = PreparedJob::from_config(&TranslationConfig {
+        engine: "local_engine".into(),
+        local_engine_threads: 99,
+        ..TranslationConfig::default()
+    })
     .unwrap();
-    assert!(eztrans.engine().is_blocking());
-    assert_eq!(
-        eztrans.engine().eztrans_process().unwrap().process_count,
-        16
-    );
+    assert!(local_engine.engine().is_blocking());
+    assert_eq!(local_engine.engine().local_engine().unwrap().threads, 8);
 }
 
 #[test]
-fn file_job_carries_normalized_eztrans_process_configuration() {
-    let config = TranslationConfig {
-        eztrans_process_count: 99,
+fn local_engine_job_carries_and_applies_its_own_postprocess_dictionary() {
+    let mut config = TranslationConfig {
+        engine: "local_engine".into(),
         ..TranslationConfig::default()
     };
-    let spec = PreparedJob::from_config(&config).unwrap();
-    assert_eq!(spec.engine().engine(), TranslationEngine::EzTrans);
-    let process = spec.engine().eztrans_process().unwrap();
-    assert_eq!(process.process_count, 16);
-    assert_eq!(process.dictionary_path, config.eztrans_dictionary_path);
-    assert_eq!(process.ehnd_path, config.eztrans_ehnd_path);
-}
-
-#[test]
-fn eztrans_job_carries_and_applies_its_own_postprocess_dictionary() {
-    let mut config = TranslationConfig::default();
-    config.eztrans_postprocess_dictionary = vec![crate::config::EzTransPostprocessEntry {
+    config.postprocess_dictionary = vec![crate::config::PostprocessEntry {
         source: "번역 전".into(),
         target: "번역 후".into(),
     }];
     let job = PreparedJob::from_config(&config).unwrap();
 
     assert_eq!(job.postprocess("번역 전 문장".into()), "번역 후 문장");
-    assert_ne!(job.engine().cache_engine_id(), "eztrans");
 
-    config.eztrans_postprocess_dictionary.clear();
+    config.postprocess_dictionary.clear();
     let without_dictionary = PreparedJob::from_config(&config).unwrap();
     assert_eq!(without_dictionary.postprocess("번역 전".into()), "번역 전");
-    assert_eq!(without_dictionary.engine().cache_engine_id(), "eztrans");
+    assert_ne!(
+        job.engine().local_engine_cache_id("helper"),
+        without_dictionary.engine().local_engine_cache_id("helper")
+    );
+    assert_eq!(
+        without_dictionary.engine().local_engine_cache_id("helper"),
+        "local_engine:helper"
+    );
 }
 
 #[test]
-fn relative_eztrans_paths_resolve_from_the_executable_data_directory() {
+fn editing_a_middle_dictionary_entry_rebuilds_the_job() {
+    let _cache = exclusive_job_cache();
+    let entry = |source: &str, target: &str| PostprocessEntry {
+        source: source.into(),
+        target: target.into(),
+    };
+    let mut config = TranslationConfig {
+        engine: "local_engine".into(),
+        postprocess_dictionary: vec![entry("a", "1"), entry("b", "2"), entry("c", "3")],
+        ..TranslationConfig::default()
+    };
+    assert_eq!(
+        PreparedJob::from_config_cached(&config)
+            .unwrap()
+            .postprocess("b".into()),
+        "2"
+    );
+
+    config.postprocess_dictionary[1]
+        .target
+        .replace_range(.., "9");
+
+    assert_eq!(
+        PreparedJob::from_config_cached(&config)
+            .unwrap()
+            .postprocess("b".into()),
+        "9"
+    );
+}
+
+#[test]
+fn relative_local_engine_path_resolves_from_the_executable_data_directory() {
     let config = TranslationConfig {
-        eztrans_dictionary_path: r"eztrans_dll\JisJK.flat.bin".into(),
-        eztrans_ehnd_path: r"eztrans_dll\Ehnd".into(),
+        engine: "local_engine".into(),
+        local_engine_path: r"engines\local_engine".into(),
         ..TranslationConfig::default()
     };
 
     let job = PreparedJob::from_config(&config).unwrap();
-    let process = job.engine().eztrans_process().unwrap();
+    let process = job.engine().local_engine().unwrap();
 
     assert_eq!(
-        process.dictionary_path,
+        process.folder,
         crate::runtime::data_dir()
-            .join(r"eztrans_dll\JisJK.flat.bin")
+            .join(r"engines\local_engine")
             .to_string_lossy()
     );
-    assert_eq!(
-        process.ehnd_path,
-        crate::runtime::data_dir()
-            .join(r"eztrans_dll\Ehnd")
-            .to_string_lossy()
-    );
-    assert_eq!(
-        config.eztrans_dictionary_path,
-        r"eztrans_dll\JisJK.flat.bin"
-    );
-    assert_eq!(config.eztrans_ehnd_path, r"eztrans_dll\Ehnd");
+    assert_eq!(config.local_engine_path, r"engines\local_engine");
 }
 
 #[test]
@@ -442,6 +460,7 @@ fn preserves_chinese_script_tags_and_papago_pair() {
 
 #[test]
 fn job_spec_rejects_invalid_config_values() {
+    let _cache = exclusive_job_cache();
     for config in [
         TranslationConfig {
             engine: "typo-engine".into(),
@@ -466,4 +485,88 @@ fn job_spec_rejects_invalid_config_values() {
             Err(TranslationConfigError::InvalidSetting(_))
         ));
     }
+}
+
+fn engine_id_after(base: &TranslationConfig, change: impl Fn(&mut TranslationConfig)) -> String {
+    let mut config = base.clone();
+    change(&mut config);
+    let job = PreparedJob::from_config_cached(&config).unwrap();
+    job.engine().cache_engine_id().unwrap()
+}
+
+#[test]
+fn every_llm_output_setting_changes_the_cache_id_and_the_api_key_does_not() {
+    let base = TranslationConfig {
+        engine: "llm".into(),
+        llm: crate::config::LlmConfig {
+            api_key: "first-key".into(),
+            ..crate::config::LlmConfig::default()
+        },
+        ..TranslationConfig::default()
+    };
+    let changes: [fn(&mut crate::config::LlmConfig); 11] = [
+        |llm| llm.provider = "anthropic".into(),
+        |llm| llm.model = "another-model".into(),
+        |llm| llm.base_url = "http://127.0.0.1:1".into(),
+        |llm| llm.system_prompt = "another prompt".into(),
+        |llm| llm.temperature += 0.1,
+        |llm| llm.top_p -= 0.1,
+        |llm| llm.frequency_penalty += 0.1,
+        |llm| llm.presence_penalty += 0.1,
+        |llm| llm.max_tokens += 1,
+        |llm| {
+            llm.reasoning_effort = Some(crate::translation::llm::ReasoningEffort::Low);
+        },
+        |llm| {
+            llm.glossary.push(crate::config::LlmGlossaryEntry {
+                source: "a".into(),
+                target: "b".into(),
+            });
+        },
+    ];
+
+    let original = engine_id_after(&base, |_| {});
+    for (index, change) in changes.into_iter().enumerate() {
+        let changed = engine_id_after(&base, |config| change(&mut config.llm));
+        assert_ne!(changed, original, "setting #{index}");
+    }
+    assert_eq!(
+        engine_id_after(&base, |config| config.llm.api_key = "second-key".into()),
+        original
+    );
+}
+
+#[test]
+fn every_custom_api_output_setting_changes_the_cache_id_and_secrets_stay_out() {
+    let base = TranslationConfig {
+        engine: "custom".into(),
+        custom_api: "first".into(),
+        custom_apis: vec![crate::config::CustomApiConfig {
+            name: "first".into(),
+            url: "http://127.0.0.1:1/translate".into(),
+            api_key: "first-key".into(),
+            headers: r#"{"x-token":"header-secret"}"#.into(),
+            ..crate::config::CustomApiConfig::default()
+        }],
+        ..TranslationConfig::default()
+    };
+    let changes: [fn(&mut crate::config::CustomApiConfig); 4] = [
+        |custom| custom.url = "http://127.0.0.1:2/translate".into(),
+        |custom| custom.headers = "{}".into(),
+        |custom| custom.request_template = r#"{"q":"{text}","v":2}"#.into(),
+        |custom| custom.response_path = "another.path".into(),
+    ];
+
+    let original = engine_id_after(&base, |_| {});
+    assert!(!original.contains("header-secret") && !original.contains("first-key"));
+    for (index, change) in changes.into_iter().enumerate() {
+        let changed = engine_id_after(&base, |config| change(&mut config.custom_apis[0]));
+        assert_ne!(changed, original, "setting #{index}");
+    }
+    assert_eq!(
+        engine_id_after(&base, |config| {
+            config.custom_apis[0].api_key = "second-key".into();
+        }),
+        original
+    );
 }

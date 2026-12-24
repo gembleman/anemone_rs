@@ -73,12 +73,12 @@ fn resolve_engine_reports_a_corrupted_config_engine() {
 }
 
 #[test]
-fn resolve_engine_rejects_mys_translater_from_config() {
+fn resolve_engine_rejects_server_engine_from_config() {
     let mut config = Config::default();
-    config.translation.engine = "mys_translater".to_string();
+    config.translation.engine = "server_engine".to_string();
     assert_eq!(
         resolve_engine(None, &config),
-        Err("MyS Translater는 CLI에서 선택할 수 없습니다.".to_string())
+        Err("서버 엔진은 CLI에서 선택할 수 없습니다.".to_string())
     );
 }
 

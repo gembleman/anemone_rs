@@ -1,11 +1,9 @@
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 
 use super::{CustomApiConfig, LlmConfig};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct EzTransPostprocessEntry {
+pub struct PostprocessEntry {
     #[serde(default)]
     pub source: String,
     #[serde(default)]
@@ -42,6 +40,7 @@ impl Default for TranslationRouteConfig {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct TranslationConfig {
     #[serde(default = "default_engine", deserialize_with = "deserialize_engine")]
     pub engine: String,
@@ -59,16 +58,8 @@ pub struct TranslationConfig {
     pub manual: Option<TranslationRouteConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<TranslationRouteConfig>,
-    #[serde(default, alias = "eztrans_dll_path")]
-    pub eztrans_dictionary_path: String,
-    #[serde(default)]
-    pub eztrans_ehnd_path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) eztrans_dat_path: Option<String>,
-    #[serde(default = "default_eztrans_process_count")]
-    pub eztrans_process_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub eztrans_postprocess_dictionary: Vec<EzTransPostprocessEntry>,
+    pub postprocess_dictionary: Vec<PostprocessEntry>,
     #[serde(default)]
     pub deepl_api_key: String,
     #[serde(default)]
@@ -79,26 +70,75 @@ pub struct TranslationConfig {
     pub papago_client_id: String,
     #[serde(default)]
     pub papago_client_secret: String,
-    #[serde(default = "default_mys_translater_url")]
-    pub mys_translater_url: String,
+    #[serde(default = "default_server_engine_url")]
+    pub server_engine_url: String,
     #[serde(
         default,
         deserialize_with = "deserialize_secret",
         serialize_with = "serialize_secret"
     )]
-    pub mys_translater_api_key: String,
+    pub server_engine_api_key: String,
     #[serde(default)]
     pub llm: LlmConfig,
     #[serde(default, skip_serializing_if = "CustomApiConfig::is_default")]
     pub custom: CustomApiConfig,
+    #[serde(default = "default_local_engine_path")]
+    pub local_engine_path: String,
+    #[serde(default = "default_local_engine_threads")]
+    pub local_engine_threads: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_api: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_apis: Vec<CustomApiConfig>,
 }
 
+const LEGACY_KEYS: [(&str, &str); 3] = [
+    ("mys_translater_url", "server_engine_url"),
+    ("mys_translater_api_key", "server_engine_api_key"),
+    ("eztrans_postprocess_dictionary", "postprocess_dictionary"),
+];
+
+fn current_engine_name(value: String) -> String {
+    match value.as_str() {
+        "eztrans" => "local_engine".to_string(),
+        "mys_translater" => "server_engine".to_string(),
+        name => crate::translation::local_engine::current_engine_name(name)
+            .map_or_else(|| name.to_string(), str::to_string),
+    }
+}
+
+impl<'de> Deserialize<'de> for TranslationConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+        let mut table = toml::Table::deserialize(deserializer)?;
+        crate::translation::local_engine::rename_former_keys(&mut table);
+        for (old, new) in LEGACY_KEYS {
+            if let Some(value) = table.remove(old) {
+                table.entry(new).or_insert(value);
+            }
+        }
+        TranslationConfig::deserialize(toml::Value::Table(table)).map_err(D::Error::custom)
+    }
+}
+
+impl Serialize for TranslationConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        TranslationConfig::serialize(self, serializer)
+    }
+}
+
 fn default_engine() -> String {
-    "eztrans".to_string()
+    if crate::translation::local_engine::AVAILABLE {
+        "local_engine".to_string()
+    } else {
+        "google".to_string()
+    }
 }
 
 fn default_source_lang() -> String {
@@ -113,27 +153,16 @@ fn default_deepl_strategy() -> String {
     "failover".to_string()
 }
 
-fn default_mys_translater_url() -> String {
-    crate::translation::mys_translater::default_base_url().to_string()
+fn default_server_engine_url() -> String {
+    crate::translation::server_engine::default_base_url().to_string()
 }
 
-fn default_eztrans_process_count() -> u32 {
+fn default_local_engine_path() -> String {
+    crate::translation::local_engine::DEFAULT_FOLDER.to_string()
+}
+
+fn default_local_engine_threads() -> u32 {
     2
-}
-
-fn dat_to_sibling_ehnd(dat_path: &str) -> String {
-    let path = std::path::Path::new(dat_path);
-    if path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("Dat"))
-    {
-        return path
-            .parent()
-            .map_or_else(|| PathBuf::from("Ehnd"), |parent| parent.join("Ehnd"))
-            .to_string_lossy()
-            .into_owned();
-    }
-    dat_path.to_string()
 }
 
 impl TranslationConfig {
@@ -277,16 +306,6 @@ impl TranslationConfig {
         }
     }
 
-    pub(crate) fn migrate_legacy_ehnd_path(&mut self) {
-        let Some(dat_path) = self.eztrans_dat_path.take() else {
-            return;
-        };
-        if !self.eztrans_ehnd_path.trim().is_empty() {
-            return;
-        }
-        self.eztrans_ehnd_path = dat_to_sibling_ehnd(&dat_path);
-    }
-
     pub fn set_source_language(&mut self, lang: crate::translation::Language) {
         self.source_lang = crate::translation::lang_utils::to_code(lang).to_string();
     }
@@ -342,7 +361,7 @@ where
     D: serde::Deserializer<'de>,
 {
     use serde::de::Error;
-    let value = String::deserialize(deserializer)?;
+    let value = current_engine_name(String::deserialize(deserializer)?);
     value
         .parse::<crate::translation::TranslationEngine>()
         .map_err(D::Error::custom)?;
@@ -390,38 +409,26 @@ where
 #[error("알 수 없는 번역 언어 코드: {0}")]
 pub struct InvalidLanguageCode(pub String);
 
-fn default_eztrans_subpath(sub: &str) -> String {
-    let rel = PathBuf::from("eztrans_dll").join(sub);
-    if let Ok(exe_path) = std::env::current_exe()
-        && let Some(exe_dir) = exe_path.parent()
-    {
-        return exe_dir.join(&rel).to_string_lossy().into_owned();
-    }
-    rel.to_string_lossy().into_owned()
-}
-
 impl Default for TranslationConfig {
     fn default() -> Self {
         Self {
-            engine: "eztrans".to_string(),
+            engine: default_engine(),
             source_lang: "ja".to_string(),
             target_lang: "ko".to_string(),
             manual: None,
             file: None,
-            eztrans_dictionary_path: default_eztrans_subpath("JisJK.flat.bin"),
-            eztrans_ehnd_path: default_eztrans_subpath("Ehnd"),
-            eztrans_dat_path: None,
-            eztrans_process_count: default_eztrans_process_count(),
-            eztrans_postprocess_dictionary: Vec::new(),
+            postprocess_dictionary: Vec::new(),
             deepl_api_key: String::new(),
             deepl_keys: Vec::new(),
             deepl_strategy: default_deepl_strategy(),
             papago_client_id: String::new(),
             papago_client_secret: String::new(),
-            mys_translater_url: default_mys_translater_url(),
-            mys_translater_api_key: String::new(),
+            server_engine_url: default_server_engine_url(),
+            server_engine_api_key: String::new(),
             llm: LlmConfig::default(),
             custom: CustomApiConfig::default(),
+            local_engine_path: default_local_engine_path(),
+            local_engine_threads: default_local_engine_threads(),
             custom_api: String::new(),
             custom_apis: Vec::new(),
         }

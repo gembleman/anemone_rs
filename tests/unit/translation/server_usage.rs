@@ -5,7 +5,7 @@ fn temp_db_path() -> std::path::PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "anemone_mys_usage_test_{}_{}.sqlite3",
+        "anemone_server_usage_test_{}_{}.sqlite3",
         std::process::id(),
         id
     ))
@@ -76,7 +76,7 @@ fn usage_table_shares_a_database_with_translation_cache_data() {
     let path = temp_db_path();
     let cache = crate::app::translation_cache::TranslationCacheStore::open(&path);
     let key = crate::translation::CacheKey {
-        engine_id: "mys_translater".into(),
+        engine_id: "server_engine".into(),
         source_lang: "ja",
         target_lang: "ko",
         original: "こんにちは".into(),

@@ -48,7 +48,7 @@ impl SettingsDialog {
             tier,
             key: key.clone(),
         }) {
-            Ok(result) if result.changed => {}
+            Ok(true) => {}
             Ok(_) => return,
             Err(error) => {
                 crate::dialogs::helpers::show_error_message(
@@ -120,9 +120,9 @@ impl SettingsDialog {
         let _ = crate::dialogs::glossary::GlossaryDialog::show(self.hwnd, draft);
     }
 
-    pub(super) fn open_eztrans_dictionary_editor(&mut self) {
+    pub(super) fn open_postprocess_editor(&mut self) {
         let draft = self.draft.clone();
-        let _ = crate::dialogs::glossary::GlossaryDialog::show_eztrans(self.hwnd, draft);
+        let _ = crate::dialogs::glossary::GlossaryDialog::show_postprocess(self.hwnd, draft);
     }
 
     pub(super) fn refresh_glossary_count(&self) {
@@ -133,15 +133,10 @@ impl SettingsDialog {
         );
     }
 
-    pub(super) fn refresh_eztrans_dictionary_count(&self) {
-        let count = self
-            .draft
-            .borrow()
-            .translation
-            .eztrans_postprocess_dictionary
-            .len();
+    pub(super) fn refresh_postprocess_count(&self) {
+        let count = self.draft.borrow().translation.postprocess_dictionary.len();
         self.set_control_text(
-            ctrl_id::EZTRANS_DICTIONARY_COUNT_LABEL,
+            ctrl_id::POSTPROCESS_COUNT_LABEL,
             &format!("후처리 사전: {count}"),
         );
     }
@@ -228,15 +223,6 @@ impl SettingsDialog {
 
     pub(super) fn browse_folder_with_title(&self, title: &str) -> Result<Option<String>> {
         crate::dialogs::file_dialog::pick_folder(self.hwnd, title)
-            .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
-    }
-
-    pub(super) fn browse_dictionary_file(&self, title: &str) -> Result<Option<String>> {
-        let filters = [crate::dialogs::file_dialog::FileFilter {
-            name: "EzTrans 평면 사전",
-            spec: "*.bin",
-        }];
-        crate::dialogs::file_dialog::open_file(self.hwnd, title, &filters)
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
     }
 
