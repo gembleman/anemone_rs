@@ -273,6 +273,8 @@ impl SettingsDialog {
 
             POSTPROCESS_EDIT_BTN => self.open_postprocess_editor(),
 
+            LOCAL_ENGINE_DOWNLOAD_BTN => self.handle_local_engine_download_button(),
+
             LOCAL_ENGINE_PATH_BROWSE => match self.browse_folder_with_title("로컬 엔진 폴더 선택")
             {
                 Ok(Some(path)) => {

@@ -95,7 +95,9 @@ impl LocalEnginePathWorker {
 
 impl SettingsDialog {
     pub(super) fn request_local_engine_path_validation(&self) {
-        if self.local_engine_path_validation_pending.get() {
+        if self.local_engine_path_validation_pending.get()
+            || crate::engine_install::progress().is_some()
+        {
             return;
         }
         let folder = self.draft.borrow().translation.local_engine_path.clone();
@@ -121,6 +123,9 @@ impl SettingsDialog {
             }
         };
         self.local_engine_path_validation_pending.set(false);
+        if crate::engine_install::progress().is_some() {
+            return;
+        }
         let Some(result) = results.into_iter().last() else {
             return;
         };

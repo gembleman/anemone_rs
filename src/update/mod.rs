@@ -34,6 +34,7 @@ const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -81,13 +82,26 @@ fn ensure_trusted_url(url: &reqwest::Url) -> Result<(), UpdateError> {
 }
 
 fn build_client(timeout: Duration) -> Result<reqwest::Client, UpdateError> {
+    finish_client(client_builder().timeout(timeout))
+}
+
+fn build_package_client() -> Result<reqwest::Client, UpdateError> {
+    finish_client(client_builder().read_timeout(STALL_TIMEOUT))
+}
+
+fn finish_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, UpdateError> {
+    builder
+        .build()
+        .map_err(|error| UpdateError::Network(error.to_string()))
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
     static INSTALL_PROVIDER: std::sync::Once = std::sync::Once::new();
     INSTALL_PROVIDER.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 
     reqwest::Client::builder()
-        .timeout(timeout)
         .connect_timeout(CONNECT_TIMEOUT)
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -99,8 +113,6 @@ fn build_client(timeout: Duration) -> Result<reqwest::Client, UpdateError> {
                 Err(error) => attempt.error(error.to_string()),
             }
         }))
-        .build()
-        .map_err(|error| UpdateError::Network(error.to_string()))
 }
 
 #[cfg(test)]
