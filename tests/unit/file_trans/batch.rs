@@ -1,12 +1,14 @@
+use super::super::{FileJob, FileRuntime, TranslationContext};
 use super::{
-    BatchTranslations, BatchWrite, PendingOutput, collect_eztrans_window, collect_http_batch,
-    write_batch,
+    BatchTranslations, BatchWrite, PendingOutput, collect_http_batch, collect_window,
+    process_single_file, write_batch,
 };
 use crate::file_trans::input::{InputLine, LineEnding, read_input_line};
+use crate::file_trans::window::{BoundedTranslationCache, WINDOW_MAX_LINES};
 use crate::file_trans::{
     FileTranslationError, FileTranslationProgress, FileTranslationRequest, WriteType,
 };
-use crate::translation::{Language, PreparedJob};
+use crate::translation::{BatchError, BatchTranslator, PreparedJob};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,14 +47,8 @@ fn job_data() -> FileTranslationRequest {
         write_type: WriteType::TranslationOnly,
         no_trans_linefeed: false,
         cancel_token: Arc::new(AtomicBool::new(false)),
-        translation: PreparedJob::eztrans(
-            "dict".into(),
-            "ehnd".into(),
-            1,
-            Language::Jpn,
-            Language::Kor,
-        )
-        .unwrap(),
+        translation: PreparedJob::from_config(&crate::config::TranslationConfig::default())
+            .unwrap(),
     }
 }
 
@@ -85,12 +81,12 @@ fn collect_http_batch_stops_at_the_configured_batch_size() {
 }
 
 #[test]
-fn collect_eztrans_window_reads_every_line_until_eof_when_small() {
+fn collect_window_reads_every_line_until_eof_when_small() {
     let mut reader = reader_over(&["가", "나", "다"]);
     let path = Path::new("in.txt");
     let first = read_input_line(&mut reader, path, true).unwrap().unwrap();
 
-    let (lines, remaining) = collect_eztrans_window(&mut reader, path, first).unwrap();
+    let (lines, remaining) = collect_window(&mut reader, path, first).unwrap();
     assert_eq!(
         lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
         ["가", "나", "다"]
@@ -99,15 +95,15 @@ fn collect_eztrans_window_reads_every_line_until_eof_when_small() {
 }
 
 #[test]
-fn collect_eztrans_window_stops_at_the_configured_line_count_limit() {
-    let max_lines = super::EZTRANS_WINDOW_MAX_LINES;
+fn collect_window_stops_at_the_configured_line_count_limit() {
+    let max_lines = WINDOW_MAX_LINES;
     let source: Vec<String> = (0..=max_lines).map(|i| format!("l{i}")).collect();
     let refs: Vec<&str> = source.iter().map(String::as_str).collect();
     let mut reader = reader_over(&refs);
     let path = Path::new("in.txt");
     let first = read_input_line(&mut reader, path, true).unwrap().unwrap();
 
-    let (lines, remaining) = collect_eztrans_window(&mut reader, path, first).unwrap();
+    let (lines, remaining) = collect_window(&mut reader, path, first).unwrap();
     assert_eq!(lines.len(), max_lines);
     assert_eq!(remaining.unwrap().text, format!("l{max_lines}"));
 }
@@ -116,7 +112,6 @@ fn batch_write<'a>(
     lines: Vec<InputLine>,
     translated: Vec<&str>,
     has_more_after: bool,
-    line_count: usize,
     job_data: &'a FileTranslationRequest,
 ) -> BatchWrite<'a> {
     BatchWrite {
@@ -125,7 +120,6 @@ fn batch_write<'a>(
             translated.into_iter().map(String::from).collect(),
         ),
         has_more_after,
-        line_count,
         job_data,
     }
 }
@@ -138,7 +132,7 @@ fn input_line(text: &str) -> InputLine {
 }
 
 #[test]
-fn write_batch_reports_progress_on_first_last_and_every_interval_line_only() {
+fn write_batch_reports_progress_on_the_first_line_and_the_batch_end_only() {
     let dir = TestDirectory::new();
     let output_path = dir.0.join("out.txt");
     let mut pending = PendingOutput::create(&output_path).unwrap();
@@ -148,7 +142,6 @@ fn write_batch_reports_progress_on_first_last_and_every_interval_line_only() {
         vec![input_line("one"), input_line("two"), input_line("three")],
         vec!["하나", "둘", "셋"],
         false,
-        3,
         &job,
     );
     let mut line_index = 0usize;
@@ -190,7 +183,6 @@ fn write_batch_stops_immediately_on_cancellation_without_writing_remaining_lines
         vec![input_line("one"), input_line("two")],
         vec!["하나", "둘"],
         false,
-        2,
         &job,
     );
     let mut line_index = 0usize;
@@ -214,7 +206,7 @@ fn write_batch_stops_immediately_on_cancellation_without_writing_remaining_lines
 }
 
 #[test]
-fn write_batch_preserves_original_lines_without_eztrans_results() {
+fn write_batch_preserves_original_lines_without_local_engine_results() {
     for (write_type, expected) in [
         (WriteType::TranslationOnly, "번역 😀\r\n \t\u{3000}\n"),
         (
@@ -243,17 +235,96 @@ fn write_batch_preserves_original_lines_without_eztrans_results() {
                     ending: LineEnding::None,
                 },
             ],
-            translated_lines: BatchTranslations::EzTrans(vec![
+            translated_lines: BatchTranslations::Window(vec![
                 Some(Arc::from("번역 😀")),
                 None,
                 None,
             ]),
             has_more_after: false,
-            line_count: 3,
             job_data: &job,
         };
         write_batch(&mut pending, batch, &mut 0, &mut 0, &|_| {}).unwrap();
         pending.persist().unwrap();
         assert_eq!(std::fs::read_to_string(output_path).unwrap(), expected);
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Requested(usize),
+    Reported(i32),
+}
+
+struct RecordingTranslator(std::sync::Mutex<Vec<Step>>);
+
+impl BatchTranslator for RecordingTranslator {
+    fn translate(
+        &self,
+        lines: &[Arc<str>],
+        _cancelled: &Arc<AtomicBool>,
+    ) -> Result<Vec<Option<String>>, BatchError> {
+        self.0.lock().unwrap().push(Step::Requested(lines.len()));
+        Ok(lines.iter().map(|line| Some(line.to_string())).collect())
+    }
+}
+
+#[test]
+fn progress_is_reported_after_each_window_before_the_next_one_is_translated() {
+    let dir = TestDirectory::new();
+    let input_path = dir.0.join("in.txt");
+    let output_path = dir.0.join("out.txt");
+    let total = WINDOW_MAX_LINES * 2 + WINDOW_MAX_LINES / 2;
+    let source: String = (0..total).map(|index| format!("line {index}\n")).collect();
+    std::fs::write(&input_path, source).unwrap();
+
+    let job = job_data();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let http_client = reqwest::Client::new();
+    let context = TranslationContext::new(&runtime, &http_client);
+    let translator = RecordingTranslator(Default::default());
+    let mut file_runtime = FileRuntime {
+        translation: &context,
+        batch_translator: Some(&translator),
+        window_cache: BoundedTranslationCache::new(total),
+    };
+
+    process_single_file(
+        FileJob {
+            input_path: &input_path,
+            output_path: &output_path,
+            job_data: &job,
+            line_count: total,
+        },
+        &mut 0,
+        &mut file_runtime,
+        &|event| {
+            if let FileTranslationProgress::FileProgress(line) = event {
+                translator.0.lock().unwrap().push(Step::Reported(line));
+            }
+        },
+    )
+    .unwrap();
+
+    let steps = translator.0.into_inner().unwrap();
+    let mut requested = 0;
+    let mut reported = 0;
+    for step in &steps {
+        match *step {
+            Step::Requested(count) => {
+                assert_eq!(reported, requested, "{steps:?}");
+                requested += i32::try_from(count).unwrap();
+            }
+            Step::Reported(line) => reported = line,
+        }
+    }
+    assert_eq!(reported, i32::try_from(total).unwrap());
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|step| matches!(step, Step::Requested(_)))
+            .count(),
+        3
+    );
 }

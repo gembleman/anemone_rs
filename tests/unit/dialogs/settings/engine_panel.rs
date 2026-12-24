@@ -1,9 +1,9 @@
 use super::{EngineGroup, SettingsDialog};
 use crate::translation::TranslationEngine;
 
-#[cfg(mys_private)]
-#[path = "engine_panel_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "engine_panel_server.rs"]
+mod server;
 
 #[test]
 fn each_selectable_engine_maps_to_its_own_panel_group() {

@@ -101,13 +101,6 @@ fn open_raw(
     Ok(Some(parse_selection(&file, multi)))
 }
 
-pub fn open_file(
-    hwnd: HWND,
-    title: &str,
-    filters: &[FileFilter<'_>],
-) -> windows_core::Result<Option<PathBuf>> {
-    Ok(open_raw(hwnd, title, filters, false)?.and_then(|mut paths| paths.pop()))
-}
 pub fn open_files_multi(
     hwnd: HWND,
     title: &str,

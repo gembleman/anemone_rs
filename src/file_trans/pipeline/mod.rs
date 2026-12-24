@@ -15,17 +15,15 @@ pub use translate::translate_line;
 #[cfg(test)]
 use translate::translate_lines;
 
-use super::eztrans::{BoundedTranslationCache, EZTRANS_CACHE_MAX_ENTRIES};
 #[cfg(test)]
 use super::input::InputLine;
 use super::input::preflight_inputs;
+use super::window::{BoundedTranslationCache, CACHE_MAX_ENTRIES};
 use super::{
     FileTranslationError, FileTranslationProgress, FileTranslationRequest, FileTranslationSummary,
     validate_job_paths,
 };
-use crate::translation::{
-    EzTransBatchTranslator, EzTransProcessPoolRegistry, http_common::create_client,
-};
+use crate::translation::{BatchTranslator, http_common::create_client};
 
 const PROGRESS_REPORT_INTERVAL: usize = 256;
 const FILE_HTTP_CONCURRENCY: usize = 8;
@@ -34,18 +32,11 @@ const FILE_HTTP_BATCH_LINES: usize = FILE_HTTP_CONCURRENCY * 4;
 #[derive(Clone)]
 pub(super) struct FilePipelineServices {
     http_client: reqwest::Client,
-    eztrans_pools: std::sync::Arc<EzTransProcessPoolRegistry>,
 }
 
 impl FilePipelineServices {
-    pub(super) fn new(
-        http_client: reqwest::Client,
-        eztrans_pools: std::sync::Arc<EzTransProcessPoolRegistry>,
-    ) -> Self {
-        Self {
-            http_client,
-            eztrans_pools,
-        }
+    pub(super) fn new(http_client: reqwest::Client) -> Self {
+        Self { http_client }
     }
 }
 
@@ -69,10 +60,7 @@ impl Drop for SleepBlocker {
 }
 
 pub fn run(job_data: &FileTranslationRequest, report: impl Fn(FileTranslationProgress)) {
-    let services = FilePipelineServices::new(
-        create_client(),
-        std::sync::Arc::new(EzTransProcessPoolRegistry::new()),
-    );
+    let services = FilePipelineServices::new(create_client());
     run_with_services(job_data, &services, report);
 }
 
@@ -129,16 +117,7 @@ fn run_inner(
         })
         .ok_or(FileTranslationError::TooManyLines)?;
 
-    let eztrans_pool = if let Some(config) = job_data.translation.engine().eztrans_process() {
-        Some(
-            services
-                .eztrans_pools
-                .get(config)
-                .map_err(FileTranslationError::backend)?,
-        )
-    } else {
-        None
-    };
+    let batch_translator = batch_translator_for(job_data)?;
 
     report(FileTranslationProgress::TotalFiles(
         job_data.input_files.len() as i32,
@@ -148,10 +127,8 @@ fn run_inner(
     let mut global_current_line = 0;
     let mut file_runtime = FileRuntime {
         translation: &translation,
-        eztrans_pool: eztrans_pool
-            .as_deref()
-            .map(|pool| pool as &dyn EzTransBatchTranslator),
-        eztrans_cache: BoundedTranslationCache::new(EZTRANS_CACHE_MAX_ENTRIES),
+        batch_translator: batch_translator.as_deref(),
+        window_cache: BoundedTranslationCache::new(CACHE_MAX_ENTRIES),
     };
 
     for (index, (input_path, output_path)) in job_data
@@ -185,6 +162,18 @@ fn run_inner(
     })
 }
 
+fn batch_translator_for(
+    job_data: &FileTranslationRequest,
+) -> Result<Option<Arc<dyn BatchTranslator>>, FileTranslationError> {
+    let engine = job_data.translation.engine();
+    if let Some(config) = engine.local_engine() {
+        let process = crate::translation::local_engine::shared(config)
+            .map_err(FileTranslationError::backend)?;
+        return Ok(Some(process));
+    }
+    Ok(None)
+}
+
 pub struct TranslationContext<'a> {
     runtime: &'a tokio::runtime::Runtime,
     http_client: &'a reqwest::Client,
@@ -204,8 +193,8 @@ impl<'a> TranslationContext<'a> {
 
 struct FileRuntime<'a> {
     translation: &'a TranslationContext<'a>,
-    eztrans_pool: Option<&'a dyn EzTransBatchTranslator>,
-    eztrans_cache: BoundedTranslationCache,
+    batch_translator: Option<&'a dyn BatchTranslator>,
+    window_cache: BoundedTranslationCache,
 }
 
 struct FileJob<'a> {

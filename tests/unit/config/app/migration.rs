@@ -1,53 +1,104 @@
 use super::*;
 
-#[test]
-fn legacy_eztrans_dictionary_key_deserializes_to_the_new_field() {
-    let loaded = Config::from_toml_str(
+const OLD_NAMES: [&str; 5] = [
+    "eztrans",
+    "mys_translater",
+    "\nmys_",
+    "eztrans_dictionary_path",
+    "eztrans_process_count",
+];
+
+fn old_config(main: &str, manual: &str, file: &str) -> String {
+    format!(
         r#"
 [translation]
-engine = "eztrans"
-eztrans_dll_path = "legacy.dll"
-eztrans_dat_path = "Dat"
-"#,
-    )
-    .expect("legacy EzTrans path key should remain readable");
-
-    assert_eq!(loaded.translation.eztrans_dictionary_path, "legacy.dll");
-    assert_eq!(loaded.translation.eztrans_ehnd_path, "Ehnd");
-    let serialized = toml::to_string(&loaded).expect("serialize migrated config");
-    assert!(serialized.contains("eztrans_dictionary_path"));
-    assert!(serialized.contains("eztrans_ehnd_path"));
-    assert!(!serialized.contains("eztrans_dll_path"));
-    assert!(!serialized.contains("eztrans_dat_path"));
-}
-
-#[test]
-fn explicit_eztrans_ehnd_key_is_never_rewritten_even_if_named_dat() {
-    let loaded = Config::from_toml_str(
-        r#"
-[translation]
-engine = "eztrans"
-eztrans_ehnd_path = 'C:\custom\tools\Dat'
-"#,
-    )
-    .expect("explicit ehnd key should load as-is");
-
-    assert_eq!(loaded.translation.eztrans_ehnd_path, r"C:\custom\tools\Dat");
-}
-
-#[test]
-fn explicit_eztrans_ehnd_key_wins_over_the_legacy_dat_key() {
-    let loaded = Config::from_toml_str(
-        r#"
-[translation]
-engine = "eztrans"
-eztrans_ehnd_path = 'C:\custom\Ehnd'
+engine = "{main}"
+eztrans_dictionary_path = 'C:\old\JisJK.flat.bin'
+eztrans_dll_path = 'C:\old\legacy.dll'
+eztrans_ehnd_path = 'C:\old\Ehnd'
 eztrans_dat_path = 'C:\old\Dat'
+eztrans_process_count = 16
+mys_translater_url = "https://server.example"
+mys_translater_api_key = "legacy-server-token"
+
+[[translation.eztrans_postprocess_dictionary]]
+source = "before"
+target = "after"
+
+[translation.manual]
+engine = "{manual}"
+source_lang = "ja"
+target_lang = "ko"
+
+[translation.file]
+engine = "{file}"
+source_lang = "ja"
+target_lang = "ko"
+"#
+    )
+}
+
+#[test]
+fn old_engine_names_and_keys_load_without_quarantine_and_save_under_new_names() {
+    let engines = [
+        ("eztrans", "local_engine"),
+        ("mys_translater", "server_engine"),
+    ];
+    for index in 0..engines.len() {
+        let (main, expected_main) = engines[index];
+        let (manual, expected_manual) = engines[(index + 1) % engines.len()];
+        let (file, expected_file) = engines[(index + 2) % engines.len()];
+        let root = unique_test_dir("old-names");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("config.toml");
+        std::fs::write(&path, old_config(main, manual, file)).unwrap();
+
+        let loaded = Config::load_or_default_from(&path);
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        loaded.save_to_file(&path).unwrap();
+        let persisted = std::fs::read_to_string(&path).unwrap();
+        let reloaded = Config::load_from_file(&path).unwrap();
+
+        for translation in [&loaded.translation, &reloaded.translation] {
+            assert_eq!(translation.engine, expected_main);
+            assert_eq!(translation.manual.as_ref().unwrap().engine, expected_manual);
+            assert_eq!(translation.file.as_ref().unwrap().engine, expected_file);
+            assert_eq!(translation.server_engine_url, "https://server.example");
+            assert_eq!(translation.server_engine_api_key, "legacy-server-token");
+            assert_eq!(translation.postprocess_dictionary.len(), 1);
+            assert_eq!(translation.postprocess_dictionary[0].source, "before");
+            assert_eq!(translation.postprocess_dictionary[0].target, "after");
+        }
+        for old in OLD_NAMES {
+            assert!(!persisted.contains(old), "{old} 이름이 저장되었습니다");
+        }
+        assert!(persisted.contains("[[translation.postprocess_dictionary]]"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn new_keys_win_over_legacy_keys() {
+    let loaded = Config::from_toml_str(
+        r#"
+[translation]
+mys_translater_url = "https://old.example"
+server_engine_url = "https://new.example"
+mys_translater_api_key = "old-token"
+server_engine_api_key = "new-token"
+eztrans_postprocess_dictionary = [{ source = "old", target = "old" }]
+postprocess_dictionary = [{ source = "new", target = "new" }]
 "#,
     )
-    .expect("both keys should be readable");
+    .unwrap();
 
-    assert_eq!(loaded.translation.eztrans_ehnd_path, r"C:\custom\Ehnd");
+    assert_eq!(
+        loaded.translation.server_engine_url,
+        "https://new.example"
+    );
+    assert_eq!(loaded.translation.server_engine_api_key, "new-token");
+    assert_eq!(loaded.translation.postprocess_dictionary.len(), 1);
+    assert_eq!(loaded.translation.postprocess_dictionary[0].source, "new");
 }
 
 #[test]
@@ -98,106 +149,6 @@ url = "https://legacy.example/translate"
         loaded.translation.active_custom_api().unwrap().url,
         "https://legacy.example/translate"
     );
-}
-
-#[test]
-fn stale_bundled_eztrans_paths_follow_the_config_location() {
-    let root = unique_test_dir("relocate-eztrans");
-    let path = root.join("config.toml");
-    let bundled = root.join("eztrans_dll");
-    std::fs::create_dir_all(bundled.join("Ehnd")).unwrap();
-    std::fs::write(bundled.join("JisJK.flat.bin"), b"test").unwrap();
-
-    let mut config = Config::default();
-    let stale = root.join("old-worktree").join("eztrans_dll");
-    config.translation.eztrans_dictionary_path =
-        stale.join("JisJK.flat.bin").to_string_lossy().into_owned();
-    config.translation.eztrans_ehnd_path = stale.join("Ehnd").to_string_lossy().into_owned();
-    config.save_to_file(&path).unwrap();
-
-    let loaded = Config::load_or_default_from(&path);
-
-    assert_eq!(
-        loaded.translation.eztrans_dictionary_path,
-        bundled.join("JisJK.flat.bin").to_string_lossy()
-    );
-    assert_eq!(
-        loaded.translation.eztrans_ehnd_path,
-        bundled.join("Ehnd").to_string_lossy()
-    );
-    let persisted = Config::load_from_file(&path).unwrap();
-    assert_eq!(
-        persisted.translation.eztrans_dictionary_path,
-        loaded.translation.eztrans_dictionary_path
-    );
-    assert_eq!(
-        persisted.translation.eztrans_ehnd_path,
-        loaded.translation.eztrans_ehnd_path
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn missing_custom_eztrans_paths_are_not_rewritten() {
-    let root = unique_test_dir("keep-custom-eztrans");
-    let path = root.join("config.toml");
-    let bundled = root.join("eztrans_dll");
-    std::fs::create_dir_all(bundled.join("Ehnd")).unwrap();
-    std::fs::write(bundled.join("JisJK.flat.bin"), b"test").unwrap();
-
-    let mut config = Config::default();
-    config.translation.eztrans_dictionary_path = root
-        .join("custom")
-        .join("engine.dll")
-        .to_string_lossy()
-        .into_owned();
-    config.translation.eztrans_ehnd_path = root
-        .join("custom")
-        .join("data")
-        .to_string_lossy()
-        .into_owned();
-    config.save_to_file(&path).unwrap();
-
-    let loaded = Config::load_or_default_from(&path);
-
-    assert_eq!(
-        loaded.translation.eztrans_dictionary_path,
-        config.translation.eztrans_dictionary_path
-    );
-    assert_eq!(
-        loaded.translation.eztrans_ehnd_path,
-        config.translation.eztrans_ehnd_path
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn relative_bundled_eztrans_paths_are_preserved_when_loading() {
-    let root = unique_test_dir("keep-relative-eztrans");
-    let path = root.join("config.toml");
-    let bundled = root.join("eztrans_dll");
-    std::fs::create_dir_all(bundled.join("Ehnd")).unwrap();
-    std::fs::write(bundled.join("JisJK.flat.bin"), b"test").unwrap();
-
-    let mut config = Config::default();
-    config.translation.eztrans_dictionary_path = r"eztrans_dll\JisJK.flat.bin".into();
-    config.translation.eztrans_ehnd_path = r"eztrans_dll\Ehnd".into();
-    config.save_to_file(&path).unwrap();
-
-    let loaded = Config::load_or_default_from(&path);
-
-    assert_eq!(
-        loaded.translation.eztrans_dictionary_path,
-        r"eztrans_dll\JisJK.flat.bin"
-    );
-    assert_eq!(loaded.translation.eztrans_ehnd_path, r"eztrans_dll\Ehnd");
-    let persisted = Config::load_from_file(&path).unwrap();
-    assert_eq!(
-        persisted.translation.eztrans_dictionary_path,
-        r"eztrans_dll\JisJK.flat.bin"
-    );
-    assert_eq!(persisted.translation.eztrans_ehnd_path, r"eztrans_dll\Ehnd");
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn unique_test_dir(label: &str) -> std::path::PathBuf {

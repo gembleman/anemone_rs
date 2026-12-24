@@ -389,7 +389,7 @@ impl FileTransDialog {
                 }
             };
             let engine_name: String = match engine {
-                TranslationEngine::EzTrans => "EzTrans64".into(),
+                TranslationEngine::LocalEngine => engine.display_name().into(),
                 TranslationEngine::Google => "Google".into(),
                 TranslationEngine::DeepL => "DeepL".into(),
                 TranslationEngine::Papago => "Papago".into(),
@@ -397,7 +397,7 @@ impl FileTransDialog {
                     Ok(provider) => format!("LLM: {}", provider.display_name()),
                     Err(error) => format!("LLM 설정 오류: {error}"),
                 },
-                TranslationEngine::MysTranslater => unreachable!(),
+                TranslationEngine::ServerEngine => unreachable!(),
                 TranslationEngine::Custom => match config.translation.active_custom_api() {
                     Ok(api) => format!("Custom API: {}", api.name),
                     Err(error) => format!("Custom API 설정 오류: {error}"),

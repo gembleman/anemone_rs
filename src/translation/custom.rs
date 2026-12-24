@@ -15,6 +15,36 @@ pub struct CustomApiCallParams {
 }
 
 impl CustomApiCallParams {
+    pub(crate) fn from_config(custom: &crate::config::CustomApiConfig) -> Self {
+        Self {
+            url: custom.url.clone(),
+            api_key: custom.api_key.clone(),
+            auth_header: custom.auth_header.clone(),
+            auth_scheme: custom.auth_scheme.clone(),
+            headers: custom.headers.clone(),
+            request_template: custom.request_template.clone(),
+            response_path: custom.response_path.clone(),
+        }
+    }
+
+    pub(crate) fn hash_output_settings(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+
+        let Self {
+            url,
+            api_key: _,
+            auth_header: _,
+            auth_scheme: _,
+            headers,
+            request_template,
+            response_path,
+        } = self;
+        url.hash(state);
+        headers.hash(state);
+        request_template.hash(state);
+        response_path.hash(state);
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let url = reqwest::Url::parse(self.url.trim())
             .map_err(|error| format!("커스텀 API URL이 잘못되었습니다: {error}"))?;

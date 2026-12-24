@@ -16,7 +16,7 @@ pub use config::Config as BenchmarkConfig;
 #[cfg(feature = "benchmark")]
 pub use config::CustomApiConfig as BenchmarkCustomApiConfig;
 #[cfg(feature = "benchmark")]
-pub use config::EzTransPostprocessEntry as BenchmarkEzTransPostprocessEntry;
+pub use config::PostprocessEntry as BenchmarkPostprocessEntry;
 mod d2d;
 mod dialogs;
 mod dpi;

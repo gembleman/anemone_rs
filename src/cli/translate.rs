@@ -48,7 +48,7 @@ pub(super) fn run_with_config(args: Args, mut config: Config) -> Result<(), Stri
 }
 
 fn run_translation(job: PreparedJob, text: &str) -> Result<String, String> {
-    job.prepare().map_err(|error| error.to_string())?;
+    job.prepare();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -89,7 +89,7 @@ pub(super) fn resolve_engine(
             .map_err(|error| error.to_string()),
     }?;
     if engine.requires_hook_session() {
-        return Err("MyS Translater는 CLI에서 선택할 수 없습니다.".to_string());
+        return Err("서버 엔진은 CLI에서 선택할 수 없습니다.".to_string());
     }
     Ok(engine)
 }

@@ -13,9 +13,9 @@ fn debounce_delay_ms(engine: TranslationEngine, configured_ms: u32) -> u32 {
         TranslationEngine::Google
         | TranslationEngine::DeepL
         | TranslationEngine::Papago
-        | TranslationEngine::MysTranslater
+        | TranslationEngine::ServerEngine
         | TranslationEngine::Custom => PAID_ENGINE_DEBOUNCE_MS,
-        TranslationEngine::EzTrans => 0,
+        TranslationEngine::LocalEngine => 0,
     }
 }
 
@@ -189,9 +189,11 @@ impl App {
             }
         };
 
-        let cache_key = job.cache_key(text);
+        let engine_id = job.engine().cache_engine_id();
+        let lookup = cache_enabled && engine_id.is_some();
+        let cache_key = job.cache_key(engine_id.unwrap_or_default(), text);
 
-        if cache_enabled && let Some(cached) = self.services.translation_cache.get(&cache_key) {
+        if lookup && let Some(cached) = self.services.translation_cache.get(&cache_key) {
             tracing::debug!("clipboard translation cache hit");
             tracing::info!(
                 target: crate::logging::LUNAHOOK_TARGET,
@@ -253,6 +255,7 @@ impl App {
             return;
         };
 
+        let cache_engine_id = response.cache_engine_id;
         let Some(completion) = state::correlate_translation(
             &mut self.model.runtime.pending_translation,
             req_id,
@@ -273,10 +276,14 @@ impl App {
                 );
                 self.model.runtime.original_text = original.to_string();
                 self.model.runtime.translated_text.clone_from(&translated);
-                if self.model.config.clipboard_cache_enabled {
-                    self.services
-                        .translation_cache
-                        .put(&completion.cache_key, &translated);
+                if self.model.config.clipboard_cache_enabled
+                    && let Some(engine_id) = cache_engine_id
+                {
+                    let cache_key = crate::translation::CacheKey {
+                        engine_id,
+                        ..completion.cache_key
+                    };
+                    self.services.translation_cache.put(&cache_key, &translated);
                 }
                 Some(translated)
             }

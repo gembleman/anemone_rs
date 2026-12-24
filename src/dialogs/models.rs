@@ -1,6 +1,6 @@
 use std::ops::{Deref, DerefMut};
 
-use crate::config::{Config, EzTransPostprocessEntry, LlmGlossaryEntry};
+use crate::config::{Config, LlmGlossaryEntry, PostprocessEntry};
 
 #[derive(Clone, Debug)]
 pub(crate) struct SettingsDraft(Config);
@@ -39,7 +39,7 @@ pub enum DraftChange {
 pub enum DictionaryTarget {
     #[default]
     Llm,
-    EzTransPostprocess,
+    Postprocess,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,12 +71,12 @@ impl GlossaryDraft {
         }
     }
 
-    pub fn from_eztrans_config(config: &Config) -> Self {
+    pub fn from_postprocess_config(config: &Config) -> Self {
         Self {
-            target: DictionaryTarget::EzTransPostprocess,
+            target: DictionaryTarget::Postprocess,
             entries: config
                 .translation
-                .eztrans_postprocess_dictionary
+                .postprocess_dictionary
                 .iter()
                 .map(|entry| DictionaryDraftEntry {
                     source: entry.source.clone(),
@@ -134,11 +134,11 @@ impl GlossaryDraft {
                     })
                     .collect();
             }
-            DictionaryTarget::EzTransPostprocess => {
-                config.translation.eztrans_postprocess_dictionary = self
+            DictionaryTarget::Postprocess => {
+                config.translation.postprocess_dictionary = self
                     .entries
                     .into_iter()
-                    .map(|entry| EzTransPostprocessEntry {
+                    .map(|entry| PostprocessEntry {
                         source: entry.source,
                         target: entry.target,
                     })

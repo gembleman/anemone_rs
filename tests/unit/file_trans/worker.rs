@@ -1,9 +1,8 @@
 use super::{
-    BoundedTranslationCache, InputLine, LineEnding, PendingOutput, partition_eztrans_batches,
-    read_input_line, split_eztrans_batch, translate_eztrans_window, validate_and_count_reader,
-    write_output,
+    BoundedTranslationCache, InputLine, LineEnding, PendingOutput, read_input_line,
+    translate_window, validate_and_count_reader, write_output,
 };
-use crate::translation::EzTransBatchTranslator;
+use crate::translation::BatchTranslator;
 use std::io::{BufReader, Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -133,133 +132,48 @@ fn output_modes_preserve_final_newline_presence() {
     }
 }
 
-#[test]
-fn eztrans_batch_split_removes_only_inserted_boundary_spaces() {
-    let originals = [
-        "これは一行目です。",
-        "  これは二行目です。",
-        "これは三行目です。  ",
-        "「台詞です」",
-    ];
-    let translated =
-        "이것은 1행째입니다. \n   이것은 2행째입니다. \n 이것은 3행째입니다.   \n 「대사입니다」";
-
-    assert_eq!(
-        split_eztrans_batch(translated, &originals),
-        Some(vec![
-            "이것은 1행째입니다.".into(),
-            "   이것은 2행째입니다.".into(),
-            "이것은 3행째입니다.   ".into(),
-            "「대사입니다」".into(),
-        ])
-    );
-}
-
-#[test]
-fn eztrans_batch_split_rejects_changed_line_boundaries() {
-    assert_eq!(split_eztrans_batch("하나\n둘\n셋", &["一", "二"]), None);
-    assert_eq!(split_eztrans_batch("하나", &["一", "二"]), None);
-    assert_eq!(split_eztrans_batch("", &[]), None);
-}
-
-#[test]
-fn eztrans_batch_split_preserves_outer_spaces_of_a_single_line() {
-    assert_eq!(
-        split_eztrans_batch(" 번역 😀 ", &["原文"]),
-        Some(vec![" 번역 😀 ".into()])
-    );
-}
-
-#[test]
-fn eztrans_batch_split_preserves_empty_lines_and_strips_carriage_returns() {
-    assert_eq!(
-        split_eztrans_batch("첫째 \r\n \r\n 셋째 \r\n", &["一", "", "三", ""]),
-        Some(vec!["첫째".into(), "".into(), "셋째".into(), "".into()])
-    );
-}
-
-#[test]
-fn eztrans_batch_split_keeps_spaces_when_the_original_has_unicode_whitespace() {
-    assert_eq!(
-        split_eztrans_batch(
-            "첫째  \n  둘째  \n  셋째",
-            &["一\t", "\u{3000}二\u{3000}", "\t三"]
-        ),
-        Some(vec!["첫째  ".into(), "  둘째  ".into(), "  셋째".into()])
-    );
-}
-
-#[test]
-fn eztrans_batch_split_removes_one_ascii_space_at_each_inner_boundary() {
-    assert_eq!(
-        split_eztrans_batch("첫째  \n  둘째  \n  셋째", &["一", "二", "三"]),
-        Some(vec!["첫째 ".into(), " 둘째 ".into(), " 셋째".into()])
-    );
-}
-
 struct MockBatchTranslator {
-    process_count: usize,
     translated_lines: AtomicUsize,
-    batches: Mutex<Vec<Vec<String>>>,
 }
 
 impl MockBatchTranslator {
-    fn new(process_count: usize) -> Self {
+    fn new() -> Self {
         Self {
-            process_count,
             translated_lines: AtomicUsize::new(0),
-            batches: Mutex::new(Vec::new()),
         }
     }
 }
 
-impl EzTransBatchTranslator for MockBatchTranslator {
-    fn process_count(&self) -> usize {
-        self.process_count
-    }
-
-    fn translate_batches(
+impl BatchTranslator for MockBatchTranslator {
+    fn translate(
         &self,
-        batches: Vec<Vec<Arc<str>>>,
+        lines: &[Arc<str>],
         _cancelled: &Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Vec<Vec<String>>, String> {
-        self.translated_lines.fetch_add(
-            batches.iter().map(Vec::len).sum::<usize>(),
-            Ordering::Relaxed,
-        );
-        self.batches.lock().unwrap().extend(
-            batches
-                .iter()
-                .map(|batch| batch.iter().map(std::string::ToString::to_string).collect()),
-        );
-        Ok(batches
-            .into_iter()
-            .map(|batch| {
-                batch
-                    .into_iter()
-                    .map(|text| format!("번역:{text}"))
-                    .collect()
-            })
+    ) -> Result<Vec<Option<String>>, crate::translation::BatchError> {
+        self.translated_lines
+            .fetch_add(lines.len(), Ordering::Relaxed);
+        Ok(lines
+            .iter()
+            .map(|text| Some(format!("번역:{text}")))
             .collect())
     }
 }
 
-fn eztrans_job() -> crate::file_trans::FileTranslationRequest {
-    use crate::translation::{Language, PreparedJob};
+fn local_engine_config() -> crate::config::TranslationConfig {
+    crate::config::TranslationConfig {
+        engine: "local_engine".into(),
+        ..Default::default()
+    }
+}
+
+fn local_engine_job() -> crate::file_trans::FileTranslationRequest {
     crate::file_trans::FileTranslationRequest {
         input_files: Vec::new(),
         output_files: Vec::new(),
         write_type: super::WriteType::TranslationOnly,
         no_trans_linefeed: true,
         cancel_token: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        translation: PreparedJob::eztrans(
-            "test.dll".into(),
-            "test-ehnd".into(),
-            1,
-            Language::Jpn,
-            Language::Kor,
-        )
-        .unwrap(),
+        translation: crate::translation::PreparedJob::from_config(&local_engine_config()).unwrap(),
     }
 }
 
@@ -275,38 +189,36 @@ fn translated_texts(results: &[Option<Arc<str>>]) -> Vec<Option<&str>> {
 }
 
 #[test]
-fn eztrans_window_deduplicates_and_reuses_bounded_cache() {
-    let translator = MockBatchTranslator::new(4);
-    let job = eztrans_job();
+fn translate_window_deduplicates_and_reuses_bounded_cache() {
+    let translator = MockBatchTranslator::new();
+    let job = local_engine_job();
     let mut cache = BoundedTranslationCache::new(100);
     let first = [input_line("同じ"), input_line("別"), input_line("同じ")];
     assert_eq!(
-        translated_texts(&translate_eztrans_window(&first, &job, &translator, &mut cache).unwrap()),
+        translated_texts(&translate_window(&first, &job, &translator, &mut cache).unwrap()),
         [Some("번역:同じ"), Some("번역:別"), Some("번역:同じ")]
     );
     let second = [input_line("同じ"), input_line("新規")];
     assert_eq!(
-        translated_texts(
-            &translate_eztrans_window(&second, &job, &translator, &mut cache).unwrap()
-        ),
+        translated_texts(&translate_window(&second, &job, &translator, &mut cache).unwrap()),
         [Some("번역:同じ"), Some("번역:新規")]
     );
     assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 3);
 }
 
 #[test]
-fn eztrans_window_shares_translations_across_lines_and_cached_windows() {
-    let translator = MockBatchTranslator::new(1);
-    let job = eztrans_job();
+fn translate_window_shares_translations_across_lines_and_cached_windows() {
+    let translator = MockBatchTranslator::new();
+    let job = local_engine_job();
     let mut cache = BoundedTranslationCache::new(2);
-    let first = translate_eztrans_window(
+    let first = translate_window(
         &[input_line("同じ"), input_line("同じ")],
         &job,
         &translator,
         &mut cache,
     )
     .unwrap();
-    let second = translate_eztrans_window(
+    let second = translate_window(
         &[input_line("同じ"), input_line("別")],
         &job,
         &translator,
@@ -335,9 +247,9 @@ fn eztrans_window_shares_translations_across_lines_and_cached_windows() {
 }
 
 #[test]
-fn eztrans_window_leaves_filtered_lines_for_the_writer() {
-    let translator = MockBatchTranslator::new(1);
-    let mut job = eztrans_job();
+fn translate_window_leaves_filtered_lines_for_the_writer() {
+    let translator = MockBatchTranslator::new();
+    let mut job = local_engine_job();
     let mut cache = BoundedTranslationCache::new(2);
     let lines = [
         input_line(""),
@@ -345,10 +257,10 @@ fn eztrans_window_leaves_filtered_lines_for_the_writer() {
         input_line("原文"),
     ];
 
-    let results = translate_eztrans_window(&lines, &job, &translator, &mut cache).unwrap();
+    let results = translate_window(&lines, &job, &translator, &mut cache).unwrap();
     assert_eq!(translated_texts(&results), [None, None, Some("번역:原文")]);
     job.no_trans_linefeed = false;
-    let results = translate_eztrans_window(&lines, &job, &translator, &mut cache).unwrap();
+    let results = translate_window(&lines, &job, &translator, &mut cache).unwrap();
     assert_eq!(
         translated_texts(&results),
         [None, Some("번역: \t\u{3000}"), Some("번역:原文")]
@@ -357,30 +269,26 @@ fn eztrans_window_leaves_filtered_lines_for_the_writer() {
 }
 
 #[test]
-fn eztrans_window_applies_postprocess_dictionary_before_caching() {
-    let translator = MockBatchTranslator::new(1);
-    let mut config = crate::config::TranslationConfig::default();
-    config.eztrans_dictionary_path = "test.dll".into();
-    config.eztrans_ehnd_path = "test-ehnd".into();
-    config.eztrans_postprocess_dictionary = vec![crate::config::EzTransPostprocessEntry {
+fn translate_window_applies_postprocess_dictionary_before_caching() {
+    let translator = MockBatchTranslator::new();
+    let mut config = local_engine_config();
+    config.postprocess_dictionary = vec![crate::config::PostprocessEntry {
         source: "번역:".into(),
         target: "후처리:".into(),
     }];
-    let mut job = eztrans_job();
+    let mut job = local_engine_job();
     job.translation = crate::translation::PreparedJob::from_config(&config).unwrap();
     let mut cache = BoundedTranslationCache::new(10);
 
     assert_eq!(
         translated_texts(
-            &translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache)
-                .unwrap()
+            &translate_window(&[input_line("문장")], &job, &translator, &mut cache).unwrap()
         ),
         [Some("후처리:문장")]
     );
     assert_eq!(
         translated_texts(
-            &translate_eztrans_window(&[input_line("문장")], &job, &translator, &mut cache)
-                .unwrap()
+            &translate_window(&[input_line("문장")], &job, &translator, &mut cache).unwrap()
         ),
         [Some("후처리:문장")]
     );
@@ -388,9 +296,9 @@ fn eztrans_window_applies_postprocess_dictionary_before_caching() {
 }
 
 #[test]
-fn eztrans_cache_keeps_a_reused_entry_during_a_unique_scan() {
-    let translator = MockBatchTranslator::new(1);
-    let job = eztrans_job();
+fn window_cache_keeps_a_reused_entry_during_a_unique_scan() {
+    let translator = MockBatchTranslator::new();
+    let job = local_engine_job();
     let mut cache = BoundedTranslationCache::new(4);
 
     let initial = [
@@ -399,23 +307,12 @@ fn eztrans_cache_keeps_a_reused_entry_during_a_unique_scan() {
         input_line("고유-2"),
         input_line("고유-3"),
     ];
-    translate_eztrans_window(&initial, &job, &translator, &mut cache).unwrap();
-    translate_eztrans_window(&[input_line("반복")], &job, &translator, &mut cache).unwrap();
-    translate_eztrans_window(&[input_line("고유-4")], &job, &translator, &mut cache).unwrap();
-    translate_eztrans_window(&[input_line("반복")], &job, &translator, &mut cache).unwrap();
+    translate_window(&initial, &job, &translator, &mut cache).unwrap();
+    translate_window(&[input_line("반복")], &job, &translator, &mut cache).unwrap();
+    translate_window(&[input_line("고유-4")], &job, &translator, &mut cache).unwrap();
+    translate_window(&[input_line("반복")], &job, &translator, &mut cache).unwrap();
 
     assert_eq!(translator.translated_lines.load(Ordering::Relaxed), 5);
-}
-
-#[test]
-fn eztrans_batches_are_balanced_across_configured_processes_and_bounded() {
-    let originals = (0..1_000)
-        .map(|index| Arc::<str>::from(format!("문장 {index}")))
-        .collect::<Vec<_>>();
-    let batches = partition_eztrans_batches(&originals, 8);
-    assert!(batches.len() >= 8);
-    assert!(batches.iter().all(|batch| batch.len() <= 256));
-    assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), 1_000);
 }
 
 #[test]
@@ -474,4 +371,73 @@ fn cancellation_aborts_an_in_flight_file_http_request() {
 
     assert!(result.is_err());
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+struct FailingTranslator {
+    failed_line: &'static str,
+    requested: Mutex<Vec<String>>,
+}
+
+impl BatchTranslator for FailingTranslator {
+    fn translate(
+        &self,
+        lines: &[Arc<str>],
+        cancelled: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Vec<Option<String>>, crate::translation::BatchError> {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(crate::translation::BatchError::Cancelled);
+        }
+        Ok(lines
+            .iter()
+            .map(|text| {
+                self.requested.lock().unwrap().push(text.to_string());
+                (&**text != self.failed_line).then(|| format!("번역:{text}"))
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_failed_line_stays_source_and_is_tried_again() {
+    let translator = FailingTranslator {
+        failed_line: "200",
+        requested: Mutex::new(Vec::new()),
+    };
+    let mut config = crate::config::TranslationConfig::default();
+    config.postprocess_dictionary = vec![crate::config::PostprocessEntry {
+        source: "200".into(),
+        target: "후처리".into(),
+    }];
+    let mut job = local_engine_job();
+    job.translation = crate::translation::PreparedJob::from_config(&config).unwrap();
+    let mut cache = BoundedTranslationCache::new(1000);
+    let lines = (0..201)
+        .map(|index| input_line(&index.to_string()))
+        .collect::<Vec<_>>();
+
+    let results = translate_window(&lines, &job, &translator, &mut cache).unwrap();
+    assert_eq!(results[199].as_deref(), Some("번역:199"));
+    assert_eq!(results[200].as_deref(), Some("200"));
+
+    translator.requested.lock().unwrap().clear();
+    translate_window(&lines, &job, &translator, &mut cache).unwrap();
+    assert_eq!(*translator.requested.lock().unwrap(), ["200"]);
+}
+
+#[test]
+fn a_cancelled_batch_is_reported_as_cancelled() {
+    let translator = FailingTranslator {
+        failed_line: "",
+        requested: Mutex::new(Vec::new()),
+    };
+    let job = local_engine_job();
+    job.cancel_token.store(true, Ordering::Relaxed);
+    let mut cache = BoundedTranslationCache::new(10);
+
+    let result = translate_window(&[input_line("原文")], &job, &translator, &mut cache);
+
+    assert!(matches!(
+        result,
+        Err(crate::file_trans::FileTranslationError::Cancelled)
+    ));
 }

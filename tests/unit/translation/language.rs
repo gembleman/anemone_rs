@@ -101,11 +101,11 @@ fn only_the_hook_bound_engine_is_excluded_from_file_translation() {
         );
     }
 
-    assert!(TranslationEngine::MysTranslater.requires_hook_session());
-    assert!(!TranslationEngine::MysTranslater.supports_file_translation());
+    assert!(TranslationEngine::ServerEngine.requires_hook_session());
+    assert!(!TranslationEngine::ServerEngine.supports_file_translation());
 
     for engine in TranslationEngine::ALL {
-        if engine == TranslationEngine::MysTranslater {
+        if engine == TranslationEngine::ServerEngine {
             continue;
         }
         assert!(engine.supports_file_translation(), "{engine:?}");

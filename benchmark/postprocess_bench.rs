@@ -1,20 +1,19 @@
-use anemone_rs::BenchmarkEzTransPostprocessEntry as EzTransPostprocessEntry;
+use anemone_rs::BenchmarkPostprocessEntry as PostprocessEntry;
 use anemone_rs::translation::{
-    BenchmarkEzTransPostprocessMatcher as EzTransPostprocessMatcher,
-    benchmark_apply_eztrans_dictionary,
+    BenchmarkPostprocessMatcher as PostprocessMatcher, benchmark_apply_postprocess_dictionary,
 };
 use std::time::{Duration, Instant};
 
 use super::mem::MemSnapshot;
 
-fn entry(source: &str, target: &str) -> EzTransPostprocessEntry {
-    EzTransPostprocessEntry {
+fn entry(source: &str, target: &str) -> PostprocessEntry {
+    PostprocessEntry {
         source: source.into(),
         target: target.into(),
     }
 }
 
-fn build_dictionary(size: usize) -> Vec<EzTransPostprocessEntry> {
+fn build_dictionary(size: usize) -> Vec<PostprocessEntry> {
     (0..size)
         .map(|i| {
             entry(
@@ -66,8 +65,8 @@ fn measures_postprocess_dictionary_scan() {
 
     for dict_size in [100usize, 1_000, 5_000] {
         let dictionary = build_dictionary(dict_size);
-        let matcher = EzTransPostprocessMatcher::new(&dictionary)
-            .expect("non-empty dictionary builds an automaton");
+        let matcher =
+            PostprocessMatcher::new(&dictionary).expect("non-empty dictionary builds an automaton");
         let lines = [
             build_line(dict_size, 200),
             build_line(dict_size / 10, 200),
@@ -94,7 +93,7 @@ fn measures_postprocess_dictionary_scan() {
             let mut sink = 0usize;
             for _ in 0..REPEAT {
                 for _ in 0..LINES {
-                    let out = benchmark_apply_eztrans_dictionary(line.clone(), &dictionary);
+                    let out = benchmark_apply_postprocess_dictionary(line.clone(), &dictionary);
                     sink += out.len();
                 }
             }
@@ -115,7 +114,7 @@ fn measures_prepared_postprocess_allocations() {
 
     const ITERATIONS: usize = 10_000;
     let dictionary = build_dictionary(1_000);
-    let matcher = EzTransPostprocessMatcher::new(&dictionary).unwrap();
+    let matcher = PostprocessMatcher::new(&dictionary).unwrap();
     for (label, line) in [
         ("no-match-short", build_line(0, 200)),
         ("no-match-long", build_line(0, 4_096)),
@@ -146,7 +145,7 @@ fn measures_prepared_postprocess_storage() {
         let dictionary = build_dictionary(size);
         let memory_before = MemSnapshot::now();
         let started = Instant::now();
-        let matcher = EzTransPostprocessMatcher::new(std::hint::black_box(&dictionary)).unwrap();
+        let matcher = PostprocessMatcher::new(std::hint::black_box(&dictionary)).unwrap();
         let elapsed = started.elapsed();
         let memory = MemSnapshot::now().delta(memory_before);
         report(&format!("postprocess-build-{size}"), elapsed, 1);

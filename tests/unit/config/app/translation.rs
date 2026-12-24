@@ -135,28 +135,27 @@ fn llm_provider_profiles_round_trip_with_the_config() {
 }
 
 #[test]
-fn eztrans_process_count_defaults_and_is_clamped() {
-    let partial = Config::from_toml_str("[translation]\nengine = \"eztrans\"\n").unwrap();
-    assert_eq!(partial.translation.eztrans_process_count, 2);
+fn local_engine_thread_count_defaults_and_is_clamped() {
+    let partial = Config::from_toml_str("[translation]\nengine = \"local_engine\"\n").unwrap();
+    assert_eq!(partial.translation.local_engine_threads, 2);
 
     let mut raw = Config::default();
-    raw.translation.eztrans_process_count = u32::MAX;
+    raw.translation.local_engine_threads = u32::MAX;
     let normalized = Config::from_toml_str(&toml::to_string(&raw).unwrap()).unwrap();
-    assert_eq!(normalized.translation.eztrans_process_count, 16);
+    assert_eq!(normalized.translation.local_engine_threads, 8);
 
-    raw.translation.eztrans_process_count = 0;
+    raw.translation.local_engine_threads = 0;
     let normalized = Config::from_toml_str(&toml::to_string(&raw).unwrap()).unwrap();
-    assert_eq!(normalized.translation.eztrans_process_count, 1);
+    assert_eq!(normalized.translation.local_engine_threads, 1);
 }
 
 #[test]
-fn eztrans_postprocess_dictionary_round_trips_separately_from_llm_glossary() {
+fn postprocess_dictionary_round_trips_separately_from_llm_glossary() {
     let mut config = Config::default();
-    config.translation.eztrans_postprocess_dictionary =
-        vec![crate::config::EzTransPostprocessEntry {
-            source: "결과".into(),
-            target: "후처리".into(),
-        }];
+    config.translation.postprocess_dictionary = vec![crate::config::PostprocessEntry {
+        source: "결과".into(),
+        target: "후처리".into(),
+    }];
     config.translation.llm.glossary = vec![crate::config::LlmGlossaryEntry {
         source: "prompt".into(),
         target: "프롬프트".into(),
@@ -165,7 +164,7 @@ fn eztrans_postprocess_dictionary_round_trips_separately_from_llm_glossary() {
     let serialized = toml::to_string_pretty(&config).unwrap();
     let reloaded = Config::from_toml_str(&serialized).unwrap();
     assert_eq!(
-        reloaded.translation.eztrans_postprocess_dictionary[0].target,
+        reloaded.translation.postprocess_dictionary[0].target,
         "후처리"
     );
     assert_eq!(reloaded.translation.llm.glossary[0].target, "프롬프트");

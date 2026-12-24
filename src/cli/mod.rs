@@ -10,7 +10,7 @@ use crate::translation::TranslationEngine;
 
 const AFTER_HELP: &str = r#"인자 없이 실행하면 GUI 모드로 시작합니다.
 
-ENGINE: eztrans | google | deepl | papago | llm | custom
+ENGINE: local_engine | google | deepl | papago | llm | custom
 LANG:   ISO 639-1 (예: ja, ko, en, zh)"#;
 
 #[derive(Parser)]
@@ -34,20 +34,12 @@ enum Command {
     ListEngines,
     #[command(about = "엔진이 지원하는 언어 출력")]
     ListLangs(list::LanguagesArgs),
-    #[command(about = "내부 EzTrans helper 프로세스. 직접 호출하지 않는다")]
-    #[command(hide = true)]
-    EztransWorker {
-        #[arg(long)]
-        dictionary: String,
-        #[arg(long)]
-        ehnd: String,
-    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(super) enum Engine {
-    #[value(name = "eztrans")]
-    EzTrans,
+    #[value(name = "local_engine")]
+    LocalEngine,
     #[value(name = "google")]
     Google,
     #[value(name = "deepl")]
@@ -63,7 +55,7 @@ pub(super) enum Engine {
 impl From<Engine> for TranslationEngine {
     fn from(value: Engine) -> Self {
         match value {
-            Engine::EzTrans => Self::EzTrans,
+            Engine::LocalEngine => Self::LocalEngine,
             Engine::Google => Self::Google,
             Engine::DeepL => Self::DeepL,
             Engine::Papago => Self::Papago,
@@ -102,9 +94,6 @@ fn run_with_argv(argv: Vec<OsString>) -> CliOutcome {
         Command::FileTrans(args) => file_trans::run(args),
         Command::ListEngines => list::engines(),
         Command::ListLangs(args) => list::languages(args),
-        Command::EztransWorker { dictionary, ehnd } => {
-            crate::translation::run_eztrans_worker(&dictionary, &ehnd)
-        }
     };
 
     match result {

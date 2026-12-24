@@ -54,7 +54,7 @@ fn every_registered_control_id_exists_in_the_resource_script() {
         ("TRANSLATION_COMMON_IDS", ctrl_id::TRANSLATION_COMMON_IDS),
         ("HOTKEYS_STATIC_IDS", ctrl_id::HOTKEYS_STATIC_IDS),
         ("INFO_STATIC_IDS", ctrl_id::INFO_STATIC_IDS),
-        ("EZTRANS_STATIC_IDS", ctrl_id::EZTRANS_STATIC_IDS),
+        ("LOCAL_ENGINE_STATIC_IDS", ctrl_id::LOCAL_ENGINE_STATIC_IDS),
         ("DEEPL_STATIC_IDS", ctrl_id::DEEPL_STATIC_IDS),
         ("PAPAGO_STATIC_IDS", ctrl_id::PAPAGO_STATIC_IDS),
         ("LLM_STATIC_IDS", ctrl_id::LLM_STATIC_IDS),
@@ -109,7 +109,7 @@ fn every_translation_tab_control_is_registered_for_show_hide() {
     let mut registered = std::collections::BTreeSet::new();
     registered.extend(ctrl_id::TRANSLATION_COMMON_IDS.iter().copied());
     for ids in [
-        ctrl_id::EZTRANS_STATIC_IDS,
+        ctrl_id::LOCAL_ENGINE_STATIC_IDS,
         ctrl_id::DEEPL_STATIC_IDS,
         ctrl_id::PAPAGO_STATIC_IDS,
         ctrl_id::LLM_STATIC_IDS,

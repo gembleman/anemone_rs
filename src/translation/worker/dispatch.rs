@@ -9,7 +9,7 @@ use tokio::sync::{Semaphore, watch};
 
 use super::state::{CompletionNotifier, DispatchShared, PendingEntry, RouteSlot, TargetId};
 use super::{TranslationRequest, TranslationRequestError, TranslationResponse};
-use crate::translation::{TranslationError, TranslationResult};
+use crate::translation::TranslationError;
 
 pub(super) struct DispatchJob {
     target: TargetId,
@@ -199,7 +199,7 @@ impl TranslationDispatch {
                     Err(_) => return Err(TranslationError::Engine("HTTP 스케줄러 종료".into())),
                 }
             };
-            Self::translate_async(&req, &client).await
+            Self::translate_identified(&req, &client).await
         };
 
         let result = tokio::select! {
@@ -210,7 +210,18 @@ impl TranslationDispatch {
             }
         };
 
-        Self::route_response(&shared, target, &route, req.id, result);
+        let response = match result {
+            Ok(translated) => TranslationResponse {
+                result: Ok(translated.text),
+                cache_engine_id: translated.cache_engine_id,
+            },
+            Err(error) => TranslationResponse {
+                result: Err(error),
+                cache_engine_id: None,
+            },
+        };
+
+        Self::route_response(&shared, target, &route, req.id, response);
     }
 
     pub(super) async fn wait_until_superseded(
@@ -232,7 +243,7 @@ impl TranslationDispatch {
         target: TargetId,
         route: &Arc<RouteSlot>,
         req_id: u64,
-        result: TranslationResult,
+        response: TranslationResponse,
     ) {
         let routes = super::lock_or_recover(&shared.routes);
         let Some(current) = routes.get(&target.get()) else {
@@ -249,7 +260,7 @@ impl TranslationDispatch {
             state.push_response(PendingEntry {
                 req_id,
                 target,
-                response: TranslationResponse { result },
+                response,
             });
         }
 

@@ -68,17 +68,6 @@ pub(super) const DISPLAY_IDS: &[u16] = &[
 ];
 
 pub(super) const ENGINE_CONTROL_IDS: &[(EngineGroup, &[u16])] = &[
-    (EngineGroup::EzTrans, ctrl_id::EZTRANS_STATIC_IDS),
-    (
-        EngineGroup::EzTrans,
-        &[
-            ctrl_id::EZTRANS_DICTIONARY_EDIT,
-            ctrl_id::EZTRANS_DICTIONARY_BROWSE,
-            ctrl_id::EZTRANS_EHND_EDIT,
-            ctrl_id::EZTRANS_EHND_BROWSE,
-            ctrl_id::EZTRANS_DICTIONARY_EDIT_BTN,
-        ],
-    ),
     (EngineGroup::DeepL, ctrl_id::DEEPL_STATIC_IDS),
     (
         EngineGroup::DeepL,
@@ -114,17 +103,27 @@ pub(super) const ENGINE_CONTROL_IDS: &[(EngineGroup, &[u16])] = &[
             ctrl_id::LLM_GLOSSARY_COUNT_LABEL,
         ],
     ),
+    (EngineGroup::LocalEngine, ctrl_id::LOCAL_ENGINE_STATIC_IDS),
+    (
+        EngineGroup::LocalEngine,
+        &[
+            ctrl_id::LOCAL_ENGINE_PATH_EDIT,
+            ctrl_id::LOCAL_ENGINE_PATH_BROWSE,
+            ctrl_id::LOCAL_ENGINE_THREADS_EDIT,
+            ctrl_id::POSTPROCESS_EDIT_BTN,
+        ],
+    ),
     (EngineGroup::Custom, ctrl_id::CUSTOM_STATIC_IDS),
     (EngineGroup::Custom, &[ctrl_id::CUSTOM_API_SELECT]),
     (
-        EngineGroup::MysTranslater,
-        ctrl_id::MYS_TRANSLATER_STATIC_IDS,
+        EngineGroup::ServerEngine,
+        ctrl_id::SERVER_ENGINE_STATIC_IDS,
     ),
     (
-        EngineGroup::MysTranslater,
+        EngineGroup::ServerEngine,
         &[
-            ctrl_id::MYS_TRANSLATER_FREE_TOKEN_BTN,
-            ctrl_id::MYS_TRANSLATER_USAGE_REFRESH_BTN,
+            ctrl_id::SERVER_ENGINE_FREE_TOKEN_BTN,
+            ctrl_id::SERVER_ENGINE_USAGE_REFRESH_BTN,
         ],
     ),
 ];

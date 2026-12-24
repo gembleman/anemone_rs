@@ -8,8 +8,7 @@ use super::model::{
 use crate::config::{ColorType, TextAlign, TextType};
 use crate::dialogs::models::SettingsDraft;
 use crate::translation::settings::{
-    TranslationSettingChange, TranslationSettingsChangeResult, TranslationSettingsEditor,
-    TranslationSettingsError,
+    TranslationSettingChange, TranslationSettingsEditor, TranslationSettingsError,
 };
 
 #[derive(Clone, Copy)]
@@ -295,33 +294,19 @@ impl SettingsDialog {
             CLIPBOARD_CACHE_CLEAR => self.clear_translation_cache(),
             HOTKEYS_RESET => self.reset_hotkeys_to_default(),
 
-            EZTRANS_DICTIONARY_BROWSE => match self.browse_dictionary_file("JisJK.flat.bin 선택")
-            {
+            POSTPROCESS_EDIT_BTN => self.open_postprocess_editor(),
+
+            LOCAL_ENGINE_PATH_BROWSE => match self.browse_folder_with_title("로컬 엔진 폴더 선택") {
                 Ok(Some(path)) => {
-                    let _ = self.apply_translation_change(
-                        TranslationSettingChange::EzTransDictionaryPath(path.clone()),
-                    );
-                    self.set_control_text(EZTRANS_DICTIONARY_EDIT, &path);
-                    self.request_eztrans_path_validation();
+                    let _ = self.apply_translation_change(TranslationSettingChange::LocalEnginePath(
+                        path.clone(),
+                    ));
+                    self.set_control_text(LOCAL_ENGINE_PATH_EDIT, &path);
+                    self.request_local_engine_path_validation();
                 }
                 Ok(None) => {}
                 Err(error) => self.show_file_dialog_error(&error),
             },
-
-            EZTRANS_EHND_BROWSE => match self.browse_folder_with_title("EzTrans Ehnd 폴더 선택")
-            {
-                Ok(Some(path)) => {
-                    let _ = self.apply_translation_change(
-                        TranslationSettingChange::EzTransEhndPath(path.clone()),
-                    );
-                    self.set_control_text(EZTRANS_EHND_EDIT, &path);
-                    self.request_eztrans_path_validation();
-                }
-                Ok(None) => {}
-                Err(error) => self.show_file_dialog_error(&error),
-            },
-
-            EZTRANS_DICTIONARY_EDIT_BTN => self.open_eztrans_dictionary_editor(),
 
             DEEPL_KEY_ADD_BTN => self.deepl_keys_add(),
             DEEPL_KEY_REMOVE_BTN => self.deepl_keys_remove(),
@@ -329,9 +314,8 @@ impl SettingsDialog {
             LLM_API_KEY_VISIBLE => {
                 self.toggle_secret_visibility(LLM_API_KEY_VISIBLE, LLM_API_KEY_EDIT)
             }
-            MYS_TRANSLATER_FREE_TOKEN_BTN => self.handle_mys_free_token_button(),
-            MYS_TRANSLATER_PURCHASE_BTN => self.handle_mys_purchase_button(),
-            MYS_TRANSLATER_USAGE_REFRESH_BTN => self.handle_mys_usage_refresh_button(),
+            SERVER_ENGINE_FREE_TOKEN_BTN => self.handle_server_free_token_button(),
+            SERVER_ENGINE_USAGE_REFRESH_BTN => self.handle_server_usage_refresh_button(),
 
             LLM_GLOSSARY_EDIT_BTN => self.open_glossary_editor(),
 
@@ -361,15 +345,15 @@ impl SettingsDialog {
     pub(super) fn apply_translation_change(
         &self,
         change: TranslationSettingChange,
-    ) -> std::result::Result<TranslationSettingsChangeResult, TranslationSettingsError> {
-        let result =
+    ) -> std::result::Result<bool, TranslationSettingsError> {
+        let changed =
             TranslationSettingsEditor::apply(&mut self.draft.borrow_mut().translation, change)?;
-        self.finish_translation_change(result);
-        Ok(result)
+        self.finish_translation_change(changed);
+        Ok(changed)
     }
 
-    fn finish_translation_change(&self, result: TranslationSettingsChangeResult) {
-        self.finish_settings_change(SettingsChangeResult::from_changed(result.changed));
+    fn finish_translation_change(&self, changed: bool) {
+        self.finish_settings_change(SettingsChangeResult::from_changed(changed));
     }
 
     pub(super) fn set_control_text(&self, ctrl_id: u16, text: &str) {
@@ -392,8 +376,8 @@ impl SettingsDialog {
         self.notify_preview();
     }
 
-    pub(super) fn eztrans_dictionary_applied(&self) {
-        self.refresh_eztrans_dictionary_count();
+    pub(super) fn postprocess_applied(&self) {
+        self.refresh_postprocess_count();
         self.has_unapplied_changes.set(true);
         self.notify_preview();
     }

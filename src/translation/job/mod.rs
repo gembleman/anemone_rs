@@ -3,12 +3,12 @@ mod fingerprint;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::config::{EzTransPostprocessEntry, TranslationConfig};
+use crate::config::{PostprocessEntry, TranslationConfig};
 use crate::sync_util::lock_or_recover;
 use crate::translation::custom::CustomApiCallParams;
+use crate::translation::server_engine::ServerEngineCallParams;
 use crate::translation::llm::LlmCallParams;
-use crate::translation::mys_translater::MysTranslaterCallParams;
-use crate::translation::{EzTransProcessConfig, Language, TranslationEngine, prepare_eztrans};
+use crate::translation::{LocalEngineConfig, Language, TranslationEngine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DeepLStrategy {
@@ -38,11 +38,6 @@ impl LanguagePair {
 }
 
 pub(crate) enum PreparedEngineKind {
-    EzTrans {
-        process: EzTransProcessConfig,
-        postprocess_dictionary: Vec<EzTransPostprocessEntry>,
-        postprocess_matcher: Option<super::postprocess::EzTransPostprocessMatcher>,
-    },
     Google,
     DeepL {
         keys: Vec<String>,
@@ -53,20 +48,25 @@ pub(crate) enum PreparedEngineKind {
         client_secret: String,
     },
     Llm(LlmCallParams),
-    MysTranslater(MysTranslaterCallParams),
+    ServerEngine(ServerEngineCallParams),
     Custom(CustomApiCallParams),
+    LocalEngine {
+        process: LocalEngineConfig,
+        postprocess_dictionary: Vec<PostprocessEntry>,
+        postprocess_matcher: Option<super::postprocess::PostprocessMatcher>,
+    },
 }
 
 impl PreparedEngineKind {
     fn engine(&self) -> TranslationEngine {
         match self {
-            Self::EzTrans { .. } => TranslationEngine::EzTrans,
             Self::Google => TranslationEngine::Google,
             Self::DeepL { .. } => TranslationEngine::DeepL,
             Self::Papago { .. } => TranslationEngine::Papago,
             Self::Llm(_) => TranslationEngine::Llm,
-            Self::MysTranslater(_) => TranslationEngine::MysTranslater,
+            Self::ServerEngine(_) => TranslationEngine::ServerEngine,
             Self::Custom(_) => TranslationEngine::Custom,
+            Self::LocalEngine { .. } => TranslationEngine::LocalEngine,
         }
     }
 }
@@ -74,14 +74,14 @@ impl PreparedEngineKind {
 #[derive(Clone)]
 pub struct PreparedEngine {
     kind: Arc<PreparedEngineKind>,
-    cache_engine_id: OnceLock<String>,
+    cache_id_memo: OnceLock<String>,
 }
 
 impl PreparedEngine {
     fn new(kind: PreparedEngineKind) -> Self {
         Self {
             kind: Arc::new(kind),
-            cache_engine_id: OnceLock::new(),
+            cache_id_memo: OnceLock::new(),
         }
     }
 
@@ -98,41 +98,72 @@ impl PreparedEngine {
     }
 
     pub fn is_blocking(&self) -> bool {
-        matches!(self.kind.as_ref(), PreparedEngineKind::EzTrans { .. })
+        matches!(self.kind.as_ref(), PreparedEngineKind::LocalEngine { .. })
+    }
+
+    pub(crate) fn local_engine(&self) -> Option<&LocalEngineConfig> {
+        match self.kind.as_ref() {
+            PreparedEngineKind::LocalEngine { process, .. } => Some(process),
+            _ => None,
+        }
     }
 
     pub(crate) fn kind(&self) -> &PreparedEngineKind {
         self.kind.as_ref()
     }
 
-    pub(crate) fn eztrans_process(&self) -> Option<&EzTransProcessConfig> {
+    pub fn cache_engine_id(&self) -> Option<String> {
         match self.kind.as_ref() {
-            PreparedEngineKind::EzTrans { process, .. } => Some(process),
-            _ => None,
+            PreparedEngineKind::LocalEngine { process, .. } => {
+                super::local_engine::recorded_identity(process)
+                    .map(|identity| self.local_engine_cache_id(&identity))
+            }
+            kind => Some(
+                self.cache_id_memo
+                    .get_or_init(|| match kind {
+                        PreparedEngineKind::Llm(params) => format!(
+                            "llm:{}:{:016x}",
+                            params.model,
+                            output_settings_hash(|state| params.hash_output_settings(state))
+                        ),
+                        PreparedEngineKind::Custom(params) => format!(
+                            "{}:{:016x}",
+                            kind.engine().to_str(),
+                            output_settings_hash(|state| params.hash_output_settings(state))
+                        ),
+                        PreparedEngineKind::ServerEngine(params) => {
+                            format!("server_engine:{}", params.base_url)
+                        }
+                        kind => kind.engine().to_str().to_string(),
+                    })
+                    .clone(),
+            ),
         }
     }
 
-    pub fn cache_engine_id(&self) -> String {
-        self.cache_engine_id
-            .get_or_init(|| Self::compute_cache_engine_id(&self.kind))
-            .clone()
-    }
-
-    fn compute_cache_engine_id(kind: &PreparedEngineKind) -> String {
-        match kind {
-            PreparedEngineKind::Llm(params) => format!("llm:{}", params.model),
-            PreparedEngineKind::EzTrans {
+    pub(crate) fn local_engine_cache_id(&self, identity: &str) -> String {
+        let dictionary = self.cache_id_memo.get_or_init(|| match self.kind.as_ref() {
+            PreparedEngineKind::LocalEngine {
                 postprocess_dictionary,
                 ..
             } if !postprocess_dictionary.is_empty() => {
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
                 postprocess_dictionary.hash(&mut hasher);
-                format!("eztrans:{:016x}", hasher.finish())
+                format!(":{:016x}", hasher.finish())
             }
-            _ => kind.engine().to_str().to_string(),
-        }
+            _ => String::new(),
+        });
+        format!("local_engine:{identity}{dictionary}")
     }
+}
+
+fn output_settings_hash(write: impl FnOnce(&mut std::hash::DefaultHasher)) -> u64 {
+    use std::hash::Hasher;
+
+    let mut hasher = std::hash::DefaultHasher::new();
+    write(&mut hasher);
+    hasher.finish()
 }
 
 impl std::fmt::Debug for PreparedEngine {
@@ -156,34 +187,6 @@ impl PreparedJob {
         Self::from_kind(PreparedEngineKind::Google, source, target)
     }
 
-    #[cfg(any(test, feature = "benchmark"))]
-    pub fn eztrans(
-        dictionary_path: String,
-        ehnd_path: String,
-        process_count: usize,
-        source: Language,
-        target: Language,
-    ) -> Result<Self, TranslationConfigError> {
-        if dictionary_path.trim().is_empty() || ehnd_path.trim().is_empty() {
-            return Err(TranslationConfigError::MissingEzTransPath);
-        }
-        Self::from_kind(
-            PreparedEngineKind::EzTrans {
-                process: EzTransProcessConfig {
-                    dictionary_path,
-                    ehnd_path,
-                    process_count: crate::config::limits::eztrans_process_count_usize(
-                        process_count,
-                    ),
-                },
-                postprocess_dictionary: Vec::new(),
-                postprocess_matcher: None,
-            },
-            source,
-            target,
-        )
-    }
-
     pub fn from_config(config: &TranslationConfig) -> Result<Self, TranslationConfigError> {
         let engine = config
             .get_engine()
@@ -200,31 +203,13 @@ impl PreparedJob {
     pub fn from_config_cached(
         config: &TranslationConfig,
     ) -> Result<Arc<PreparedJob>, TranslationConfigError> {
-        let config_ptr = std::ptr::from_ref(config) as usize;
-        let stamp = fingerprint::config_stamp(config)?;
-        let mut cache = lock_or_recover(&PREPARED_JOB_CACHE);
-        if let Some((_, job)) = cache
-            .iter()
-            .find(|(key, _)| key.config_ptr == config_ptr && key.stamp == stamp)
-        {
-            return Ok(job.clone());
-        }
         let fingerprint = fingerprint::config_fingerprint(config)?;
-        if let Some((_, job)) = cache.iter().find(|(key, _)| key.fingerprint == fingerprint) {
+        let mut cache = lock_or_recover(&PREPARED_JOB_CACHE);
+        if let Some((_, job)) = cache.iter().find(|(key, _)| *key == fingerprint) {
             return Ok(job.clone());
         }
         let job = Arc::new(Self::from_config(config)?);
-        cache.insert(
-            0,
-            (
-                PreparedJobCacheKey {
-                    config_ptr,
-                    stamp,
-                    fingerprint,
-                },
-                job.clone(),
-            ),
-        );
+        cache.insert(0, (fingerprint, job.clone()));
         cache.truncate(PREPARED_JOB_CACHE_MAX);
         Ok(job)
     }
@@ -246,12 +231,10 @@ impl PreparedJob {
         })
     }
 
-    pub fn prepare(&self) -> Result<(), TranslationPrepareError> {
-        let Some(config) = self.engine.eztrans_process() else {
-            return Ok(());
-        };
-        prepare_eztrans(&config.dictionary_path, &config.ehnd_path)
-            .map_err(TranslationPrepareError::EzTransInitialization)
+    pub fn prepare(&self) {
+        if let Some(config) = self.engine.local_engine() {
+            super::local_engine::start_in_background(config);
+        }
     }
 
     pub fn engine(&self) -> &PreparedEngine {
@@ -262,9 +245,9 @@ impl PreparedJob {
         self.languages
     }
 
-    pub(crate) fn cache_key(&self, original: &str) -> super::CacheKey {
+    pub(crate) fn cache_key(&self, engine_id: String, original: &str) -> super::CacheKey {
         super::CacheKey {
-            engine_id: self.engine.cache_engine_id(),
+            engine_id,
             source_lang: crate::translation::lang_utils::to_code(self.languages.source()),
             target_lang: crate::translation::lang_utils::to_code(self.languages.target()),
             original: original.to_string(),
@@ -273,7 +256,7 @@ impl PreparedJob {
 
     pub(crate) fn postprocess(&self, translated: String) -> String {
         match self.engine.kind() {
-            PreparedEngineKind::EzTrans {
+            PreparedEngineKind::LocalEngine {
                 postprocess_matcher: Some(matcher),
                 ..
             } => matcher.apply(translated),
@@ -282,18 +265,10 @@ impl PreparedJob {
     }
 }
 
-#[derive(Clone, Copy)]
-struct PreparedJobCacheKey {
-    config_ptr: usize,
-    stamp: u64,
-    fingerprint: u64,
-}
-
-static PREPARED_JOB_CACHE: Mutex<Vec<(PreparedJobCacheKey, Arc<PreparedJob>)>> =
-    Mutex::new(Vec::new());
+static PREPARED_JOB_CACHE: Mutex<Vec<(u64, Arc<PreparedJob>)>> = Mutex::new(Vec::new());
 const PREPARED_JOB_CACHE_MAX: usize = 4;
 
-pub fn resolve_configured_eztrans_path(configured: &str) -> String {
+pub fn resolve_configured_path(configured: &str) -> String {
     let path = std::path::Path::new(configured);
     if path.is_absolute() {
         return configured.to_string();
@@ -318,18 +293,10 @@ impl std::fmt::Debug for PreparedJob {
 pub enum TranslationConfigError {
     #[error("{0}가 설정되지 않았습니다.")]
     MissingCredential(&'static str),
-    #[error("EzTrans 평면 사전/Ehnd 경로가 설정되지 않았습니다.")]
-    MissingEzTransPath,
     #[error("{engine} 엔진은 선택한 언어 조합을 지원하지 않습니다.")]
     UnsupportedLanguagePair { engine: &'static str },
     #[error("잘못된 번역 설정: {0}")]
     InvalidSetting(String),
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum TranslationPrepareError {
-    #[error("EzTrans 초기화 실패: {0}")]
-    EzTransInitialization(String),
 }
 
 #[cfg(test)]

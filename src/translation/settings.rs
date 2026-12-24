@@ -15,9 +15,10 @@ pub enum TranslationSettingChange {
     RemoveDeepLKey(usize),
     PapagoClientId(String),
     PapagoClientSecret(String),
-    MysTranslaterApiKey(String),
-    EzTransDictionaryPath(String),
-    EzTransEhndPath(String),
+    #[cfg_attr(not(server_private), allow(dead_code))]
+    ServerEngineApiKey(String),
+    LocalEnginePath(String),
+    LocalEngineThreadsText(String),
     LlmModel(String),
     LlmApiKey(String),
     LlmSystemPrompt(String),
@@ -27,12 +28,6 @@ pub enum TranslationSettingChange {
     LlmTemperatureSlider(i32),
     LlmReasoningEffort(Option<ReasoningEffort>),
     SelectCustomApi(String),
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TranslationSettingsChangeResult {
-    pub changed: bool,
-    pub runtime_sync_required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -61,13 +56,9 @@ impl TranslationSettingsEditor {
     pub fn apply(
         config: &mut TranslationConfig,
         change: TranslationSettingChange,
-    ) -> Result<TranslationSettingsChangeResult, TranslationSettingsError> {
+    ) -> Result<bool, TranslationSettingsError> {
         use TranslationSettingChange::*;
 
-        let runtime_sync_required = matches!(
-            change,
-            Engine(_) | EzTransDictionaryPath(_) | EzTransEhndPath(_)
-        );
         let changed = match change {
             Engine(value) => apply_engine_change(config, value)?,
             SourceLanguage(value) => apply_source_language_change(config, value)?,
@@ -78,11 +69,11 @@ impl TranslationSettingsEditor {
             RemoveDeepLKey(index) => apply_remove_deepl_key(config, index),
             PapagoClientId(value) => set_if_changed(&mut config.papago_client_id, value),
             PapagoClientSecret(value) => set_if_changed(&mut config.papago_client_secret, value),
-            MysTranslaterApiKey(value) => set_if_changed(&mut config.mys_translater_api_key, value),
-            EzTransDictionaryPath(value) => {
-                set_if_changed(&mut config.eztrans_dictionary_path, value)
+            ServerEngineApiKey(value) => {
+                set_if_changed(&mut config.server_engine_api_key, value)
             }
-            EzTransEhndPath(value) => set_if_changed(&mut config.eztrans_ehnd_path, value),
+            LocalEnginePath(value) => set_if_changed(&mut config.local_engine_path, value),
+            LocalEngineThreadsText(value) => apply_local_engine_threads(config, value)?,
             LlmModel(value) => set_if_changed(&mut config.llm.model, value),
             LlmApiKey(value) => set_if_changed(&mut config.llm.api_key, value),
             LlmSystemPrompt(value) => set_if_changed(&mut config.llm.system_prompt, value),
@@ -95,39 +86,13 @@ impl TranslationSettingsEditor {
                 TranslationSettingsError::InvalidCurrentConfig(error.to_string())
             })?,
         };
-        Ok(TranslationSettingsChangeResult {
-            changed,
-            runtime_sync_required: changed && runtime_sync_required,
-        })
+        Ok(changed)
     }
 
-    pub fn eztrans_dictionary_invalid(configured: &str) -> bool {
-        path_invalid(configured, |path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("JisJK.flat.bin"))
-        })
-    }
-
-    pub fn eztrans_ehnd_invalid(configured: &str) -> bool {
-        path_invalid(configured, |path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("Ehnd"))
-        })
-    }
-
-    #[cfg(test)]
-    pub fn sync_runtime(config: &TranslationConfig) -> Result<(), String> {
-        if config.get_engine().map_err(|error| error.to_string())? != TranslationEngine::EzTrans {
-            return Ok(());
-        }
-        PreparedJob::from_config(config)
-            .map_err(|error| error.to_string())?
-            .prepare()
-            .map_err(|error| error.to_string())
+    pub fn local_engine_folder_invalid(configured: &str) -> bool {
+        !crate::translation::local_engine::folder_has_engine(std::path::Path::new(
+            &crate::translation::resolve_configured_path(configured),
+        ))
     }
 }
 
@@ -286,6 +251,17 @@ fn apply_llm_max_tokens(
     ))
 }
 
+fn apply_local_engine_threads(
+    config: &mut TranslationConfig,
+    value: String,
+) -> Result<bool, TranslationSettingsError> {
+    let value = parse_unsigned(&value, "local_engine_threads")?;
+    Ok(set_if_changed(
+        &mut config.local_engine_threads,
+        limits::local_engine_threads(value),
+    ))
+}
+
 fn apply_llm_debounce(
     config: &mut TranslationConfig,
     value: String,
@@ -314,14 +290,6 @@ fn apply_llm_temperature_slider(config: &mut TranslationConfig, value: i32) -> b
         &mut config.llm.temperature,
         limits::llm_temperature_slider(value),
     )
-}
-
-fn path_invalid(configured: &str, valid: fn(&std::path::Path) -> bool) -> bool {
-    let configured = configured.trim();
-    configured.is_empty()
-        || !valid(std::path::Path::new(
-            &crate::translation::resolve_configured_eztrans_path(configured),
-        ))
 }
 
 fn parse_finite_float(value: &str, field: &'static str) -> Result<f32, TranslationSettingsError> {

@@ -25,6 +25,22 @@ nul
 /tests/unit/dialogs/settings/smoke_misc_mys.rs
 /tests/unit/config/secret.rs
 /tests/unit/config/app/persistence_mys.rs
+/src/translation/local_engine.rs
+/src/translation/server_engine.rs
+/src/translation/server_usage.rs
+/src/translation/server_signup.rs
+/src/dialogs/settings/server_signup.rs
+/tests/unit/translation/local_engine.rs
+/tests/unit/translation/worker/dispatch_local_engine.rs
+/tests/unit/translation/server_engine.rs
+/tests/unit/translation/server_signup.rs
+/tests/unit/translation/worker/translate_server.rs
+/tests/unit/translation/job_server.rs
+/tests/unit/cli/mod_server.rs
+/tests/unit/dialogs/settings/engine_panel_server.rs
+/tests/unit/dialogs/settings/layout_server.rs
+/tests/unit/dialogs/settings/smoke_misc_server.rs
+/tests/unit/config/app/persistence_server.rs
 
 bench_paint.log
 *.png

@@ -24,10 +24,10 @@ fn debounce_covers_paid_engines_and_llm() {
         PAID_ENGINE_DEBOUNCE_MS
     );
     assert_eq!(
-        debounce_delay_ms(TranslationEngine::MysTranslater, 300),
+        debounce_delay_ms(TranslationEngine::ServerEngine, 300),
         PAID_ENGINE_DEBOUNCE_MS
     );
-    assert_eq!(debounce_delay_ms(TranslationEngine::EzTrans, 300), 0);
+    assert_eq!(debounce_delay_ms(TranslationEngine::LocalEngine, 300), 0);
 }
 
 #[test]

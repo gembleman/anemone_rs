@@ -47,46 +47,46 @@ pub enum Language {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TranslationEngine {
     #[default]
-    EzTrans = 0,
-    Google = 1,
-    DeepL = 2,
-    Papago = 3,
-    Llm = 4,
-    MysTranslater = 5,
+    LocalEngine = 0,
+    ServerEngine = 1,
+    Google = 2,
+    DeepL = 3,
+    Papago = 4,
+    Llm = 5,
     Custom = 6,
 }
 
 impl TranslationEngine {
     pub const ALL: [Self; 7] = [
-        Self::EzTrans,
+        Self::LocalEngine,
+        Self::ServerEngine,
         Self::Google,
         Self::DeepL,
         Self::Papago,
         Self::Llm,
-        Self::MysTranslater,
         Self::Custom,
     ];
 
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::EzTrans => "EzTrans64",
+            Self::LocalEngine => super::local_engine::DISPLAY_NAME,
             Self::Google => "Google",
             Self::DeepL => "DeepL",
             Self::Papago => "Papago API",
             Self::Llm => "LLM",
-            Self::MysTranslater => "MyS Translater",
+            Self::ServerEngine => super::server_engine::DISPLAY_NAME,
             Self::Custom => "Custom API",
         }
     }
 
     pub fn from_u8(value: u8) -> Option<Self> {
         match value {
-            0 => Some(Self::EzTrans),
-            1 => Some(Self::Google),
-            2 => Some(Self::DeepL),
-            3 => Some(Self::Papago),
-            4 => Some(Self::Llm),
-            5 => Some(Self::MysTranslater),
+            0 => Some(Self::LocalEngine),
+            1 => Some(Self::ServerEngine),
+            2 => Some(Self::Google),
+            3 => Some(Self::DeepL),
+            4 => Some(Self::Papago),
+            5 => Some(Self::Llm),
             6 => Some(Self::Custom),
             _ => None,
         }
@@ -94,19 +94,19 @@ impl TranslationEngine {
 
     pub fn to_str(self) -> &'static str {
         match self {
-            Self::EzTrans => "eztrans",
+            Self::LocalEngine => "local_engine",
             Self::Google => "google",
             Self::DeepL => "deepl",
             Self::Papago => "papago",
             Self::Llm => "llm",
-            Self::MysTranslater => "mys_translater",
+            Self::ServerEngine => "server_engine",
             Self::Custom => "custom",
         }
     }
 
     pub fn supported_source_languages(&self) -> &'static [Language] {
         match self {
-            Self::EzTrans | Self::MysTranslater => &[Language::Jpn],
+            Self::LocalEngine | Self::ServerEngine => &[Language::Jpn],
             Self::Google => super::GOOGLE_SUPPORTED_LANGUAGES,
             Self::DeepL => super::DEEPL_SUPPORTED_LANGUAGES,
             Self::Papago => super::PAPAGO_SUPPORTED_LANGUAGES,
@@ -116,7 +116,7 @@ impl TranslationEngine {
 
     pub fn supported_target_languages(&self) -> &'static [Language] {
         match self {
-            Self::EzTrans | Self::MysTranslater => &[Language::Kor],
+            Self::LocalEngine | Self::ServerEngine => &[Language::Kor],
             Self::Google => super::GOOGLE_SUPPORTED_LANGUAGES,
             Self::DeepL => super::DEEPL_SUPPORTED_LANGUAGES,
             Self::Papago => super::PAPAGO_SUPPORTED_LANGUAGES,
@@ -139,7 +139,7 @@ impl TranslationEngine {
     }
 
     pub const fn requires_hook_session(self) -> bool {
-        matches!(self, Self::MysTranslater)
+        matches!(self, Self::ServerEngine)
     }
 
     pub const fn supports_file_translation(self) -> bool {
@@ -149,7 +149,7 @@ impl TranslationEngine {
     pub fn max_input_chars(self) -> usize {
         match self {
             Self::Google | Self::Papago => 5_000,
-            Self::DeepL | Self::Llm | Self::Custom | Self::EzTrans | Self::MysTranslater => 100_000,
+            Self::DeepL | Self::Llm | Self::Custom | Self::LocalEngine | Self::ServerEngine => 100_000,
         }
     }
 
@@ -167,12 +167,12 @@ impl std::str::FromStr for TranslationEngine {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.to_ascii_lowercase().as_str() {
-            "eztrans" => Ok(Self::EzTrans),
+            "local_engine" => Ok(Self::LocalEngine),
             "google" => Ok(Self::Google),
             "deepl" => Ok(Self::DeepL),
             "papago" => Ok(Self::Papago),
             "llm" => Ok(Self::Llm),
-            "mys_translater" => Ok(Self::MysTranslater),
+            "server_engine" => Ok(Self::ServerEngine),
             "custom" => Ok(Self::Custom),
             _ => Err(EnumParseError::new("번역 엔진", value)),
         }

@@ -1,5 +1,4 @@
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::{env, fs};
 
@@ -40,9 +39,8 @@ fn main() {
     println!("cargo:rerun-if-changed=resources/backlog.rc");
     println!("cargo:rerun-if-changed=resources/hook_find.rc");
 
-    detect_mys_private();
+    detect_server_private();
     build_release_hooks();
-    copy_eztrans_assets();
 }
 
 fn build_release_hooks() {
@@ -79,15 +77,16 @@ fn build_release_hooks() {
     );
 }
 
-fn detect_mys_private() {
-    println!("cargo::rustc-check-cfg=cfg(mys_private)");
+fn detect_server_private() {
+    println!("cargo::rustc-check-cfg=cfg(server_private)");
 
-    const PRIVATE_SOURCES: [&str; 7] = [
-        "src/translation/mys_translater.rs",
-        "src/translation/mys_usage.rs",
-        "src/translation/mys_signup.rs",
+    const PRIVATE_SOURCES: [&str; 8] = [
+        "src/translation/local_engine.rs",
+        "src/translation/server_engine.rs",
+        "src/translation/server_usage.rs",
+        "src/translation/server_signup.rs",
         "src/translation/tls_pin.rs",
-        "src/dialogs/settings/mys_signup.rs",
+        "src/dialogs/settings/server_signup.rs",
         "src/config/secret.rs",
         "src/config/secret_key.rs",
     ];
@@ -103,100 +102,12 @@ fn detect_mys_private() {
         .collect();
 
     match missing.len() {
-        0 => println!("cargo::rustc-cfg=mys_private"),
+        0 => println!("cargo::rustc-cfg=server_private"),
         n if n < PRIVATE_SOURCES.len() => panic!(
-            "MyS Translater 모듈이 일부만 있습니다. 누락: {}. \
+            "비공개 엔진 모듈이 일부만 있습니다. 누락: {}. \
              전부 채우거나 전부 지워 주세요.",
             missing.join(", ")
         ),
         _ => {}
     }
-}
-
-fn copy_eztrans_assets() {
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let src = manifest_dir.join("eztrans_dll");
-
-    println!("cargo:rerun-if-changed=eztrans_dll");
-
-    if !src.exists() {
-        println!(
-            "cargo:warning=eztrans_dll 폴더가 없습니다: {} (복사를 건너뜁니다)",
-            src.display()
-        );
-        return;
-    }
-
-    let Some(target_dir) = resolve_target_dir() else {
-        println!(
-            "cargo:warning=target 디렉터리 추정에 실패했습니다. eztrans_dll 복사를 건너뜁니다."
-        );
-        return;
-    };
-    let dst = target_dir.join("eztrans_dll");
-
-    if let Err(e) = mirror_dir(&src, &dst) {
-        println!("cargo:warning=eztrans_dll 복사 실패: {e}");
-    }
-}
-
-fn resolve_target_dir() -> Option<PathBuf> {
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR")?);
-    let profile_dir = out_dir.ancestors().nth(3)?.to_path_buf();
-    Some(profile_dir)
-}
-
-fn mirror_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    let mut source_names = HashSet::new();
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-
-        if file_type.is_dir() {
-            source_names.insert(entry.file_name());
-            mirror_dir(&src_path, &dst_path)?;
-        } else if file_type.is_file()
-            && !src_path.extension().is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("dll") || extension.eq_ignore_ascii_case("dlx")
-            })
-        {
-            source_names.insert(entry.file_name());
-            copy_if_newer(&src_path, &dst_path)?;
-        }
-    }
-    for entry in fs::read_dir(dst)? {
-        let entry = entry?;
-        if source_names.contains(&entry.file_name()) {
-            continue;
-        }
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(path)?;
-        } else {
-            fs::remove_file(path)?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_if_newer(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let needs_copy = match (fs::metadata(src), fs::metadata(dst)) {
-        (Ok(s), Ok(d)) => match (s.modified(), d.modified()) {
-            (Ok(sm), Ok(dm)) => sm > dm || s.len() != d.len(),
-            _ => true,
-        },
-        (Ok(_), Err(_)) => true,
-        (Err(e), _) => return Err(e),
-    };
-
-    if needs_copy {
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(src, dst)?;
-    }
-    Ok(())
 }

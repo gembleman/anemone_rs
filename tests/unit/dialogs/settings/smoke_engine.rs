@@ -68,11 +68,10 @@ fn win32_engine_transition_and_invalid_numeric_input_smoke() {
     initial.translation.engine = "deepl".into();
     initial.translation.source_lang = "en".into();
     initial.translation.target_lang = "fr".into();
-    initial.translation.eztrans_postprocess_dictionary =
-        vec![crate::config::EzTransPostprocessEntry {
-            source: "번역 결과".into(),
-            target: "후처리 결과".into(),
-        }];
+    initial.translation.postprocess_dictionary = vec![crate::config::PostprocessEntry {
+        source: "번역 결과".into(),
+        target: "후처리 결과".into(),
+    }];
     initial.translation.llm.api_key = "openai-key".into();
     initial.translation.llm.temperature = 0.21;
     initial
@@ -389,12 +388,9 @@ fn win32_engine_transition_and_invalid_numeric_input_smoke() {
 
     assert_eq!(combo_index(hwnd, ctrl_id::TRANS_SOURCE_LANG), 0);
     assert_eq!(combo_index(hwnd, ctrl_id::TRANS_TARGET_LANG), 0);
-    assert!(unsafe { IsWindowVisible(control(hwnd, ctrl_id::EZTRANS_DICTIONARY_EDIT_BTN)) != 0 });
+    assert!(unsafe { IsWindowVisible(control(hwnd, ctrl_id::POSTPROCESS_EDIT_BTN)) != 0 });
     assert_eq!(
-        crate::dialogs::helpers::get_window_text(control(
-            hwnd,
-            ctrl_id::EZTRANS_DICTIONARY_COUNT_LABEL
-        )),
+        crate::dialogs::helpers::get_window_text(control(hwnd, ctrl_id::POSTPROCESS_COUNT_LABEL)),
         "후처리 사전: 1"
     );
     let max_tokens = config.translation.llm.max_tokens;

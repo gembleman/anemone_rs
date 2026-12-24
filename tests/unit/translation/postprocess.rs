@@ -1,7 +1,7 @@
 use super::*;
 
-fn entry(source: &str, target: &str) -> EzTransPostprocessEntry {
-    EzTransPostprocessEntry {
+fn entry(source: &str, target: &str) -> PostprocessEntry {
+    PostprocessEntry {
         source: source.into(),
         target: target.into(),
     }
@@ -16,7 +16,7 @@ fn replaces_longest_match_without_cascading() {
     ];
 
     assert_eq!(
-        apply_eztrans_dictionary("아네모네 씨와 아네모네".into(), &dictionary),
+        apply_postprocess_dictionary("아네모네 씨와 아네모네".into(), &dictionary),
         "아네모네 님와 Anemone"
     );
 }
@@ -25,7 +25,7 @@ fn replaces_longest_match_without_cascading() {
 fn ignores_empty_sources_and_allows_deletion() {
     let dictionary = [entry("", "무시"), entry("삭제", "")];
     assert_eq!(
-        apply_eztrans_dictionary("문구 삭제".into(), &dictionary),
+        apply_postprocess_dictionary("문구 삭제".into(), &dictionary),
         "문구 "
     );
 }
@@ -34,7 +34,7 @@ fn ignores_empty_sources_and_allows_deletion() {
 fn empty_source_in_the_middle_does_not_shift_pattern_indexes() {
     let dictionary = [entry("알파", "A"), entry("", "빈 항목"), entry("베타", "B")];
     assert_eq!(
-        apply_eztrans_dictionary("알파 베타".into(), &dictionary),
+        apply_postprocess_dictionary("알파 베타".into(), &dictionary),
         "A B"
     );
 }
@@ -43,7 +43,7 @@ fn empty_source_in_the_middle_does_not_shift_pattern_indexes() {
 fn prefers_longest_match_at_the_same_offset() {
     let dictionary = [entry("テスト", "테스트"), entry("テスト文", "테스트문")];
     assert_eq!(
-        apply_eztrans_dictionary("テスト文です".into(), &dictionary),
+        apply_postprocess_dictionary("テスト文です".into(), &dictionary),
         "테스트문です"
     );
 }
@@ -52,14 +52,14 @@ fn prefers_longest_match_at_the_same_offset() {
 fn later_offset_wins_over_longer_match() {
     let dictionary = [entry("文", "문장"), entry("テスト文", "테스트문")];
     assert_eq!(
-        apply_eztrans_dictionary("あテスト文".into(), &dictionary),
+        apply_postprocess_dictionary("あテスト文".into(), &dictionary),
         "あ테스트문"
     );
 }
 
 #[test]
 fn returns_the_original_buffer_when_nothing_matches() {
-    let matcher = EzTransPostprocessMatcher::new(&[entry("치환", "결과")]).unwrap();
+    let matcher = PostprocessMatcher::new(&[entry("치환", "결과")]).unwrap();
     let translated = String::from("그대로 유지할 😀 문장");
     let original_buffer = translated.as_ptr();
     let original_capacity = translated.capacity();
@@ -76,7 +76,7 @@ fn duplicate_sources_keep_dictionary_order() {
     let dictionary = [entry("같다", "첫째"), entry("같다", "둘째")];
 
     assert_eq!(
-        apply_eztrans_dictionary("같다같다".into(), &dictionary),
+        apply_postprocess_dictionary("같다같다".into(), &dictionary),
         "첫째첫째"
     );
 }
@@ -93,7 +93,7 @@ fn prepared_matcher_agrees_with_dictionary_search() {
         entry("가", "나"),
         entry("😀가", "끝"),
     ];
-    let matcher = EzTransPostprocessMatcher::new(&dictionary).unwrap();
+    let matcher = PostprocessMatcher::new(&dictionary).unwrap();
     let alphabet = ["a", "b", "c", "가", "😀"];
 
     for length in 0..=4 {
@@ -109,7 +109,7 @@ fn prepared_matcher_agrees_with_dictionary_search() {
     }
 }
 
-fn dictionary_search(text: &str, dictionary: &[EzTransPostprocessEntry]) -> String {
+fn dictionary_search(text: &str, dictionary: &[PostprocessEntry]) -> String {
     let mut output = String::new();
     let mut remaining = text;
     loop {

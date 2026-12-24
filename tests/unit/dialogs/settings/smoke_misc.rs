@@ -3,13 +3,13 @@ use super::super::{
     with_settings_instance,
 };
 
-#[cfg(mys_private)]
-#[path = "smoke_misc_mys.rs"]
-mod mys;
+#[cfg(server_private)]
+#[path = "smoke_misc_server.rs"]
+mod server;
 
 #[test]
 #[ignore = "requires a Win32 desktop and embedded dialog resources"]
-fn win32_eztrans_warning_labels_follow_tab_visibility() {
+fn win32_local_engine_warning_label_follows_tab_visibility() {
     use crate::config::Config;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -35,62 +35,30 @@ fn win32_eztrans_warning_labels_follow_tab_visibility() {
     }
 
     let mut config = Config::default();
-    config.translation.engine = "eztrans".into();
-    config.translation.eztrans_dictionary_path = "C:\\없는경로\\NotJisJK.flat.bin".into();
-    config.translation.eztrans_ehnd_path = "C:\\없는경로\\NotEhnd".into();
+    config.translation.local_engine_path = "C:\\없는경로\\local_engine".into();
 
     let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
     let _dialog = DialogGuard(hwnd);
 
-    let dll_warning = control(hwnd, ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL);
-    let ehnd_warning = control(hwnd, ctrl_id::EZTRANS_EHND_WARNING_LABEL);
+    let warning = control(hwnd, ctrl_id::LOCAL_ENGINE_WARNING_LABEL);
 
     with_settings_instance(|instance| {
         instance.switch_tab(TAB_TRANSLATION);
-        instance.refresh_eztrans_path_warnings();
+        instance.refresh_local_engine_path_warning();
     });
     assert!(
-        crate::dialogs::helpers::get_window_text(dll_warning)
-            .contains("EzTrans 평면 사전이 아닙니다"),
-        "잘못된 평면 사전 경로인데 경고 문구가 비어 있습니다"
+        crate::dialogs::helpers::get_window_text(warning)
+            == crate::translation::local_engine::FOLDER_WARNING,
+        "실행 파일이 없는 폴더인데 경고 문구가 비어 있습니다"
     );
-    assert!(
-        crate::dialogs::helpers::get_window_text(ehnd_warning).contains("필터 폴더가 아닙니다"),
-        "잘못된 Ehnd 경로인데 경고 문구가 비어 있습니다"
-    );
-    assert!(unsafe { IsWindowVisible(dll_warning) != 0 });
-    assert!(unsafe { IsWindowVisible(ehnd_warning) != 0 });
+    assert!(unsafe { IsWindowVisible(warning) != 0 });
 
     with_settings_instance(|instance| {
         instance.switch_tab(TAB_APPEARANCE);
     });
     assert!(
-        !unsafe { IsWindowVisible(dll_warning) != 0 },
-        "EzTrans 사전 경고 라벨이 외관 탭 위에 남아 있습니다"
-    );
-    assert!(
-        !unsafe { IsWindowVisible(ehnd_warning) != 0 },
-        "EzTrans Ehnd 경고 라벨이 외관 탭 위에 남아 있습니다"
-    );
-
-    with_settings_instance(|instance| {
-        instance.switch_tab(TAB_TRANSLATION);
-        {
-            let mut draft = instance.draft.borrow_mut();
-            draft.translation.eztrans_dictionary_path = String::new();
-            draft.translation.eztrans_ehnd_path = String::new();
-        }
-        instance.refresh_eztrans_path_warnings();
-    });
-    assert!(
-        crate::dialogs::helpers::get_window_text(dll_warning)
-            .contains("EzTrans 평면 사전이 선택되지 않았습니다"),
-        "경로가 비었는데도 사전 경고가 표시되지 않습니다"
-    );
-    assert!(
-        crate::dialogs::helpers::get_window_text(ehnd_warning)
-            .contains("EzTrans 필터 폴더가 선택되지 않았습니다"),
-        "Ehnd 경로가 비었는데도 필수 설정 경고가 표시되지 않습니다"
+        !unsafe { IsWindowVisible(warning) != 0 },
+        "로컬 엔진 경고 라벨이 외관 탭 위에 남아 있습니다"
     );
 }
 

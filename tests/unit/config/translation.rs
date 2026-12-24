@@ -17,12 +17,17 @@ fn named_api(name: &str) -> CustomApiConfig {
 }
 
 #[test]
-fn default_config_uses_eztrans_japanese_to_korean() {
+fn default_config_translates_japanese_to_korean_with_an_available_engine() {
     let config = TranslationConfig::default();
-    assert_eq!(config.engine, "eztrans");
+    let expected = if cfg!(server_private) {
+        "local_engine"
+    } else {
+        "google"
+    };
+    assert_eq!(config.engine, expected);
     assert_eq!(config.source_lang, "ja");
     assert_eq!(config.target_lang, "ko");
-    assert_eq!(config.eztrans_process_count, 2);
+    assert_eq!(config.local_engine_threads, 2);
     assert_eq!(config.deepl_strategy, "failover");
 }
 
@@ -39,66 +44,6 @@ fn unknown_language_code_is_rejected_on_deserialize() {
 
     let result = toml::from_str::<TranslationConfig>("target_lang = \"xx\"\n");
     assert!(result.is_err(), "알 수 없는 언어 코드는 거부되어야 합니다");
-}
-
-#[test]
-fn legacy_eztrans_dll_path_key_is_read_as_dictionary_path() {
-    let config =
-        toml::from_str::<TranslationConfig>("eztrans_dll_path = \"C:/old/JisJK.flat.bin\"\n")
-            .unwrap();
-    assert_eq!(config.eztrans_dictionary_path, "C:/old/JisJK.flat.bin");
-}
-
-#[test]
-fn legacy_dat_folder_migrates_to_sibling_ehnd_folder() {
-    let mut config = TranslationConfig {
-        eztrans_dat_path: Some("C:/eztrans_dll/Dat".to_string()),
-        eztrans_ehnd_path: String::new(),
-        ..TranslationConfig::default()
-    };
-    config.migrate_legacy_ehnd_path();
-    let expected = std::path::Path::new("C:/eztrans_dll")
-        .join("Ehnd")
-        .to_string_lossy()
-        .into_owned();
-    assert_eq!(config.eztrans_ehnd_path, expected);
-    assert_eq!(config.eztrans_dat_path, None);
-}
-
-#[test]
-fn legacy_path_not_named_dat_is_kept_verbatim() {
-    let mut config = TranslationConfig {
-        eztrans_dat_path: Some("C:/eztrans_dll/CustomDict".to_string()),
-        eztrans_ehnd_path: String::new(),
-        ..TranslationConfig::default()
-    };
-    config.migrate_legacy_ehnd_path();
-    assert_eq!(config.eztrans_ehnd_path, "C:/eztrans_dll/CustomDict");
-}
-
-#[test]
-fn explicit_new_ehnd_path_is_never_overwritten_by_legacy_value() {
-    let mut config = TranslationConfig {
-        eztrans_dat_path: Some("C:/eztrans_dll/Dat".to_string()),
-        eztrans_ehnd_path: "D:/user/Ehnd".to_string(),
-        ..TranslationConfig::default()
-    };
-    config.migrate_legacy_ehnd_path();
-    assert_eq!(config.eztrans_ehnd_path, "D:/user/Ehnd");
-    assert_eq!(
-        config.eztrans_dat_path, None,
-        "새 키가 우선하더라도 소비된 구 키는 다시 저장되지 않아야 합니다"
-    );
-}
-
-#[test]
-fn migrate_legacy_ehnd_path_is_a_noop_without_a_legacy_value() {
-    let mut config = TranslationConfig {
-        eztrans_ehnd_path: "D:/user/Ehnd".to_string(),
-        ..TranslationConfig::default()
-    };
-    config.migrate_legacy_ehnd_path();
-    assert_eq!(config.eztrans_ehnd_path, "D:/user/Ehnd");
 }
 
 #[test]
@@ -461,21 +406,21 @@ fn source_lang_index_reports_an_unsupported_pair_by_name() {
         ..TranslationConfig::default()
     };
     let error = config
-        .source_lang_index(crate::translation::TranslationEngine::EzTrans)
+        .source_lang_index(crate::translation::TranslationEngine::LocalEngine)
         .unwrap_err();
-    assert!(error.contains("eztrans"), "{error}");
+    assert!(error.contains("local_engine"), "{error}");
     assert!(error.contains("ko"), "{error}");
 }
 
 #[test]
-fn mys_translater_url_hash_never_appears_in_the_config_file() {
+fn server_engine_url_hash_never_appears_in_the_config_file() {
     let old_config = toml::from_str::<TranslationConfig>(
-        "mys_translater_url = \"http://127.0.0.1:8080\"\n\
-         mys_translater_url_hash = \"deadbeef\"\n",
+        "server_engine_url = \"http://127.0.0.1:8080\"\n\
+         server_engine_url_hash = \"deadbeef\"\n",
     )
     .expect("구 키가 남아 있어도 로드는 성공해야 한다");
-    assert_eq!(old_config.mys_translater_url, "http://127.0.0.1:8080");
+    assert_eq!(old_config.server_engine_url, "http://127.0.0.1:8080");
 
     let saved = toml::to_string(&old_config).expect("직렬화");
-    assert!(!saved.contains("mys_translater_url_hash"), "{saved}");
+    assert!(!saved.contains("server_engine_url_hash"), "{saved}");
 }

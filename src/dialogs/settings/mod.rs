@@ -1,18 +1,18 @@
 mod color_button;
 mod ctrl_id;
 mod engine_panel;
-mod eztrans_path;
 mod handlers;
 mod handlers_dialogs;
 mod handlers_input;
 mod hotkeys;
 mod init;
 mod init_values;
+mod local_engine_path;
 mod layout;
 mod model;
-#[cfg_attr(not(mys_private), path = "mys_signup_stub.rs")]
-mod mys_signup;
 mod secret_format;
+#[cfg_attr(not(server_private), path = "server_signup_stub.rs")]
+mod server_signup;
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -55,14 +55,14 @@ pub struct SettingsDialog {
     scroll_pos: i32,
     scroll_max: i32,
     has_unapplied_changes: Cell<bool>,
-    pub(super) engine_controls: [Vec<HWND>; EngineGroup::MysTranslater as usize + 1],
+    pub(super) engine_controls: [Vec<HWND>; EngineGroup::ServerEngine as usize + 1],
     update_available: Cell<bool>,
-    mys_signup_worker: RefCell<Option<mys_signup::SignupWorker>>,
-    mys_signup_in_progress: Cell<bool>,
-    mys_usage_worker: RefCell<Option<engine_panel::MysUsageWorker>>,
-    mys_usage_refresh_in_progress: Cell<bool>,
-    eztrans_path_worker: RefCell<Option<eztrans_path::EzTransPathWorker>>,
-    eztrans_path_validation_pending: Cell<bool>,
+    server_signup_worker: RefCell<Option<server_signup::SignupWorker>>,
+    server_signup_in_progress: Cell<bool>,
+    server_usage_worker: RefCell<Option<engine_panel::ServerUsageWorker>>,
+    server_usage_refresh_in_progress: Cell<bool>,
+    local_engine_path_worker: RefCell<Option<local_engine_path::LocalEnginePathWorker>>,
+    local_engine_path_validation_pending: Cell<bool>,
 }
 
 pub(crate) struct SettingsInit {
@@ -89,12 +89,12 @@ impl HostedDialog for SettingsDialog {
             has_unapplied_changes: Cell::new(false),
             engine_controls: std::array::from_fn(|_| Vec::new()),
             update_available: Cell::new(false),
-            mys_signup_worker: RefCell::new(None),
-            mys_signup_in_progress: Cell::new(false),
-            mys_usage_worker: RefCell::new(None),
-            mys_usage_refresh_in_progress: Cell::new(false),
-            eztrans_path_worker: RefCell::new(None),
-            eztrans_path_validation_pending: Cell::new(false),
+            server_signup_worker: RefCell::new(None),
+            server_signup_in_progress: Cell::new(false),
+            server_usage_worker: RefCell::new(None),
+            server_usage_refresh_in_progress: Cell::new(false),
+            local_engine_path_worker: RefCell::new(None),
+            local_engine_path_validation_pending: Cell::new(false),
         };
         dialog.initialize_controls()?;
         Ok(dialog)
@@ -113,9 +113,7 @@ impl HostedDialog for SettingsDialog {
             let hdc = wparam as HDC;
             let _ = SetBkMode(hdc, TRANSPARENT as i32);
             let control_id = GetDlgCtrlID(lparam as HWND) as u16;
-            if control_id == ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL
-                || control_id == ctrl_id::EZTRANS_EHND_WARNING_LABEL
-            {
+            if control_id == ctrl_id::LOCAL_ENGINE_WARNING_LABEL {
                 SetTextColor(hdc, 0x00_00_00_CC);
             }
             Some(GetSysColorBrush(COLOR_WINDOW) as isize)
@@ -147,8 +145,8 @@ impl HostedDialog for SettingsDialog {
             self.glossary_applied();
             return DialogResult::Handled(1);
         }
-        if msg == crate::dialogs::glossary::WM_EZTRANS_DICTIONARY_APPLIED {
-            self.eztrans_dictionary_applied();
+        if msg == crate::dialogs::glossary::WM_POSTPROCESS_APPLIED {
+            self.postprocess_applied();
             return DialogResult::Handled(1);
         }
         if let Some(result) = self.handle_custom_message(msg, wparam, lparam) {
@@ -181,13 +179,13 @@ impl HostedDialog for SettingsDialog {
     }
 
     fn destroy(&mut self) {
-        if let Some(worker) = self.mys_signup_worker.borrow_mut().take() {
+        if let Some(worker) = self.server_signup_worker.borrow_mut().take() {
             worker.shutdown();
         }
-        if let Some(worker) = self.mys_usage_worker.borrow_mut().take() {
+        if let Some(worker) = self.server_usage_worker.borrow_mut().take() {
             worker.shutdown();
         }
-        if let Some(worker) = self.eztrans_path_worker.borrow_mut().take() {
+        if let Some(worker) = self.local_engine_path_worker.borrow_mut().take() {
             worker.shutdown();
         }
         if let Some(actions) = &self.actions {
@@ -199,7 +197,7 @@ impl HostedDialog for SettingsDialog {
         msg == WM_COMMAND
             || msg == hotkeys::WM_HOTKEY_LIST_FOCUS
             || msg == crate::dialogs::glossary::WM_GLOSSARY_APPLIED
-            || msg == crate::dialogs::glossary::WM_EZTRANS_DICTIONARY_APPLIED
+            || msg == crate::dialogs::glossary::WM_POSTPROCESS_APPLIED
     }
 }
 
@@ -308,16 +306,16 @@ impl SettingsDialog {
                 self.handle_hotkey_list_focus(wparam != 0);
                 Some(0)
             }
-            mys_signup::WM_MYS_SIGNUP_RESULT => {
-                self.handle_mys_signup_result();
+            server_signup::WM_SERVER_SIGNUP_RESULT => {
+                self.handle_server_signup_result();
                 Some(0)
             }
-            engine_panel::WM_MYS_USAGE_RESULT => {
-                self.handle_mys_usage_result();
+            engine_panel::WM_SERVER_USAGE_RESULT => {
+                self.handle_server_usage_result();
                 Some(0)
             }
-            eztrans_path::WM_EZTRANS_PATH_RESULT => {
-                self.handle_eztrans_path_result();
+            local_engine_path::WM_LOCAL_ENGINE_PATH_RESULT => {
+                self.handle_local_engine_path_result();
                 Some(0)
             }
             WM_GETMINMAXINFO => {

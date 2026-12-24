@@ -169,6 +169,41 @@ pub struct LlmCallParams {
     pub glossary: Vec<GlossaryEntry>,
 }
 
+impl LlmCallParams {
+    pub(crate) fn hash_output_settings(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+
+        let Self {
+            provider,
+            model,
+            api_key: _,
+            base_url,
+            system_prompt,
+            temperature,
+            top_p,
+            frequency_penalty,
+            presence_penalty,
+            max_tokens,
+            reasoning_effort,
+            glossary,
+        } = self;
+        (*provider as u8).hash(state);
+        model.hash(state);
+        base_url.hash(state);
+        system_prompt.hash(state);
+        for value in [temperature, top_p, frequency_penalty, presence_penalty] {
+            value.to_bits().hash(state);
+        }
+        max_tokens.hash(state);
+        reasoning_effort.map(|effort| effort as u8).hash(state);
+        glossary.len().hash(state);
+        for entry in glossary {
+            entry.source.hash(state);
+            entry.target.hash(state);
+        }
+    }
+}
+
 pub const OPENAI_MODEL_PRESETS: &[&str] = &[
     "gpt-5.6-sol",
     "gpt-5.6-terra",

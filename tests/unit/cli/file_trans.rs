@@ -131,7 +131,7 @@ fn the_hook_bound_engine_is_not_a_file_trans_engine_option() {
         })
         .collect();
 
-    assert!(!names.contains(&"mys_translater".to_string()), "{names:?}");
+    assert!(!names.contains(&"server_engine".to_string()), "{names:?}");
     for engine in crate::translation::TranslationEngine::ALL {
         assert_eq!(
             names.contains(&engine.to_str().to_string()),
@@ -149,7 +149,7 @@ fn run_with_config_rejects_a_configured_hook_bound_engine_before_any_io() {
     std::fs::write(&input_path, "こんにちは\n").unwrap();
 
     let mut config = Config::default();
-    config.translation.engine = "mys_translater".to_string();
+    config.translation.engine = "server_engine".to_string();
 
     let result = run_with_config(
         args(input_path, output_path.clone(), WriteType::Only),

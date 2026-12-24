@@ -15,20 +15,20 @@ use super::{SettingsDialog, TAB_TRANSLATION, ctrl_id};
 use crate::dialogs::helpers::{combobox_reset_languages, combobox_select_item};
 use crate::translation::TranslationEngine;
 
-pub(super) const WM_MYS_USAGE_RESULT: u32 = WM_APP + 0x33;
+pub(super) const WM_SERVER_USAGE_RESULT: u32 = WM_APP + 0x33;
 
 type UsageRequest = (String, String);
-type UsageResult = Option<crate::translation::mys_usage::UsageSnapshot>;
+type UsageResult = Option<crate::translation::server_usage::UsageSnapshot>;
 type UsageResultSlot = Arc<Mutex<Vec<UsageResult>>>;
 
-pub(super) struct MysUsageWorker {
+pub(super) struct ServerUsageWorker {
     sender: Mutex<Option<Sender<UsageRequest>>>,
     handle: Mutex<Option<JoinHandle<()>>>,
     results: UsageResultSlot,
     active: Arc<AtomicBool>,
 }
 
-impl MysUsageWorker {
+impl ServerUsageWorker {
     pub(super) fn spawn(hwnd: HWND) -> Option<Self> {
         let (tx, rx) = mpsc::channel::<UsageRequest>();
         let results: UsageResultSlot = Arc::new(Mutex::new(Vec::new()));
@@ -37,10 +37,10 @@ impl MysUsageWorker {
         let worker_active = Arc::clone(&active);
         let hwnd_raw = hwnd as usize;
         let handle = std::thread::Builder::new()
-            .name("anemone-mys-usage".to_string())
+            .name("anemone-server-usage".to_string())
             .spawn(move || Self::worker_thread(rx, worker_results, worker_active, hwnd_raw))
             .map_err(|error| {
-                tracing::error!("MyS 사용량 워커를 시작하지 못했습니다: {error}");
+                tracing::error!("서버 엔진 사용량 워커를 시작하지 못했습니다: {error}");
             })
             .ok()?;
         Some(Self {
@@ -81,13 +81,13 @@ impl MysUsageWorker {
         hwnd_raw: usize,
     ) {
         while let Ok((url, token)) = rx.recv() {
-            let result = crate::translation::mys_usage::snapshot(&url, &token);
+            let result = crate::translation::server_usage::snapshot(&url, &token);
             if !active.load(Ordering::Acquire) {
                 break;
             }
             lock_or_recover(&results).push(result);
-            if unsafe { PostMessageW(hwnd_raw as HWND, WM_MYS_USAGE_RESULT, 0, 0) } == 0 {
-                tracing::warn!("MyS 사용량 결과 알림을 게시하지 못했습니다");
+            if unsafe { PostMessageW(hwnd_raw as HWND, WM_SERVER_USAGE_RESULT, 0, 0) } == 0 {
+                tracing::warn!("서버 엔진 사용량 결과 알림을 게시하지 못했습니다");
             }
         }
     }
@@ -95,12 +95,12 @@ impl MysUsageWorker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EngineGroup {
-    EzTrans = 0,
+    LocalEngine = 0,
     DeepL = 1,
     Papago = 2,
     Llm = 3,
     Custom = 4,
-    MysTranslater = 5,
+    ServerEngine = 5,
 }
 
 fn format_count(value: u64) -> String {
@@ -115,8 +115,8 @@ fn format_count(value: u64) -> String {
     formatted
 }
 
-pub(super) fn format_mys_usage(
-    snapshot: Option<crate::translation::mys_usage::UsageSnapshot>,
+pub(super) fn format_server_usage(
+    snapshot: Option<crate::translation::server_usage::UsageSnapshot>,
 ) -> String {
     let Some(usage) = snapshot else {
         return "이번 달 사용량: 아직 없음".to_string();
@@ -134,12 +134,12 @@ pub(super) fn format_mys_usage(
 impl SettingsDialog {
     pub(super) fn engine_group(engine: TranslationEngine) -> Option<EngineGroup> {
         match engine {
-            TranslationEngine::EzTrans => Some(EngineGroup::EzTrans),
+            TranslationEngine::LocalEngine => Some(EngineGroup::LocalEngine),
             TranslationEngine::DeepL => Some(EngineGroup::DeepL),
             TranslationEngine::Papago => Some(EngineGroup::Papago),
             TranslationEngine::Llm => Some(EngineGroup::Llm),
             TranslationEngine::Custom => Some(EngineGroup::Custom),
-            TranslationEngine::MysTranslater => Some(EngineGroup::MysTranslater),
+            TranslationEngine::ServerEngine => Some(EngineGroup::ServerEngine),
             TranslationEngine::Google => None,
         }
     }
@@ -147,10 +147,12 @@ impl SettingsDialog {
     pub(super) fn update_engine_controls(&self, engine: TranslationEngine) {
         let active = Self::engine_group(engine).map(|group| group as usize);
         let translation_tab_visible = self.current_tab == TAB_TRANSLATION;
-        let free_token_button = self.control(ctrl_id::MYS_TRANSLATER_FREE_TOKEN_BTN).ok();
-        let usage_refresh_button = self.control(ctrl_id::MYS_TRANSLATER_USAGE_REFRESH_BTN).ok();
-        let signup_in_progress = self.mys_signup_in_progress.get();
-        let usage_refresh_in_progress = self.mys_usage_refresh_in_progress.get();
+        let free_token_button = self.control(ctrl_id::SERVER_ENGINE_FREE_TOKEN_BTN).ok();
+        let usage_refresh_button = self
+            .control(ctrl_id::SERVER_ENGINE_USAGE_REFRESH_BTN)
+            .ok();
+        let signup_in_progress = self.server_signup_in_progress.get();
+        let usage_refresh_in_progress = self.server_usage_refresh_in_progress.get();
         unsafe {
             for (idx, group) in self.engine_controls.iter().enumerate() {
                 let visible = translation_tab_visible && active == Some(idx);
@@ -168,24 +170,24 @@ impl SettingsDialog {
                 }
             }
         }
-        if translation_tab_visible && engine == TranslationEngine::MysTranslater {
-            self.refresh_mys_token_status();
+        if translation_tab_visible && engine == TranslationEngine::ServerEngine {
+            self.refresh_server_token_status();
         }
-        if translation_tab_visible && engine == TranslationEngine::EzTrans {
-            self.request_eztrans_path_validation();
+        if translation_tab_visible && engine == TranslationEngine::LocalEngine {
+            self.request_local_engine_path_validation();
         }
     }
 
-    pub(super) fn refresh_mys_token_status(&self) {
+    pub(super) fn refresh_server_token_status(&self) {
         let configured = !self
             .draft
             .borrow()
             .translation
-            .mys_translater_api_key
+            .server_engine_api_key
             .trim()
             .is_empty();
         self.set_control_text(
-            ctrl_id::MYS_TRANSLATER_TOKEN_STATUS_LABEL,
+            ctrl_id::SERVER_ENGINE_TOKEN_STATUS_LABEL,
             if configured {
                 "발급됨 (앱이 보관합니다)"
             } else {
@@ -194,21 +196,21 @@ impl SettingsDialog {
         );
     }
 
-    pub(super) fn handle_mys_usage_refresh_button(&mut self) {
-        if self.mys_usage_refresh_in_progress.get() {
+    pub(super) fn handle_server_usage_refresh_button(&mut self) {
+        if self.server_usage_refresh_in_progress.get() {
             return;
         }
         let (url, token) = {
             let draft = self.draft.borrow();
             (
-                draft.translation.mys_translater_url.clone(),
-                draft.translation.mys_translater_api_key.clone(),
+                draft.translation.server_engine_url.clone(),
+                draft.translation.server_engine_api_key.clone(),
             )
         };
         let accepted = {
-            let mut slot = self.mys_usage_worker.borrow_mut();
+            let mut slot = self.server_usage_worker.borrow_mut();
             if slot.is_none() {
-                *slot = MysUsageWorker::spawn(self.hwnd);
+                *slot = ServerUsageWorker::spawn(self.hwnd);
             }
             slot.as_ref()
                 .is_some_and(|worker| worker.request(url, token))
@@ -222,15 +224,15 @@ impl SettingsDialog {
             return;
         }
         self.set_control_text(
-            ctrl_id::MYS_TRANSLATER_USAGE_LABEL,
+            ctrl_id::SERVER_ENGINE_USAGE_LABEL,
             "이번 달 사용량: 조회 중...",
         );
-        self.set_mys_usage_refresh_in_progress(true);
+        self.set_server_usage_refresh_in_progress(true);
     }
 
-    pub(super) fn handle_mys_usage_result(&mut self) {
+    pub(super) fn handle_server_usage_result(&mut self) {
         let results = {
-            let slot = self.mys_usage_worker.borrow();
+            let slot = self.server_usage_worker.borrow();
             match slot.as_ref() {
                 Some(worker) => worker.drain_results(),
                 None => return,
@@ -239,15 +241,15 @@ impl SettingsDialog {
         let Some(result) = results.last().copied() else {
             return;
         };
-        self.set_mys_usage_refresh_in_progress(false);
+        self.set_server_usage_refresh_in_progress(false);
         self.set_control_text(
-            ctrl_id::MYS_TRANSLATER_USAGE_LABEL,
-            &format_mys_usage(result),
+            ctrl_id::SERVER_ENGINE_USAGE_LABEL,
+            &format_server_usage(result),
         );
     }
 
-    fn set_mys_usage_refresh_in_progress(&self, in_progress: bool) {
-        self.mys_usage_refresh_in_progress.set(in_progress);
+    fn set_server_usage_refresh_in_progress(&self, in_progress: bool) {
+        self.server_usage_refresh_in_progress.set(in_progress);
         if let Ok(engine) = self.draft.borrow().translation.get_engine() {
             self.update_engine_controls(engine);
         }

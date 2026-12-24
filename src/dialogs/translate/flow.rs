@@ -119,10 +119,7 @@ impl TranslateDialog {
                 return;
             }
         };
-        if let Err(error) = spec.prepare() {
-            self.set_dest_text(&format!("[오류] {error}"));
-            return;
-        }
+        spec.prepare();
 
         self.set_dest_text("[번역 중...]");
         match self

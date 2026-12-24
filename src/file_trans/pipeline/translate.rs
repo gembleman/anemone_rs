@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::TranslationContext;
-use crate::file_trans::eztrans::should_translate_line;
 use crate::file_trans::input::InputLine;
+use crate::file_trans::window::should_translate_line;
 use crate::file_trans::{FileTranslationError, FileTranslationRequest};
 use crate::translation::PreparedJob;
 use crate::translation::worker::{TranslationDispatch, TranslationRequest};

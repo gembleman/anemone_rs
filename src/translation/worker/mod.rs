@@ -28,6 +28,7 @@ pub struct TranslationRequest {
 #[derive(Debug, Clone)]
 pub struct TranslationResponse {
     pub result: super::TranslationResult,
+    pub cache_engine_id: Option<String>,
 }
 
 #[cfg(test)]

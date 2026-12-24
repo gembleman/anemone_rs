@@ -36,15 +36,15 @@ fn win32_scrolling_moves_every_child_exactly_once() {
     }
 
     let mut config = Config::default();
-    config.translation.engine = "eztrans".into();
+    config.translation.engine = "local_engine".into();
     let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
     let _dialog = DialogGuard(hwnd);
 
     let probes = [
         ctrl_id::TRANS_ENGINE,
         ctrl_id::TRANSLATION_GROUP,
-        ctrl_id::EZTRANS_DICTIONARY_EDIT,
-        ctrl_id::EZTRANS_DICTIONARY_WARNING_LABEL,
+        ctrl_id::LOCAL_ENGINE_PATH_EDIT,
+        ctrl_id::LOCAL_ENGINE_WARNING_LABEL,
         ctrl_id::APPLY,
     ];
 

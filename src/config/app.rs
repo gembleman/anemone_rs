@@ -157,8 +157,8 @@ impl Config {
         self.name_margin = super::limits::margin(self.name_margin);
         self.shadow_offset_x = super::limits::shadow_offset(self.shadow_offset_x);
         self.shadow_offset_y = super::limits::shadow_offset(self.shadow_offset_y);
-        self.translation.eztrans_process_count =
-            super::limits::eztrans_process_count(self.translation.eztrans_process_count);
+        self.translation.local_engine_threads =
+            super::limits::local_engine_threads(self.translation.local_engine_threads);
 
         for style in [
             &mut self.name_style,
@@ -187,8 +187,6 @@ impl Config {
             self.translation.migrate_legacy_custom_api();
             self.schema_version = 1;
         }
-
-        self.translation.migrate_legacy_ehnd_path();
 
         Ok(())
     }
@@ -292,16 +290,7 @@ impl Config {
         }
 
         match Self::load_from_file(path) {
-            Ok(mut config) => {
-                if relocate_missing_bundled_eztrans_paths(&mut config, path) {
-                    tracing::info!(
-                        "실행 파일 위치에 맞춰 EzTrans 번들 경로를 갱신했습니다: {}",
-                        path.display()
-                    );
-                    if let Err(error) = config.save_to_file(path) {
-                        tracing::warn!("갱신한 EzTrans 번들 경로 저장 실패: {error}");
-                    }
-                }
+            Ok(config) => {
                 tracing::info!("설정 로드됨: {}", path.display());
                 config
             }
@@ -334,51 +323,6 @@ impl Config {
         tracing::debug!("설정 저장됨: {}", path.display());
         Ok(())
     }
-}
-
-fn relocate_missing_bundled_eztrans_paths(
-    config: &mut Config,
-    config_path: &std::path::Path,
-) -> bool {
-    let dictionary_path = std::path::Path::new(&config.translation.eztrans_dictionary_path);
-    let ehnd_path = std::path::Path::new(&config.translation.eztrans_ehnd_path);
-    if !dictionary_path.is_absolute() || !ehnd_path.is_absolute() {
-        return false;
-    }
-    if dictionary_path.is_file() && ehnd_path.is_dir() {
-        return false;
-    }
-    if !(is_bundled_eztrans_path(dictionary_path, "JisJK.flat.bin")
-        || dictionary_path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("dll")))
-        || !is_bundled_eztrans_path(ehnd_path, "Ehnd")
-    {
-        return false;
-    }
-
-    let Some(config_dir) = config_path.parent() else {
-        return false;
-    };
-    let bundled_dir = config_dir.join("eztrans_dll");
-    let bundled_dictionary = bundled_dir.join("JisJK.flat.bin");
-    let bundled_ehnd = bundled_dir.join("Ehnd");
-    if !bundled_dictionary.is_file() || !bundled_ehnd.is_dir() {
-        return false;
-    }
-
-    config.translation.eztrans_dictionary_path = bundled_dictionary.to_string_lossy().into_owned();
-    config.translation.eztrans_ehnd_path = bundled_ehnd.to_string_lossy().into_owned();
-    true
-}
-
-fn is_bundled_eztrans_path(path: &std::path::Path, leaf: &str) -> bool {
-    path.file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(leaf))
-        && path
-            .parent()
-            .and_then(std::path::Path::file_name)
-            .is_some_and(|name| name.eq_ignore_ascii_case("eztrans_dll"))
 }
 
 #[derive(Debug, thiserror::Error)]
