@@ -16,6 +16,7 @@ use crate::translation::PreparedJob;
 
 pub use error::FileTranslationError;
 pub(crate) use input::read_utf8_preview;
+pub(crate) use output::PendingOutput;
 pub(crate) use pipeline::run;
 pub use progress::{FileTranslationProgress, FileTranslationSummary};
 pub use supervisor::{FileTranslationSupervisor, FileTranslationTask};
@@ -142,7 +143,7 @@ pub(crate) fn default_output_paths(
             };
             let candidate = parent.join(filename);
             let key = lexical_path_key(&candidate)?;
-            if !input_keys.contains(&key) && output_keys.insert(key) {
+            if !input_keys.contains(&key) && !candidate.exists() && output_keys.insert(key) {
                 outputs.push(candidate);
                 break;
             }
@@ -160,7 +161,7 @@ mod tests;
 #[cfg(test)]
 use input::{InputLine, LineEnding, read_input_line, validate_and_count_reader};
 #[cfg(test)]
-use output::{PendingOutput, write_output};
+use output::write_output;
 #[cfg(test)]
 use pipeline::{TranslationContext, translate_line};
 #[cfg(test)]

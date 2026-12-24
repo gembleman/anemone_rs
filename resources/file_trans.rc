@@ -29,15 +29,15 @@ BEGIN
     LTEXT           "타겟:", -1, 200, 167, 23, 10
     COMBOBOX        4043, 223, 165, 57, 80, CBS_DROPDOWNLIST | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
 
-    GROUPBOX        "출력 형식", -1, 6, 187, 200, 29
+    GROUPBOX        "출력 형식", -1, 6, 187, 200, 37
     CONTROL         "번역만", 4010, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 11, 197, 46, 11
     CONTROL         "원문+번역", 4011, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 60, 197, 51, 11
     CONTROL         "원문+번역+개행", 4012, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 114, 197, 69, 11
     AUTOCHECKBOX    "줄바꿈만 있는 라인 번역 안함", 4020, 11, 209, 103, 11
 
-    GROUPBOX        "동작", -1, 211, 187, 94, 29
+    GROUPBOX        "동작", -1, 211, 187, 94, 37
     DEFPUSHBUTTON   "번역 시작", 4030, 220, 197, 37, 15
     PUSHBUTTON      "닫기", 4031, 263, 197, 34, 15
 
-    LTEXT           "", 4040, 11, 221, 291, 19
+    LTEXT           "", 4040, 11, 229, 291, 19
 END

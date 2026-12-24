@@ -2,7 +2,11 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::file_trans::{FileTranslationError, PendingOutput};
+use crate::sync_util::lock_or_recover;
 
 pub const MAX_BACKLOG_ENTRIES: usize = 1_000;
 pub const MAX_BACKLOG_TEXT_BYTES: usize = 4 * 1024 * 1024;
@@ -163,33 +167,21 @@ impl BacklogStore {
         add_linefeed: bool,
     ) -> impl Iterator<Item = usize> + '_ {
         self.entries.iter().map(move |entry| {
-            let linefeed_len = if add_linefeed { 2 } else { 0 };
-            let mut length = 0;
-            if filter != BacklogFilter::Translation {
-                length += entry.original.encode_utf16().count() + linefeed_len;
-                if let Some(name) = &entry.name {
-                    length += name.encode_utf16().count() + 3;
-                }
-            }
-            if let Some(translation) = &entry.translation
-                && filter != BacklogFilter::Original
-            {
-                length += translation.encode_utf16().count() + linefeed_len;
-            }
-            length
+            Self::render_entry(entry, filter, add_linefeed)
+                .map(|segment| view_length(&segment.text))
+                .sum()
         })
     }
 
     pub fn export_utf8(&self, path: &Path) -> Result<(), BacklogExportError> {
-        let file = std::fs::File::create(path).map_err(|source| BacklogExportError::Create {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        self.write_export(file)
+        let mut output = PendingOutput::create(path)?;
+        self.write_export(&mut output)
             .map_err(|source| BacklogExportError::Write {
                 path: path.to_path_buf(),
                 source,
-            })
+            })?;
+        output.persist()?;
+        Ok(())
     }
 
     pub(crate) fn write_export(&self, writer: impl Write) -> std::io::Result<()> {
@@ -271,6 +263,64 @@ impl BacklogStore {
     }
 }
 
+pub(crate) fn view_length(text: &str) -> usize {
+    let mut length = 0;
+    let mut after_carriage_return = false;
+    for character in text.chars().take_while(|&character| character != '\0') {
+        if !(after_carriage_return && character == '\n') {
+            length += character.len_utf16();
+        }
+        after_carriage_return = character == '\r';
+    }
+    length
+}
+
+pub(crate) struct ExportTracker {
+    active: Mutex<usize>,
+    finished: Condvar,
+}
+
+struct RunningExport(&'static ExportTracker);
+
+impl Drop for RunningExport {
+    fn drop(&mut self) {
+        *lock_or_recover(&self.0.active) -= 1;
+        self.0.finished.notify_all();
+    }
+}
+
+impl ExportTracker {
+    pub(crate) const fn new() -> Self {
+        Self {
+            active: Mutex::new(0),
+            finished: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn spawn(&'static self, job: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+        *lock_or_recover(&self.active) += 1;
+        let running = RunningExport(self);
+        std::thread::Builder::new()
+            .name("anemone-backlog-save".into())
+            .spawn(move || {
+                let _running = running;
+                job();
+            })
+            .map(drop)
+    }
+
+    pub(crate) fn wait(&self, timeout: Duration) -> usize {
+        let active = lock_or_recover(&self.active);
+        let (active, _) = self
+            .finished
+            .wait_timeout_while(active, timeout, |active| *active > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *active
+    }
+}
+
+pub(crate) static BACKLOG_EXPORTS: ExportTracker = ExportTracker::new();
+
 fn entry_text_bytes(entry: &LogEntry) -> usize {
     entry
         .name
@@ -282,12 +332,8 @@ fn entry_text_bytes(entry: &LogEntry) -> usize {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BacklogExportError {
-    #[error("백로그 파일을 만들 수 없습니다: {path}: {source}")]
-    Create {
-        path: std::path::PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    #[error(transparent)]
+    Output(#[from] FileTranslationError),
     #[error("백로그 파일을 쓸 수 없습니다: {path}: {source}")]
     Write {
         path: std::path::PathBuf,

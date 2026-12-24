@@ -1,8 +1,9 @@
-use std::thread;
 use windows_sys::Win32::{Foundation::*, UI::Controls::*, UI::WindowsAndMessaging::*};
 
 use super::{BacklogDialog, NEXT_SAVE_TOKEN, Result, SaveResult, WM_BACKLOG_SAVE_RESULT, ctrl_id};
-use crate::app::backlog::{BacklogFilter, MAX_BACKLOG_ENTRIES, MAX_BACKLOG_TEXT_BYTES};
+use crate::app::backlog::{
+    BACKLOG_EXPORTS, BacklogFilter, MAX_BACKLOG_ENTRIES, MAX_BACKLOG_TEXT_BYTES,
+};
 use crate::dialogs::file_dialog::{FileFilter, save_file};
 use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
 use crate::dialogs::helpers::get_dialog_control;
@@ -11,6 +12,25 @@ use crate::win32::to_wide;
 
 const EM_EXLIMITTEXT: u32 = 0x0435;
 const EM_SETBKGNDCOLOR: u32 = 0x0443;
+
+pub(super) struct FilterRow {
+    pub(super) filter_width: i32,
+    pub(super) controls: [(i32, i32); 4],
+}
+
+pub(super) fn filter_row(client_width: i32, s: impl Fn(i32) -> i32) -> FilterRow {
+    let margin = s(10);
+    let filter_width = (client_width - s(240)).max(s(350));
+    FilterRow {
+        filter_width,
+        controls: [
+            (margin + s(10), s(80)),
+            (margin + s(95), s(80)),
+            (margin + s(180), s(60)),
+            (margin + filter_width - s(100), s(90)),
+        ],
+    }
+}
 
 impl BacklogDialog {
     pub(super) fn initialize_controls(&mut self) -> Result<()> {
@@ -72,7 +92,7 @@ impl BacklogDialog {
         let cfg = FontDialogConfig {
             initial_face: self.font_face.clone(),
             initial_style: FontStyle {
-                bold: false,
+                bold: self.font_bold,
                 italic: self.font_italic,
             },
             initial_point_size: self.font_point_size,
@@ -85,6 +105,7 @@ impl BacklogDialog {
 
         self.font_face = Some(result.face_name);
         self.font_italic = result.style.italic;
+        self.font_bold = result.style.bold;
         if result.point_size > 0 {
             self.font_point_size = result.point_size;
         }
@@ -139,19 +160,16 @@ impl BacklogDialog {
         let token = NEXT_SAVE_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.save_token = token;
         self.save_in_progress = true;
-        self.save_worker = thread::Builder::new()
-            .name("anemone-backlog-save".into())
-            .spawn(move || {
-                let result = store.export_utf8(&path);
-                *lock_or_recover(&result_slot) = Some(SaveResult { result });
-                if unsafe { PostMessageW(hwnd as HWND, WM_BACKLOG_SAVE_RESULT, token as usize, 0) }
-                    == 0
-                {
-                    tracing::debug!("백로그 저장 결과 알림 실패");
-                }
-            })
-            .ok();
-        if self.save_worker.is_none() {
+        let spawned = BACKLOG_EXPORTS.spawn(move || {
+            let result = store.export_utf8(&path);
+            *lock_or_recover(&result_slot) = Some(SaveResult { result });
+            if unsafe { PostMessageW(hwnd as HWND, WM_BACKLOG_SAVE_RESULT, token as usize, 0) } == 0
+            {
+                tracing::debug!("백로그 저장 결과 알림 실패");
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::error!("backlog save worker failed to start: {error}");
             self.save_in_progress = false;
             crate::dialogs::helpers::show_error_message(
                 self.hwnd,
@@ -167,7 +185,7 @@ impl BacklogDialog {
             let s = |v: i32| crate::dpi::scale(v, dpi);
             let margin = s(10);
             let group_y = height - s(100);
-            let filter_width = (width - s(240)).max(s(250));
+            let row = filter_row(width, s);
             let action_x = width - s(220);
 
             let _ = SetWindowPos(
@@ -190,21 +208,17 @@ impl BacklogDialog {
                 }
             };
 
-            move_to(self.group_filter, margin, group_y, filter_width, s(60));
+            move_to(self.group_filter, margin, group_y, row.filter_width, s(60));
             move_to(self.group_action, action_x, group_y, s(210), s(60));
 
             use ctrl_id::*;
             let option_y = group_y + s(20);
-            move_ctrl(RADIO_ORIGINAL, margin + s(10), option_y, s(80), s(20));
-            move_ctrl(RADIO_TRANSLATION, margin + s(95), option_y, s(80), s(20));
-            move_ctrl(RADIO_ALL, margin + s(180), option_y, s(60), s(20));
-            move_ctrl(
-                CHK_LINEFEED,
-                margin + filter_width - s(100),
-                option_y,
-                s(90),
-                s(20),
-            );
+            for (id, (x, w)) in [RADIO_ORIGINAL, RADIO_TRANSLATION, RADIO_ALL, CHK_LINEFEED]
+                .into_iter()
+                .zip(row.controls)
+            {
+                move_ctrl(id, x, option_y, w, s(20));
+            }
             let button_y = group_y + s(22);
             move_ctrl(BTN_CLEAR, action_x + s(10), button_y, s(55), s(28));
             move_ctrl(BTN_SAVE, action_x + s(75), button_y, s(55), s(28));

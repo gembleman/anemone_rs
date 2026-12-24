@@ -58,6 +58,17 @@ fn key_is_down(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
+fn list_dialog_code(vk: u32, ctrl: bool, alt: bool, win: bool) -> u32 {
+    let captured = [VK_TAB, VK_RETURN, VK_ESCAPE]
+        .iter()
+        .any(|candidate| *candidate as u32 == vk);
+    if captured && (ctrl || alt || win) {
+        DLGC_WANTMESSAGE
+    } else {
+        0
+    }
+}
+
 fn hotkey_from_state(vk: u32, ctrl: bool, shift: bool, alt: bool, win: bool) -> HotkeySpec {
     HotkeySpec::new(ctrl, shift, alt, win, vk)
 }
@@ -92,6 +103,20 @@ unsafe extern "system" fn hotkey_list_subclass_proc(
 ) -> LRESULT {
     unsafe {
         match msg {
+            WM_GETDLGCODE => {
+                let code = DefSubclassProc(hwnd, msg, wparam, lparam);
+                let message = lparam as *const MSG;
+                if message.is_null() || selected_row(hwnd).is_none() {
+                    return code;
+                }
+                let wanted = list_dialog_code(
+                    (*message).wParam as u32,
+                    key_is_down(VK_CONTROL),
+                    key_is_down(VK_MENU),
+                    key_is_down(VK_LWIN) || key_is_down(VK_RWIN),
+                );
+                code | wanted as LRESULT
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let Some(row) = selected_row(hwnd) else {
                     return DefSubclassProc(hwnd, msg, wparam, lparam);

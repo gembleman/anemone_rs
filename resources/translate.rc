@@ -25,10 +25,10 @@ BEGIN
     GROUPBOX        "옵션", -1, 6, 179, 131, 48
     AUTOCHECKBOX    "자동 번역", 2006, 11, 189, 57, 11
     AUTOCHECKBOX    "줄바꿈 제거", 2007, 71, 189, 63, 11
-    LTEXT           "출력 형식:", -1, 11, 203, 40, 10
-    CONTROL         "일반", 2010, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 54, 202, 29, 11
-    CONTROL         "괄호", 2011, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 86, 202, 29, 11
-    CONTROL         "분리", 2012, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 117, 202, 29, 11
+    LTEXT           "출력 형식:", -1, 11, 203, 39, 10
+    CONTROL         "일반", 2010, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 51, 202, 28, 11
+    CONTROL         "괄호", 2011, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 80, 202, 28, 11
+    CONTROL         "분리", 2012, "Button", BS_AUTORADIOBUTTON | WS_TABSTOP, 109, 202, 27, 11
 
     GROUPBOX        "동작", -1, 143, 179, 134, 48
     DEFPUSHBUTTON   "번역", 2003, 151, 192, 37, 15

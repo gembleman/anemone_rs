@@ -58,11 +58,17 @@ impl App {
 
         let no_outline = bench::bench_disable_outline();
         let saved_style = if no_outline {
-            let cfg = &mut self.model.config;
-            let original = cfg.translation_style.clone();
-            cfg.translation_style.outline1_size = 0;
-            cfg.translation_style.outline2_size = 0;
-            cfg.translation_style.shadow_enabled = false;
+            let original = self.model.config.effective().translation_style.clone();
+            self.model.config.change(
+                |config| {
+                    let mut style = config.translation_style.clone();
+                    style.outline1_size = 0;
+                    style.outline2_size = 0;
+                    style.shadow_enabled = false;
+                    style
+                },
+                |target, style| target.translation_style = style,
+            );
             Some(original)
         } else {
             None
@@ -79,7 +85,9 @@ impl App {
             if let Err(e) = self.paint() {
                 tracing::warn!("bench detailed warmup paint failed: {e}");
                 if let Some(s) = saved_style {
-                    self.model.config.translation_style = s;
+                    self.model
+                        .config
+                        .change(|_| s, |target, style| target.translation_style = style);
                 }
                 if let Some(t) = saved_text {
                     self.model.runtime.translated_text = t;
@@ -103,7 +111,9 @@ impl App {
                 tracing::warn!("bench detailed paint failed: {e}");
                 bench::phase_end();
                 if let Some(s) = saved_style {
-                    self.model.config.translation_style = s;
+                    self.model
+                        .config
+                        .change(|_| s, |target, style| target.translation_style = style);
                 }
                 if let Some(t) = saved_text {
                     self.model.runtime.translated_text = t;
@@ -122,7 +132,9 @@ impl App {
         mem.report_per("paint_detailed", iters);
 
         if let Some(s) = saved_style {
-            self.model.config.translation_style = s;
+            self.model
+                .config
+                .change(|_| s, |target, style| target.translation_style = style);
         }
         if let Some(t) = saved_text {
             self.model.runtime.translated_text = t;

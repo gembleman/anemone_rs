@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::HWND;
 
 use crate::clipboard::ClipboardWatcher;
 use crate::d2d::{CompositionRenderer, D2DRenderer};
@@ -22,6 +22,7 @@ pub(crate) mod action;
 pub(crate) mod backlog;
 mod commands;
 mod config_save;
+pub(crate) mod config_state;
 pub(crate) mod hook_text;
 mod lifecycle;
 pub(crate) mod messages;
@@ -47,6 +48,7 @@ pub(super) const MAGNETIC_NOTICE_TIMER: usize = 0xD2D3;
 pub(super) const MAGNETIC_NOTICE_DURATION_MS: u32 = 2_000;
 pub(super) const HOOK_MERGE_TIMER: usize = 0xD2D4;
 pub(super) const FRAME_RETRY_TIMER: usize = 0xD2D5;
+pub(super) const TRAY_RESTORE_TIMER: usize = 0xD2D6;
 
 fn config_hook_merge_ms(config: &crate::config::Config) -> u64 {
     u64::from(config.hook.merge_window_ms).max(1)
@@ -67,6 +69,7 @@ pub struct App {
     context_menu_active: bool,
     next_clipboard_pause_session: u64,
     taskbar_created_msg: u32,
+    tray_restore_attempts: u8,
     magnetic: Option<MagneticManager>,
     d2d_renderer: Option<D2DRenderer>,
     composition: Option<CompositionRenderer>,
@@ -75,10 +78,10 @@ pub struct App {
     frame_retry_scheduled: bool,
     hook_merge_timer_active: bool,
     last_render_diagnostic: Option<String>,
-    hit_region: Vec<RECT>,
-    full_hit_region: bool,
+    window_region: crate::window::WindowRegion,
     pending_update: Option<crate::update::AvailableUpdate>,
-    update_operation_in_progress: bool,
+    update_operation: Option<update::UpdateOperation>,
+    staged_update: Option<crate::update::download::StagedUpdate>,
 }
 
 thread_local! {

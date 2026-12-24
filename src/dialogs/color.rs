@@ -63,6 +63,71 @@ thread_local! {
     static CUSTOM_COLORS: RefCell<[COLORREF; 16]> = const { RefCell::new([0xFFFFFF; 16]) };
 }
 
+struct AlphaLayout {
+    trackbar: RECT,
+    edit: RECT,
+    label: RECT,
+    client_width: i32,
+}
+
+fn alpha_layout(content: RECT, scale: impl Fn(i32) -> i32) -> AlphaLayout {
+    let gap = scale(6);
+    let spacing = scale(3);
+    let column_left = content.right + gap;
+    let column_width = scale(60);
+    let centered = |width: i32, top: i32, bottom: i32| {
+        let left = column_left + (column_width - width) / 2;
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom,
+        }
+    };
+    let label = centered(column_width, content.bottom - scale(15), content.bottom);
+    let edit_bottom = label.top - spacing;
+    let edit = centered(scale(25), edit_bottom - scale(18), edit_bottom);
+    let trackbar = centered(scale(25), content.top, edit.top - spacing);
+    AlphaLayout {
+        trackbar,
+        edit,
+        label,
+        client_width: column_left + column_width + gap,
+    }
+}
+
+fn visible_children_extent(parent: HWND) -> Option<RECT> {
+    let mut extent: Option<RECT> = None;
+    unsafe {
+        let mut child = GetWindow(parent, GW_CHILD);
+        while !child.is_null() {
+            let style = GetWindowLongW(child, GWL_STYLE) as u32;
+            let mut rect: RECT = zeroed();
+            if style & WS_VISIBLE != 0 && GetWindowRect(child, &mut rect) != 0 {
+                let mut origin = POINT {
+                    x: rect.left,
+                    y: rect.top,
+                };
+                let _ = ScreenToClient(parent, &mut origin);
+                let rect = RECT {
+                    left: origin.x,
+                    top: origin.y,
+                    right: origin.x + rect.right - rect.left,
+                    bottom: origin.y + rect.bottom - rect.top,
+                };
+                extent = Some(extent.map_or(rect, |all| RECT {
+                    left: all.left.min(rect.left),
+                    top: all.top.min(rect.top),
+                    right: all.right.max(rect.right),
+                    bottom: all.bottom.max(rect.bottom),
+                }));
+            }
+            child = GetWindow(child, GW_HWNDNEXT);
+        }
+    }
+    extent
+}
+
 pub struct ColorDialog;
 
 impl ColorDialog {
@@ -136,8 +201,6 @@ impl ColorDialog {
 
     fn read_dialog_argb(hdlg: HWND) -> u32 {
         unsafe {
-            let mut buf = [0u16; 32];
-
             let alpha = HOOK_CONTEXT.with(|ctx| {
                 ctx.try_borrow()
                     .ok()
@@ -145,32 +208,16 @@ impl ColorDialog {
                     .unwrap_or(255)
             });
 
-            GetDlgItemTextW(
-                hdlg,
-                COLOR_RED_EDIT as i32,
-                buf.as_mut_ptr(),
-                buf.len() as i32,
-            );
-            let r_str = String::from_utf16_lossy(&buf);
-            let r: u32 = r_str.trim_end_matches('\0').parse().unwrap_or(0);
-
-            GetDlgItemTextW(
-                hdlg,
-                COLOR_GREEN_EDIT as i32,
-                buf.as_mut_ptr(),
-                buf.len() as i32,
-            );
-            let g_str = String::from_utf16_lossy(&buf);
-            let g: u32 = g_str.trim_end_matches('\0').parse().unwrap_or(0);
-
-            GetDlgItemTextW(
-                hdlg,
-                COLOR_BLUE_EDIT as i32,
-                buf.as_mut_ptr(),
-                buf.len() as i32,
-            );
-            let b_str = String::from_utf16_lossy(&buf);
-            let b: u32 = b_str.trim_end_matches('\0').parse().unwrap_or(0);
+            let channel = |id: u16| -> u32 {
+                let mut buf = [0u16; 32];
+                let length = GetDlgItemTextW(hdlg, id as i32, buf.as_mut_ptr(), buf.len() as i32);
+                String::from_utf16_lossy(&buf[..length as usize])
+                    .parse()
+                    .unwrap_or(0)
+            };
+            let r = channel(COLOR_RED_EDIT);
+            let g = channel(COLOR_GREEN_EDIT);
+            let b = channel(COLOR_BLUE_EDIT);
 
             ((alpha & 0xFF) << 24) | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF)
         }
@@ -210,9 +257,16 @@ impl ColorDialog {
                 return 1;
             }
 
+            let Some(content) = visible_children_extent(hdlg) else {
+                return 1;
+            };
+            let layout = alpha_layout(content, |value| Self::scale_for_dpi(value, hdlg));
+
             let mut rect: RECT = zeroed();
+            let mut client: RECT = zeroed();
             let _ = GetWindowRect(hdlg, &mut rect);
-            let extra_width = Self::scale_for_dpi(60, hdlg);
+            let _ = GetClientRect(hdlg, &mut client);
+            let extra_width = (layout.client_width - client.right).max(0);
             let _ = SetWindowPos(
                 hdlg,
                 std::ptr::null_mut(),
@@ -230,11 +284,11 @@ impl ColorDialog {
                 WINDOW_EX_STYLE::default(),
                 crate::win32::to_wide("msctls_trackbar32").as_ptr(),
                 crate::win32::to_wide("").as_ptr(),
-                TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_CHILD | WS_VISIBLE,
-                Self::scale_for_dpi(540, hdlg),
-                Self::scale_for_dpi(2, hdlg),
-                Self::scale_for_dpi(25, hdlg),
-                Self::scale_for_dpi(225, hdlg),
+                TBS_VERT | TBS_BOTH | TBS_NOTICKS | WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                layout.trackbar.left,
+                layout.trackbar.top,
+                layout.trackbar.right - layout.trackbar.left,
+                layout.trackbar.bottom - layout.trackbar.top,
                 hdlg,
                 IDC_ALPHA_TRACKBAR as usize as *mut _,
                 hinst,
@@ -246,10 +300,10 @@ impl ColorDialog {
                 crate::win32::to_wide("STATIC").as_ptr(),
                 crate::win32::to_wide("불투명도").as_ptr(),
                 WS_CHILD | WS_VISIBLE | 0x1,
-                Self::scale_for_dpi(522, hdlg),
-                Self::scale_for_dpi(256, hdlg),
-                Self::scale_for_dpi(60, hdlg),
-                Self::scale_for_dpi(15, hdlg),
+                layout.label.left,
+                layout.label.top,
+                layout.label.right - layout.label.left,
+                layout.label.bottom - layout.label.top,
                 hdlg,
                 std::ptr::null_mut(),
                 hinst,
@@ -260,11 +314,16 @@ impl ColorDialog {
                 WS_EX_CLIENTEDGE,
                 crate::win32::to_wide("EDIT").as_ptr(),
                 crate::win32::to_wide("").as_ptr(),
-                ES_CENTER as u32 | ES_AUTOHSCROLL as u32 | WS_CHILD | WS_VISIBLE | WS_BORDER,
-                Self::scale_for_dpi(540, hdlg),
-                Self::scale_for_dpi(230, hdlg),
-                Self::scale_for_dpi(25, hdlg),
-                Self::scale_for_dpi(18, hdlg),
+                ES_CENTER as u32
+                    | ES_AUTOHSCROLL as u32
+                    | WS_CHILD
+                    | WS_VISIBLE
+                    | WS_BORDER
+                    | WS_TABSTOP,
+                layout.edit.left,
+                layout.edit.top,
+                layout.edit.right - layout.edit.left,
+                layout.edit.bottom - layout.edit.top,
                 hdlg,
                 IDC_ALPHA_EDIT as usize as *mut _,
                 hinst,

@@ -1,14 +1,8 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::temp_path::TempPath;
 
-fn temp_db_path() -> std::path::PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "anemone_server_usage_test_{}_{}.sqlite3",
-        std::process::id(),
-        id
-    ))
+fn temp_db_path() -> TempPath {
+    TempPath::new("server_usage_test", ".sqlite3")
 }
 
 #[test]
@@ -68,7 +62,6 @@ fn accumulates_usage_in_sqlite_per_account_and_month() {
     );
 
     drop(conn);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -119,7 +112,6 @@ fn usage_table_shares_a_database_with_translation_cache_data() {
 
     drop(conn);
     drop(cache);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -145,7 +137,6 @@ fn sqlite_counters_saturate_instead_of_overflowing() {
     assert_eq!(snapshot.fresh_prompt_tokens, i64::MAX as u64);
 
     drop(conn);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -175,7 +166,6 @@ fn historical_months_are_never_pruned() {
     assert_eq!(month_count, 27);
 
     drop(conn);
-    let _ = std::fs::remove_file(path);
 }
 
 #[test]

@@ -2,11 +2,10 @@ use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 #[cfg(test)]
@@ -45,6 +44,7 @@ enum CacheWrite {
         key: CacheKey,
         translation: String,
         updated_at: i64,
+        sequence: u64,
         ack: Option<Sender<()>>,
     },
     Clear {
@@ -53,6 +53,9 @@ enum CacheWrite {
     Prune {
         now: i64,
         ack: Option<Sender<()>>,
+    },
+    Flush {
+        ack: Sender<()>,
     },
 }
 
@@ -64,15 +67,46 @@ pub enum CacheError {
     Query(rusqlite::Error),
 }
 
+struct CachedTranslation {
+    translation: String,
+    sequence: u64,
+}
+
+type Memory = HashMap<MemoryKey, CachedTranslation>;
+
+fn memory_key(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryKey> {
+    Ok(MemoryKey {
+        engine_id: row.get(0)?,
+        source_lang: row.get(1)?,
+        target_lang: row.get(2)?,
+        original: row.get(3)?,
+    })
+}
+
+fn evict_pruned(memory: &RwLock<Memory>, pruned: &[MemoryKey], written: u64) {
+    if pruned.is_empty() {
+        return;
+    }
+    let Ok(mut memory) = memory.write() else {
+        return;
+    };
+    for key in pruned {
+        if memory
+            .get(key)
+            .is_some_and(|entry| entry.sequence <= written)
+        {
+            memory.remove(key);
+        }
+    }
+}
+
 pub struct TranslationCacheStore {
     #[cfg(test)]
     conn: Option<RefCell<Connection>>,
-    db_path: Option<PathBuf>,
-    memory: Arc<RwLock<HashMap<MemoryKey, String>>>,
+    memory: Arc<RwLock<Memory>>,
     writer: Option<Sender<CacheWrite>>,
     puts_since_prune: Cell<u64>,
-    clear_in_progress: Arc<AtomicBool>,
-    prune_in_progress: Arc<AtomicBool>,
+    put_sequence: Cell<u64>,
 }
 
 impl TranslationCacheStore {
@@ -80,23 +114,14 @@ impl TranslationCacheStore {
         match Self::open_inner(path) {
             Ok(conn) => {
                 let memory = Arc::new(RwLock::new(Self::load_memory(&conn)));
-                let clear_in_progress = Arc::new(AtomicBool::new(false));
-                let prune_in_progress = Arc::new(AtomicBool::new(false));
-                let writer = Some(Self::spawn_writer(
-                    path,
-                    Arc::clone(&memory),
-                    Arc::clone(&clear_in_progress),
-                    Arc::clone(&prune_in_progress),
-                ));
+                let writer = Some(Self::spawn_writer(path, Arc::clone(&memory)));
                 let store = Self {
                     #[cfg(test)]
                     conn: Some(RefCell::new(conn)),
-                    db_path: Some(path.to_path_buf()),
                     memory,
                     writer,
                     puts_since_prune: Cell::new(0),
-                    clear_in_progress,
-                    prune_in_progress,
+                    put_sequence: Cell::new(0),
                 };
                 store.schedule_prune();
                 store
@@ -106,12 +131,10 @@ impl TranslationCacheStore {
                 Self {
                     #[cfg(test)]
                     conn: None,
-                    db_path: None,
                     memory: Arc::new(RwLock::new(HashMap::new())),
                     writer: None,
                     puts_since_prune: Cell::new(0),
-                    clear_in_progress: Arc::new(AtomicBool::new(false)),
-                    prune_in_progress: Arc::new(AtomicBool::new(false)),
+                    put_sequence: Cell::new(0),
                 }
             }
         }
@@ -128,42 +151,7 @@ impl TranslationCacheStore {
 
     #[cfg(test)]
     fn prune_at(&self, now: i64) {
-        let Some(conn) = self.conn.as_ref() else {
-            return;
-        };
-        let conn = conn.borrow();
-        let cutoff = now - CACHE_TTL_SECS;
-        match conn.execute(
-            "DELETE FROM translation_cache WHERE updated_at < ?1",
-            [cutoff],
-        ) {
-            Ok(removed) if removed > 0 => {
-                tracing::debug!(removed, "translation cache TTL prune");
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!("번역 캐시 TTL 정리 실패: {error}");
-                return;
-            }
-        }
-        match conn.execute(
-            "DELETE FROM translation_cache
-             WHERE rowid NOT IN (
-                 SELECT rowid
-                 FROM translation_cache
-                 ORDER BY updated_at DESC
-                 LIMIT ?1
-             )",
-            [CACHE_MAX_ROWS],
-        ) {
-            Ok(removed) if removed > 0 => {
-                tracing::debug!(removed, "translation cache cap prune");
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!("번역 캐시 상한 정리 실패: {error}");
-            }
-        }
+        self.submit(|ack| CacheWrite::Prune { now, ack });
     }
 
     fn open_inner(path: &Path) -> Result<Connection, CacheError> {
@@ -198,15 +186,13 @@ impl TranslationCacheStore {
     }
 
     pub fn get(&self, key: &CacheKey) -> Option<String> {
-        if self.clear_in_progress.load(Ordering::Acquire) {
-            return None;
-        }
         #[cfg(not(test))]
         {
-            self.memory
-                .read()
-                .ok()
-                .and_then(|memory| memory.get(&MemoryKey::from(key)).cloned())
+            self.memory.read().ok().and_then(|memory| {
+                memory
+                    .get(&MemoryKey::from(key))
+                    .map(|entry| entry.translation.clone())
+            })
         }
         #[cfg(test)]
         {
@@ -240,39 +226,32 @@ impl TranslationCacheStore {
     }
 
     pub fn put(&self, key: &CacheKey, translation: &str) {
-        if self.clear_in_progress.load(Ordering::Acquire) {
-            return;
-        }
-        if self.prune_in_progress.load(Ordering::Acquire) {
+        if self.writer.is_none() {
             return;
         }
         let now = Self::now_secs();
+        let sequence = self.put_sequence.get() + 1;
+        self.put_sequence.set(sequence);
         if let Ok(mut memory) = self.memory.write() {
-            memory.insert(MemoryKey::from(key), translation.to_string());
+            memory.insert(
+                MemoryKey::from(key),
+                CachedTranslation {
+                    translation: translation.to_string(),
+                    sequence,
+                },
+            );
         }
-        let Some(writer) = self.writer.as_ref() else {
-            return;
-        };
-        #[cfg(test)]
-        let (ack_sender, ack_receiver) = mpsc::channel();
-        #[cfg(not(test))]
-        let ack_sender = None;
-        #[cfg(test)]
-        let ack_sender = Some(ack_sender);
-        if writer
-            .send(CacheWrite::Put {
-                key: key.clone(),
-                translation: translation.to_string(),
-                updated_at: now,
-                ack: ack_sender,
-            })
-            .is_err()
-        {
+        let queued = self.submit(|ack| CacheWrite::Put {
+            key: key.clone(),
+            translation: translation.to_string(),
+            updated_at: now,
+            sequence,
+            ack,
+        });
+        if !queued {
             tracing::warn!("번역 캐시 백그라운드 저장 큐가 닫혔습니다");
             return;
         }
-        #[cfg(test)]
-        let _ = ack_receiver.recv();
 
         let puts = self.puts_since_prune.get() + 1;
         if puts >= PUTS_PER_PRUNE {
@@ -285,22 +264,27 @@ impl TranslationCacheStore {
 
     pub fn clear(&self) {
         self.puts_since_prune.set(0);
-        let Some(_path) = self.db_path.as_ref() else {
-            return;
-        };
-        if self
-            .clear_in_progress
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if self.writer.is_none() {
             return;
         }
         if let Ok(mut memory) = self.memory.write() {
             memory.clear();
         }
+        if !self.submit(|ack| CacheWrite::Clear { ack }) {
+            tracing::warn!("번역 캐시 비우기 큐가 닫혔습니다");
+        }
+    }
+
+    pub(crate) fn flush(&self) -> Option<Receiver<()>> {
+        let (ack, flushed) = mpsc::channel();
+        let writer = self.writer.as_ref()?;
+        writer.send(CacheWrite::Flush { ack }).ok()?;
+        Some(flushed)
+    }
+
+    fn submit(&self, command: impl FnOnce(Option<Sender<()>>) -> CacheWrite) -> bool {
         let Some(writer) = self.writer.as_ref() else {
-            self.clear_in_progress.store(false, Ordering::Release);
-            return;
+            return false;
         };
         #[cfg(test)]
         let (ack_sender, ack_receiver) = mpsc::channel();
@@ -308,16 +292,15 @@ impl TranslationCacheStore {
         let ack_sender = None;
         #[cfg(test)]
         let ack_sender = Some(ack_sender);
-        if writer.send(CacheWrite::Clear { ack: ack_sender }).is_err() {
-            self.clear_in_progress.store(false, Ordering::Release);
-            tracing::warn!("번역 캐시 비우기 큐가 닫혔습니다");
-        } else {
-            #[cfg(test)]
+        let queued = writer.send(command(ack_sender)).is_ok();
+        #[cfg(test)]
+        if queued {
             let _ = ack_receiver.recv();
         }
+        queued
     }
 
-    fn load_memory(conn: &Connection) -> HashMap<MemoryKey, String> {
+    fn load_memory(conn: &Connection) -> Memory {
         let mut memory = HashMap::new();
         let Ok(mut statement) = conn.prepare(
             "SELECT engine_id, source_lang, target_lang, original, translation
@@ -325,31 +308,24 @@ impl TranslationCacheStore {
         ) else {
             return memory;
         };
-        let Ok(rows) = statement.query_map([], |row| {
-            Ok((
-                MemoryKey {
-                    engine_id: row.get(0)?,
-                    source_lang: row.get(1)?,
-                    target_lang: row.get(2)?,
-                    original: row.get(3)?,
-                },
-                row.get::<_, String>(4)?,
-            ))
-        }) else {
+        let Ok(rows) =
+            statement.query_map([], |row| Ok((memory_key(row)?, row.get::<_, String>(4)?)))
+        else {
             return memory;
         };
         for row in rows.flatten() {
-            memory.insert(row.0, row.1);
+            memory.insert(
+                row.0,
+                CachedTranslation {
+                    translation: row.1,
+                    sequence: 0,
+                },
+            );
         }
         memory
     }
 
-    fn spawn_writer(
-        path: &Path,
-        memory: Arc<RwLock<HashMap<MemoryKey, String>>>,
-        clear_in_progress: Arc<AtomicBool>,
-        prune_in_progress: Arc<AtomicBool>,
-    ) -> Sender<CacheWrite> {
+    fn spawn_writer(path: &Path, memory: Arc<RwLock<Memory>>) -> Sender<CacheWrite> {
         let (sender, receiver) = mpsc::channel();
         let path = path.to_path_buf();
         let _ = std::thread::Builder::new()
@@ -363,14 +339,17 @@ impl TranslationCacheStore {
                     tracing::warn!("번역 캐시 백그라운드 busy_timeout 설정 실패: {error}");
                     return;
                 }
+                let mut written = 0;
                 for command in receiver {
                     match command {
                         CacheWrite::Put {
                             key,
                             translation,
                             updated_at,
+                            sequence,
                             ack,
                         } => {
+                            written = sequence;
                             let result = conn.execute(
                                 "INSERT INTO translation_cache
                                  (engine_id, source_lang, target_lang, original, translation, updated_at)
@@ -398,10 +377,6 @@ impl TranslationCacheStore {
                             let result = conn
                                 .execute("DELETE FROM translation_cache", [])
                                 .and_then(|_| conn.execute("VACUUM", []).map(|_| ()));
-                            if let Ok(mut current) = memory.write() {
-                                current.clear();
-                            }
-                            clear_in_progress.store(false, Ordering::Release);
                             if let Err(error) = result {
                                 tracing::warn!("번역 캐시 비우기 실패: {error}");
                             }
@@ -409,80 +384,68 @@ impl TranslationCacheStore {
                                 let _ = ack.send(());
                             }
                         }
+                        CacheWrite::Flush { ack } => {
+                            let _ = ack.send(());
+                        }
                         CacheWrite::Prune { now, ack } => {
-                            Self::prune_connection(&conn, now);
-                            if let Ok(mut current) = memory.write() {
-                                *current = Self::load_memory(&conn);
-                            }
-                            prune_in_progress.store(false, Ordering::Release);
+                            let pruned = Self::prune_connection(&conn, now);
+                            evict_pruned(&memory, &pruned, written);
                             if let Some(ack) = ack {
                                 let _ = ack.send(());
                             }
                         }
                     }
                 }
-                drop(memory);
             });
         sender
     }
 
     fn schedule_prune(&self) {
-        if self
-            .prune_in_progress
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        let Some(writer) = self.writer.as_ref() else {
-            self.prune_in_progress.store(false, Ordering::Release);
-            return;
-        };
-        #[cfg(test)]
-        let (ack_sender, ack_receiver) = mpsc::channel();
-        #[cfg(not(test))]
-        let ack_sender = None;
-        #[cfg(test)]
-        let ack_sender = Some(ack_sender);
-        if writer
-            .send(CacheWrite::Prune {
-                now: Self::now_secs(),
-                ack: ack_sender,
-            })
-            .is_err()
-        {
-            self.prune_in_progress.store(false, Ordering::Release);
-        } else {
-            #[cfg(test)]
-            let _ = ack_receiver.recv();
-        }
+        let now = Self::now_secs();
+        self.submit(|ack| CacheWrite::Prune { now, ack });
     }
 
-    fn prune_connection(conn: &Connection, now: i64) {
+    fn prune_connection(conn: &Connection, now: i64) -> Vec<MemoryKey> {
         let cutoff = now - CACHE_TTL_SECS;
-        match conn.execute(
-            "DELETE FROM translation_cache WHERE updated_at < ?1",
-            [cutoff],
+        let mut pruned = match Self::delete_returning_keys(
+            conn,
+            "DELETE FROM translation_cache WHERE updated_at < ?1
+             RETURNING engine_id, source_lang, target_lang, original",
+            cutoff,
         ) {
-            Ok(removed) if removed > 0 => tracing::debug!(removed, "translation cache TTL prune"),
-            Ok(_) => {}
+            Ok(keys) => keys,
             Err(error) => {
                 tracing::warn!("번역 캐시 TTL 정리 실패: {error}");
-                return;
+                return Vec::new();
             }
-        }
-        match conn.execute(
+        };
+        match Self::delete_returning_keys(
+            conn,
             "DELETE FROM translation_cache
              WHERE rowid NOT IN (
                  SELECT rowid FROM translation_cache
                  ORDER BY updated_at DESC LIMIT ?1
-             )",
-            [CACHE_MAX_ROWS],
+             )
+             RETURNING engine_id, source_lang, target_lang, original",
+            CACHE_MAX_ROWS,
         ) {
-            Ok(removed) if removed > 0 => tracing::debug!(removed, "translation cache cap prune"),
-            Ok(_) => {}
+            Ok(keys) => pruned.extend(keys),
             Err(error) => tracing::warn!("번역 캐시 상한 정리 실패: {error}"),
         }
+        if !pruned.is_empty() {
+            tracing::debug!(removed = pruned.len(), "translation cache prune");
+        }
+        pruned
+    }
+
+    fn delete_returning_keys(
+        conn: &Connection,
+        statement: &str,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<MemoryKey>> {
+        conn.prepare(statement)?
+            .query_map([limit], memory_key)?
+            .collect()
     }
 }
 

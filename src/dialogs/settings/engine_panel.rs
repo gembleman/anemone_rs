@@ -148,9 +148,7 @@ impl SettingsDialog {
         let active = Self::engine_group(engine).map(|group| group as usize);
         let translation_tab_visible = self.current_tab == TAB_TRANSLATION;
         let free_token_button = self.control(ctrl_id::SERVER_ENGINE_FREE_TOKEN_BTN).ok();
-        let usage_refresh_button = self
-            .control(ctrl_id::SERVER_ENGINE_USAGE_REFRESH_BTN)
-            .ok();
+        let usage_refresh_button = self.control(ctrl_id::SERVER_ENGINE_USAGE_REFRESH_BTN).ok();
         let signup_in_progress = self.server_signup_in_progress.get();
         let usage_refresh_in_progress = self.server_usage_refresh_in_progress.get();
         unsafe {
@@ -250,7 +248,8 @@ impl SettingsDialog {
 
     fn set_server_usage_refresh_in_progress(&self, in_progress: bool) {
         self.server_usage_refresh_in_progress.set(in_progress);
-        if let Ok(engine) = self.draft.borrow().translation.get_engine() {
+        let engine = self.draft.borrow().translation.get_engine();
+        if let Ok(engine) = engine {
             self.update_engine_controls(engine);
         }
     }
@@ -264,7 +263,8 @@ impl SettingsDialog {
             }
 
             combobox_reset_languages(src, engine.supported_source_languages());
-            let src_sel = match self.draft.borrow().translation.source_lang_index(engine) {
+            let index = self.draft.borrow().translation.source_lang_index(engine);
+            let src_sel = match index {
                 Ok(index) => index,
                 Err(error) => {
                     tracing::error!("번역 언어 설정 오류: {error}");

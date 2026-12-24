@@ -3,17 +3,17 @@ use std::cell::Cell;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    LB_GETITEMRECT, LB_ITEMFROMPOINT, LB_SETCURSEL, SendMessageW,
+    LB_GETCOUNT, LB_GETITEMRECT, LB_ITEMFROMPOINT, LB_SETCURSEL, SendMessageW,
 };
 
 use crate::dialogs::helpers::show_error_message;
 use crate::dialogs::host::DialogHost;
-use crate::hook::text_bridge::HookText;
 use crate::menu::{ContextMenu, enabled_flag};
 
+use super::session::{PreviewUpdate, StreamUpdate, with_session};
 use super::view::{
-    StreamLabel, add_list_string, append_fits, append_log_text, list_selection,
-    replace_list_string, set_log_text, stream_label, update_stream_indexed,
+    StreamLabel, add_list_string, append_log_text, list_selection, replace_list_string,
+    set_log_text, stream_label,
 };
 use super::{
     AUTO_SELECT_HOOK_NAME, HookFindDialog, INSTALLED_HOOK_CODES, SELECTED_SOURCE, set_enabled,
@@ -23,64 +23,80 @@ use super::{
 const MENU_COPY_HOOK_CODE: u16 = 1;
 
 impl HookFindDialog {
-    pub(super) fn observe_text(&mut self, text: HookText) {
-        let source = text.source;
-        let previous_chars = self
-            .stream_indices
-            .get(&source)
-            .and_then(|&index| self.streams.get(index))
-            .map(|stream| stream.history.chars().count());
-        let Some((index, label)) =
-            update_stream_indexed(&mut self.streams, &mut self.stream_indices, text.clone())
-        else {
-            return;
-        };
-        let stream = &self.streams[index];
-        match label {
-            StreamLabel::Added => add_list_string(self.streams_list, &stream_label(stream)),
-            StreamLabel::Changed => {
-                replace_list_string(self.streams_list, index, &stream_label(stream));
-            }
-            StreamLabel::Unchanged => {}
-        }
-        if SELECTED_SOURCE.with(Cell::get) == Some(stream.source) {
-            if let Some(previous_chars) = previous_chars
-                && append_fits(previous_chars, &text.text.replace('\n', "\r\n"))
-            {
-                let mut delta = String::new();
-                if previous_chars != 0 {
-                    delta.push_str("\r\n");
+    pub(super) fn show_streams(&mut self) {
+        self.append_new_streams();
+        let selected = SELECTED_SOURCE.with(Cell::get);
+        with_session(|session| {
+            let shown = session.shown_index(selected);
+            if let Some(index) = shown {
+                unsafe {
+                    let _ = SendMessageW(self.streams_list, LB_SETCURSEL, index, 0);
                 }
-                delta.push_str(&text.text.replace('\n', "\r\n"));
-                append_log_text(self.preview, &delta);
-            } else {
-                set_log_text(self.preview, &stream.history);
             }
-        }
+            let history = shown.map_or("", |index| session.streams[index].history.as_str());
+            set_log_text(self.preview, history);
+        });
+    }
+
+    fn append_new_streams(&mut self) {
+        let shown = unsafe { SendMessageW(self.streams_list, LB_GETCOUNT, 0, 0) }.max(0) as usize;
+        with_session(|session| {
+            for stream in session.streams.iter().skip(shown) {
+                add_list_string(self.streams_list, &stream_label(stream));
+            }
+        });
+    }
+
+    pub(super) fn apply_stream_update(&mut self, update: &StreamUpdate) {
+        self.append_new_streams();
+        with_session(|session| {
+            let Some(stream) = session.streams.get(update.index) else {
+                return;
+            };
+            if update.label == StreamLabel::Changed {
+                replace_list_string(self.streams_list, update.index, &stream_label(stream));
+            }
+            match &update.preview {
+                PreviewUpdate::Keep => {}
+                PreviewUpdate::Append(delta) => append_log_text(self.preview, delta),
+                PreviewUpdate::Replace => set_log_text(self.preview, &stream.history),
+            }
+        });
     }
 
     pub(super) fn preview_selected_stream(&mut self) {
-        let Some(stream) =
-            list_selection(self.streams_list).and_then(|index| self.streams.get(index))
-        else {
+        let Some(index) = list_selection(self.streams_list) else {
             return;
         };
-        set_log_text(self.preview, &stream.history);
-        set_enabled(self.stream_select_btn, self.target_label.is_some());
+        let connected = with_session(|session| {
+            let stream = session.streams.get(index)?;
+            set_log_text(self.preview, &stream.history);
+            session.previewed = Some(stream.source);
+            Some(session.is_connected())
+        });
+        if let Some(connected) = connected {
+            set_enabled(self.stream_select_btn, connected);
+        }
     }
 
     pub(super) fn select_stream(&mut self) {
-        let Some(stream) =
-            list_selection(self.streams_list).and_then(|index| self.streams.get(index))
-        else {
+        let Some(index) = list_selection(self.streams_list) else {
             return;
         };
-        set_selected_source(Some(stream.source));
+        let Some((source, hook_name)) = with_session(|session| {
+            session
+                .streams
+                .get(index)
+                .map(|stream| (stream.source, stream.hook_name.clone()))
+        }) else {
+            return;
+        };
+        with_session(|session| session.previewed = Some(source));
+        set_selected_source(Some(source));
         AUTO_SELECT_HOOK_NAME.with(|slot| *slot.borrow_mut() = None);
         let hook_code =
-            INSTALLED_HOOK_CODES.with(|codes| codes.borrow().get(&stream.source.address).cloned());
-        self.actions
-            .save_hook_profile(stream.hook_name.clone(), hook_code);
+            INSTALLED_HOOK_CODES.with(|codes| codes.borrow().get(&source.address).cloned());
+        self.actions.save_hook_profile(hook_name, hook_code);
     }
 }
 
@@ -93,10 +109,12 @@ pub(super) fn show_context_menu(dialog: HWND, list: HWND, lparam: LPARAM) {
     }
     DialogHost::<HookFindDialog>::with_state_mut(HookFindDialog::preview_selected_stream);
 
-    let hook_code = DialogHost::<HookFindDialog>::with_state(|state| {
-        state.streams.get(index).map(|stream| stream.source.address)
+    let hook_code = with_session(|session| {
+        session
+            .streams
+            .get(index)
+            .map(|stream| stream.source.address)
     })
-    .flatten()
     .and_then(|address| INSTALLED_HOOK_CODES.with(|codes| codes.borrow().get(&address).cloned()));
 
     let menu = match ContextMenu::new() {

@@ -11,9 +11,9 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::Input::KeyboardAndMouse::EnableWindow,
     UI::WindowsAndMessaging::{
-        CreateDialogParamW, DestroyWindow, GetWindowLongPtrW, GetWindowRect, IsWindow, MSG,
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
-        SetWindowPos, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_LBUTTONDOWN,
+        CreateDialogParamW, DestroyWindow, GetWindowLongPtrW, IsWindow, MSG, SWP_NOACTIVATE,
+        SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_CLOSE, WM_DESTROY,
+        WM_DPICHANGED, WM_LBUTTONDOWN,
     },
 };
 
@@ -41,12 +41,6 @@ pub(crate) enum DialogResult {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DialogPlacement {
-    MonitorCenter,
-    ParentCenter,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReopenPolicy {
     Activate,
     Reject(&'static str),
@@ -55,8 +49,6 @@ pub(crate) enum ReopenPolicy {
 pub(crate) trait HostedDialog: Sized + 'static {
     type Init: 'static;
     const RESOURCE_ID: u16;
-
-    const PLACEMENT: DialogPlacement = DialogPlacement::MonitorCenter;
 
     const DISABLE_PARENT: bool = false;
 
@@ -119,28 +111,40 @@ fn apply_dpi_change<T: HostedDialog>(dialog: &mut T, hwnd: HWND, wparam: WPARAM,
     dialog.after_dpi_changed(new_dpi);
 }
 
-unsafe fn center_dialog_on_parent(hwnd: HWND, parent: HWND) {
-    unsafe {
-        let mut dialog_rect = RECT::default();
-        let mut parent_rect = RECT::default();
-        if GetWindowRect(hwnd, &mut dialog_rect) == 0
-            || GetWindowRect(parent, &mut parent_rect) == 0
-        {
+pub(crate) struct StateCell<T: HostedDialog> {
+    state: RefCell<T>,
+    window_destroyed: Cell<bool>,
+    cleaned_up: Cell<bool>,
+}
+
+impl<T: HostedDialog> StateCell<T> {
+    pub(crate) fn new(state: T) -> Self {
+        Self {
+            state: RefCell::new(state),
+            window_destroyed: Cell::new(false),
+            cleaned_up: Cell::new(false),
+        }
+    }
+
+    pub(crate) fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let result = f(&mut *self.state.try_borrow_mut().ok()?);
+        self.finish_destroy();
+        Some(result)
+    }
+
+    pub(crate) fn window_destroyed(&self) {
+        self.window_destroyed.set(true);
+        self.finish_destroy();
+    }
+
+    fn finish_destroy(&self) {
+        if !self.window_destroyed.get() || self.cleaned_up.get() {
             return;
         }
-        let width = dialog_rect.right - dialog_rect.left;
-        let height = dialog_rect.bottom - dialog_rect.top;
-        let x = parent_rect.left + (parent_rect.right - parent_rect.left - width) / 2;
-        let y = parent_rect.top + (parent_rect.bottom - parent_rect.top - height) / 2;
-        let _ = SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            x,
-            y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        );
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            self.cleaned_up.set(true);
+            state.destroy();
+        }
     }
 }
 
@@ -154,10 +158,7 @@ pub(crate) struct DialogHost<T>(PhantomData<T>);
 
 impl<T: HostedDialog> DialogHost<T> {
     pub(crate) fn show(parent: HWND, init: T::Init) -> Result<HWND> {
-        if let Some(hwnd) = Self::current_hwnd() {
-            unsafe {
-                let _ = SetForegroundWindow(hwnd);
-            }
+        if let Some(hwnd) = Self::activate() {
             return match T::REOPEN {
                 ReopenPolicy::Activate => Ok(hwnd),
                 ReopenPolicy::Reject(message) => {
@@ -218,10 +219,7 @@ impl<T: HostedDialog> DialogHost<T> {
         }
 
         unsafe {
-            match T::PLACEMENT {
-                DialogPlacement::MonitorCenter => center_dialog_on_monitor(hwnd, parent),
-                DialogPlacement::ParentCenter => center_dialog_on_parent(hwnd, parent),
-            }
+            center_dialog_on_monitor(hwnd, parent);
             if T::DISABLE_PARENT {
                 let _ = EnableWindow(parent, 0);
                 DISABLED_PARENTS.with(|parents| {
@@ -233,26 +231,30 @@ impl<T: HostedDialog> DialogHost<T> {
         Ok(hwnd)
     }
 
-    pub(crate) fn with_state<R>(f: impl FnOnce(&T) -> R) -> Option<R> {
-        let hwnd = Self::current_hwnd()?;
-        let state_ptr = unsafe { GetWindowLongPtrW(hwnd, DWLP_USER_INDEX) } as *mut RefCell<T>;
-        if state_ptr.is_null() {
-            return None;
-        }
-        let state = unsafe { &*state_ptr };
-        let dialog = state.try_borrow().ok()?;
-        Some(f(&dialog))
-    }
-
     pub(crate) fn with_state_mut<R>(f: impl FnOnce(&mut T) -> R) -> Option<R> {
         let hwnd = Self::current_hwnd()?;
-        let state_ptr = unsafe { GetWindowLongPtrW(hwnd, DWLP_USER_INDEX) } as *mut RefCell<T>;
-        if state_ptr.is_null() {
+        let result = Self::state_cell(hwnd)?.with_mut(f)?;
+        flush_deferred_dialog_messages(hwnd);
+        Some(result)
+    }
+
+    fn state_cell(hwnd: HWND) -> Option<Rc<StateCell<T>>> {
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, DWLP_USER_INDEX) } as *const StateCell<T>;
+        if ptr.is_null() {
             return None;
         }
-        let state = unsafe { &*state_ptr };
-        let mut dialog = state.try_borrow_mut().ok()?;
-        Some(f(&mut dialog))
+        unsafe {
+            Rc::increment_strong_count(ptr);
+            Some(Rc::from_raw(ptr))
+        }
+    }
+
+    pub(crate) fn activate() -> Option<HWND> {
+        let hwnd = Self::current_hwnd()?;
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+        Some(hwnd)
     }
 
     pub(crate) fn current_hwnd() -> Option<HWND> {
@@ -273,7 +275,7 @@ impl<T: HostedDialog> DialogHost<T> {
         };
         match T::create(hwnd, init) {
             Ok(dialog) => {
-                let state = Box::into_raw(Box::new(RefCell::new(dialog)));
+                let state = Rc::into_raw(Rc::new(StateCell::new(dialog)));
                 unsafe { set_dialog_user(hwnd, state as isize) };
                 HOSTED_DIALOGS.with(|dialogs| {
                     dialogs.borrow_mut().insert(TypeId::of::<T>(), hwnd);
@@ -288,17 +290,17 @@ impl<T: HostedDialog> DialogHost<T> {
         }
     }
 
-    unsafe fn handle_destroy(hwnd: HWND, state_ptr: *mut RefCell<T>) -> isize {
-        unsafe { set_dialog_user(hwnd, 0) };
+    unsafe fn handle_destroy(hwnd: HWND, state: &StateCell<T>) -> isize {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, DWLP_USER_INDEX) as *const StateCell<T>;
+            set_dialog_user(hwnd, 0);
+            drop(Rc::from_raw(ptr));
+        }
         HOSTED_DIALOGS.with(|dialogs| {
             dialogs.borrow_mut().remove(&TypeId::of::<T>());
         });
         unregister_resource_dialog(hwnd);
-        let state = unsafe { Box::from_raw(state_ptr) };
-        if let Ok(mut dialog) = state.try_borrow_mut() {
-            dialog.destroy();
-        }
-        drop(state);
+        state.window_destroyed();
         if T::DISABLE_PARENT {
             let parent =
                 DISABLED_PARENTS.with(|parents| parents.borrow_mut().remove(&TypeId::of::<T>()));
@@ -312,28 +314,29 @@ impl<T: HostedDialog> DialogHost<T> {
         1
     }
 
-    fn handle_dpi_changed(state: &RefCell<T>, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> isize {
-        match state.try_borrow_mut() {
-            Ok(mut dialog) => {
-                apply_dpi_change(&mut *dialog, hwnd, wparam, lparam);
-                drop(dialog);
-                flush_deferred_dialog_messages(hwnd);
-            }
-            Err(_) => unsafe { defer_dialog_dpi_change(hwnd, wparam, lparam) },
+    fn handle_dpi_changed(
+        state: &StateCell<T>,
+        hwnd: HWND,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> isize {
+        match state.with_mut(|dialog| apply_dpi_change(dialog, hwnd, wparam, lparam)) {
+            Some(()) => flush_deferred_dialog_messages(hwnd),
+            None => unsafe { defer_dialog_dpi_change(hwnd, wparam, lparam) },
         }
         1
     }
 
     fn dispatch_message(
-        state: &RefCell<T>,
+        state: &StateCell<T>,
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> isize {
-        let response = match state.try_borrow_mut() {
-            Ok(mut dialog) => dialog.handle_message(msg, wparam, lparam),
-            Err(_) => {
+        let response = match state.with_mut(|dialog| dialog.handle_message(msg, wparam, lparam)) {
+            Some(response) => response,
+            None => {
                 if msg == WM_CLOSE {
                     unsafe { defer_dialog_message(hwnd, msg, wparam, lparam) };
                     return 1;
@@ -383,20 +386,22 @@ impl<T: HostedDialog> DialogHost<T> {
             return unsafe { Self::handle_init_dialog(hwnd, lparam) };
         }
 
-        let state_ptr = unsafe { GetWindowLongPtrW(hwnd, DWLP_USER_INDEX) } as *mut RefCell<T>;
-        if state_ptr.is_null() {
+        let Some(state) = Self::state_cell(hwnd) else {
             return 0;
-        }
+        };
 
         if msg == WM_DESTROY {
-            return unsafe { Self::handle_destroy(hwnd, state_ptr) };
+            return unsafe { Self::handle_destroy(hwnd, &state) };
         }
 
-        let state = unsafe { &*state_ptr };
         if msg == WM_DPICHANGED {
-            return Self::handle_dpi_changed(state, hwnd, wparam, lparam);
+            return Self::handle_dpi_changed(&state, hwnd, wparam, lparam);
         }
 
-        Self::dispatch_message(state, hwnd, msg, wparam, lparam)
+        Self::dispatch_message(&state, hwnd, msg, wparam, lparam)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/dialogs/host.rs"]
+mod tests;

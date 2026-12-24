@@ -14,10 +14,10 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
         CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetMessageW, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, LoadIconW, MSG, PostQuitMessage,
-        RegisterClassExW, SWP_NOACTIVATE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowPos,
-        TranslateMessage, WNDCLASSEXW, WNDPROC, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        GetMessageW, GetWindowRect, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, LoadIconW, MSG,
+        PostQuitMessage, RegisterClassExW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        SetLayeredWindowAttributes, SetWindowPos, TranslateMessage, WNDCLASSEXW, WNDPROC,
+        WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     },
 };
 use windows_sys::core::PCWSTR;
@@ -55,7 +55,7 @@ impl Drop for AppCleanupGuard {
             {
                 app.services.translation_ui.unregister(app.hwnd);
                 app.services.config_save.shutdown();
-                if let Err(error) = app.model.config.save() {
+                if let Err(error) = app.model.config.committed().save() {
                     tracing::error!("설정 저장 실패: {error}");
                 }
                 app.services.shutdown();
@@ -200,13 +200,8 @@ impl App {
                 },
                 |(width, height)| (width.max(min_size), height.max(min_size)),
             );
-            let (initial_x, initial_y) = saved_position
-                .filter(|&(x, y)| rect_intersects_monitor(x, y, initial_width, initial_height))
-                .unwrap_or_else(|| {
-                    default_monitor
-                        .map(|rect| centered_position(rect, initial_width, initial_height))
-                        .unwrap_or((0, 0))
-                });
+            let (initial_x, initial_y) =
+                on_screen_position(saved_position, initial_width, initial_height);
             if SetWindowPos(
                 hwnd,
                 null_mut(),
@@ -259,7 +254,7 @@ impl App {
         Ok(Rc::new(RefCell::new(App {
             hwnd,
             model: state::AppModel {
-                config,
+                config: super::config_state::ConfigState::new(config),
                 backlog: BacklogStore::new(),
                 runtime: state::AppState {
                     client_size: state::ClientSize::new(
@@ -271,6 +266,7 @@ impl App {
                     original_text: String::new(),
                     translated_text: "아네모네 시작됨 - 클립보드를 복사해보세요".to_string(),
                     overlay_notice: None,
+                    notice_shows_window: false,
                     pending_translation: None,
                     clipboard_debounce: state::ClipboardDebounce::default(),
                     hook_session: None,
@@ -282,6 +278,7 @@ impl App {
             action_queue: action_queue.clone(),
             services,
             tray: TrayIcon::new(),
+            tray_restore_attempts: 0,
             menu: ContextMenu::new()?,
             hotkey: None,
             clipboard: ClipboardWatcher::new(hwnd),
@@ -299,10 +296,10 @@ impl App {
             frame_retry_scheduled: false,
             hook_merge_timer_active: false,
             last_render_diagnostic: None,
-            hit_region: Vec::new(),
-            full_hit_region: true,
+            window_region: Default::default(),
             pending_update: None,
-            update_operation_in_progress: false,
+            update_operation: None,
+            staged_update: None,
         })))
     }
 
@@ -311,20 +308,29 @@ impl App {
             let (should_start_clipboard, hotkey_failures) = {
                 let mut app_ref = app.borrow_mut();
 
-                app_ref.tray.create(hwnd, APP_ICON_ID)?;
+                if !app_ref.tray.create(hwnd, APP_ICON_ID) {
+                    app_ref.schedule_tray_restore(hwnd);
+                }
 
                 let mut hotkey = HotkeyManager::new(hwnd);
-                let hotkey_failures = hotkey.apply(&app_ref.model.config.hotkeys);
+                let hotkey_failures = hotkey.apply(&app_ref.model.config.committed().hotkeys);
                 app_ref.hotkey = Some(hotkey);
 
-                (app_ref.model.config.clipboard_watch, hotkey_failures)
+                (
+                    app_ref.model.config.effective().clipboard_watch,
+                    hotkey_failures,
+                )
             };
             Self::drain_deferred_messages(app);
 
             if should_start_clipboard {
                 let mut app_ref = app.borrow_mut();
                 if let Err(error) = app_ref.clipboard.start() {
-                    app_ref.model.config.clipboard_watch = false;
+                    app_ref.model.config.reconcile(
+                        |config| &mut config.clipboard_watch,
+                        true,
+                        false,
+                    );
                     tracing::error!("Failed to start clipboard listener: {error}");
                 }
             }
@@ -427,6 +433,46 @@ impl App {
     }
 }
 
+fn on_screen_position(saved: Option<(i32, i32)>, width: i32, height: i32) -> (i32, i32) {
+    saved
+        .filter(|&(x, y)| rect_intersects_monitor(x, y, width, height))
+        .unwrap_or_else(|| {
+            primary_monitor_rect()
+                .map(|rect| centered_position(rect, width, height))
+                .unwrap_or((0, 0))
+        })
+}
+
+pub(super) fn move_onto_screen(hwnd: HWND) {
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        tracing::warn!("GetWindowRect failed while checking the window position");
+        return;
+    }
+    let position = on_screen_position(
+        Some((rect.left, rect.top)),
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+    );
+    if position == (rect.left, rect.top) {
+        return;
+    }
+    let moved = unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            position.0,
+            position.1,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if moved == 0 {
+        tracing::warn!("SetWindowPos failed while moving the window onto a monitor");
+    }
+}
+
 fn rect_intersects_monitor(x: i32, y: i32, width: i32, height: i32) -> bool {
     let rect = RECT {
         left: x,
@@ -462,6 +508,37 @@ fn last_win_error() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_left_off_every_monitor_is_moved_back() {
+        let class = crate::win32::to_wide("STATIC");
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                null(),
+                WS_POPUP,
+                1_000_000,
+                1_000_000,
+                200,
+                100,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+
+        move_onto_screen(hwnd);
+        let mut rect = RECT::default();
+        assert_ne!(unsafe { GetWindowRect(hwnd, &mut rect) }, 0);
+        let on_screen = rect_intersects_monitor(rect.left, rect.top, 200, 100);
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+        assert!(on_screen);
+    }
 
     #[test]
     fn centered_position_handles_monitor_origin() {

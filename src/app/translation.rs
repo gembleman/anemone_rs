@@ -40,13 +40,13 @@ fn log_translation_failure(error: &crate::translation::TranslationError) {
 
 impl App {
     pub(super) fn handle_clipboard_change(&mut self) {
-        if !self.model.config.clipboard_watch || !self.clipboard.is_watching() {
+        if !self.model.config.effective().clipboard_watch || !self.clipboard.is_watching() {
             return;
         }
         if self.clipboard_capture_paused() {
             return;
         }
-        let max_len = self.model.config.clipboard_max_length as usize;
+        let max_len = self.model.config.effective().clipboard_max_length as usize;
         match self.clipboard.on_clipboard_update(max_len) {
             ClipboardUpdate::Unchanged => {}
             ClipboardUpdate::TooLong => {
@@ -93,7 +93,7 @@ impl App {
                 }
 
                 let delay_ms = {
-                    let config = &self.model.config;
+                    let config = self.model.config.effective();
                     match config.translation.get_engine() {
                         Ok(engine) => debounce_delay_ms(engine, config.translation.llm.debounce_ms),
                         Err(error) => {
@@ -108,7 +108,7 @@ impl App {
     }
 
     fn clipboard_text_bypasses_translation(&self, text: &str) -> bool {
-        let config = &self.model.config;
+        let config = self.model.config.effective();
         let Ok(source_lang) = config.translation.get_source_language() else {
             return false;
         };
@@ -166,21 +166,30 @@ impl App {
     }
 
     pub(super) fn cancel_clipboard_translation(&mut self) {
+        self.drop_clipboard_debounce();
+        self.services.translation_ui.cancel(self.hwnd);
+        if self.model.discard_pending_translation()
+            && let Err(error) = self.paint()
+        {
+            tracing::warn!("paint failed after translation cancel: {error}");
+        }
+    }
+
+    pub(super) fn drop_clipboard_debounce(&mut self) {
         use windows_sys::Win32::UI::WindowsAndMessaging::KillTimer;
         unsafe {
             let _ = KillTimer(self.hwnd, super::CLIPBOARD_DEBOUNCE_TIMER);
             let _ = KillTimer(self.hwnd, super::CLIPBOARD_READ_RETRY_TIMER);
         }
         self.model.runtime.clipboard_debounce.clear();
-        self.model.runtime.pending_translation = None;
-        self.services.translation_ui.cancel(self.hwnd);
     }
 
     pub(super) fn request_translation_async(&mut self, text: &str) {
         use crate::translation::PreparedJob;
 
-        let cache_enabled = self.model.config.clipboard_cache_enabled;
-        let job = match PreparedJob::from_config_cached(&self.model.config.translation) {
+        let cache_enabled = self.model.config.effective().clipboard_cache_enabled;
+        let prepared = PreparedJob::from_config_cached(&self.model.config.effective().translation);
+        let job = match prepared {
             Ok(spec) => spec,
             Err(error) => {
                 tracing::warn!("자동 번역 요청을 구성할 수 없습니다: {error}");
@@ -224,7 +233,7 @@ impl App {
                 self.model.runtime.pending_translation =
                     Some(state::PendingTranslation::new(req_id, original, cache_key));
                 self.model.runtime.original_text = text.to_string();
-                self.model.runtime.translated_text = "[번역 중...]".to_string();
+                self.model.runtime.translated_text = state::TRANSLATING_TEXT.to_string();
             }
             Err(error) => {
                 tracing::error!("Translation request failed: {error}");
@@ -276,7 +285,7 @@ impl App {
                 );
                 self.model.runtime.original_text = original.to_string();
                 self.model.runtime.translated_text.clone_from(&translated);
-                if self.model.config.clipboard_cache_enabled
+                if self.model.config.effective().clipboard_cache_enabled
                     && let Some(engine_id) = cache_engine_id
                 {
                     let cache_key = crate::translation::CacheKey {

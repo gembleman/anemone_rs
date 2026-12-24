@@ -7,8 +7,8 @@ mod handlers_input;
 mod hotkeys;
 mod init;
 mod init_values;
-mod local_engine_path;
 mod layout;
+mod local_engine_path;
 mod model;
 mod secret_format;
 #[cfg_attr(not(server_private), path = "server_signup_stub.rs")]
@@ -32,6 +32,7 @@ use super::TBM_GETPOS;
 use super::host::{DialogHost, DialogResult, HostedDialog};
 use super::models::SettingsDraft;
 use crate::app::action::AppActionSender;
+use crate::app::config_state::SettingsSession;
 use crate::config::Config;
 use crate::win32::to_wide;
 type Result<T> = windows_core::Result<T>;
@@ -47,7 +48,7 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct SettingsDialog {
     hwnd: HWND,
     draft: Rc<RefCell<SettingsDraft>>,
-    last_applied: RefCell<SettingsDraft>,
+    session: SettingsSession,
     actions: Option<AppActionSender>,
     tab_controls: [Vec<HWND>; TAB_COUNT],
     current_tab: usize,
@@ -56,7 +57,6 @@ pub struct SettingsDialog {
     scroll_max: i32,
     has_unapplied_changes: Cell<bool>,
     pub(super) engine_controls: [Vec<HWND>; EngineGroup::ServerEngine as usize + 1],
-    update_available: Cell<bool>,
     server_signup_worker: RefCell<Option<server_signup::SignupWorker>>,
     server_signup_in_progress: Cell<bool>,
     server_usage_worker: RefCell<Option<engine_panel::ServerUsageWorker>>,
@@ -66,7 +66,7 @@ pub struct SettingsDialog {
 }
 
 pub(crate) struct SettingsInit {
-    draft: Rc<RefCell<SettingsDraft>>,
+    session: SettingsSession,
     actions: Option<AppActionSender>,
 }
 
@@ -75,11 +75,10 @@ impl HostedDialog for SettingsDialog {
     const RESOURCE_ID: u16 = ctrl_id::DIALOG;
 
     fn create(hwnd: HWND, init: Self::Init) -> Result<Self> {
-        let last_applied = RefCell::new(init.draft.borrow().clone());
         let mut dialog = SettingsDialog {
             hwnd,
-            draft: init.draft,
-            last_applied,
+            draft: init.session.draft(),
+            session: init.session,
             actions: init.actions,
             tab_controls: [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             current_tab: TAB_APPEARANCE,
@@ -88,7 +87,6 @@ impl HostedDialog for SettingsDialog {
             scroll_max: 0,
             has_unapplied_changes: Cell::new(false),
             engine_controls: std::array::from_fn(|_| Vec::new()),
-            update_available: Cell::new(false),
             server_signup_worker: RefCell::new(None),
             server_signup_in_progress: Cell::new(false),
             server_usage_worker: RefCell::new(None),
@@ -153,16 +151,14 @@ impl HostedDialog for SettingsDialog {
             return DialogResult::Handled(result);
         }
         match msg {
+            WM_COMMAND if (wparam & 0xFFFF) as i32 == IDCANCEL => DialogResult::Close(1),
             WM_COMMAND => {
                 let id = (wparam & 0xFFFF) as u16;
                 let notify_code = ((wparam >> 16) & 0xFFFF) as u32;
                 self.handle_command(id, notify_code);
                 DialogResult::Handled(1)
             }
-            WM_CLOSE => {
-                self.discard_unapplied_changes();
-                DialogResult::Close(1)
-            }
+            WM_CLOSE => DialogResult::Close(1),
             _ => DialogResult::Unhandled,
         }
     }
@@ -189,7 +185,7 @@ impl HostedDialog for SettingsDialog {
             worker.shutdown();
         }
         if let Some(actions) = &self.actions {
-            actions.settings_dialog_closed();
+            actions.settings_dialog_closed(self.session.id());
         }
     }
 
@@ -198,52 +194,36 @@ impl HostedDialog for SettingsDialog {
             || msg == hotkeys::WM_HOTKEY_LIST_FOCUS
             || msg == crate::dialogs::glossary::WM_GLOSSARY_APPLIED
             || msg == crate::dialogs::glossary::WM_POSTPROCESS_APPLIED
+            || msg == server_signup::WM_SERVER_SIGNUP_RESULT
+            || msg == engine_panel::WM_SERVER_USAGE_RESULT
+            || msg == local_engine_path::WM_LOCAL_ENGINE_PATH_RESULT
     }
 }
 
 impl SettingsDialog {
-    pub fn show(parent: HWND, config: Config, actions: Option<AppActionSender>) -> Result<HWND> {
-        DialogHost::<Self>::show(
-            parent,
-            SettingsInit {
-                draft: Rc::new(RefCell::new(SettingsDraft::new(config))),
-                actions,
-            },
-        )
+    pub(crate) fn show(
+        parent: HWND,
+        session: SettingsSession,
+        actions: Option<AppActionSender>,
+    ) -> Result<HWND> {
+        DialogHost::<Self>::show(parent, SettingsInit { session, actions })
     }
 
     pub(crate) fn current_hwnd() -> Option<HWND> {
         DialogHost::<Self>::current_hwnd()
     }
 
-    pub(crate) fn set_magnetic_checked(dialog_hwnd: HWND, enabled: bool) {
-        DialogHost::<Self>::with_state(|dialog| {
-            if dialog.hwnd == dialog_hwnd {
-                dialog.draft.borrow_mut().magnetic_mode = enabled;
+    pub(crate) fn refresh_external(dialog_hwnd: HWND, config: &Config) {
+        for (id, checked) in init_values::checkbox_states(config) {
+            unsafe {
+                let _ = CheckDlgButton(
+                    dialog_hwnd,
+                    i32::from(id),
+                    if checked { BST_CHECKED } else { BST_UNCHECKED },
+                );
             }
-        });
-        unsafe {
-            let _ = CheckDlgButton(
-                dialog_hwnd,
-                ctrl_id::USE_MAGNETIC as i32,
-                if enabled { BST_CHECKED } else { BST_UNCHECKED },
-            );
         }
-    }
-
-    pub(crate) fn set_clipboard_checked(dialog_hwnd: HWND, enabled: bool) {
-        DialogHost::<Self>::with_state(|dialog| {
-            if dialog.hwnd == dialog_hwnd {
-                dialog.draft.borrow_mut().clipboard_watch = enabled;
-            }
-        });
-        unsafe {
-            let _ = CheckDlgButton(
-                dialog_hwnd,
-                ctrl_id::CLIPBOARD_WATCH as i32,
-                if enabled { BST_CHECKED } else { BST_UNCHECKED },
-            );
-        }
+        handlers_input::sync_numeric_controls(dialog_hwnd, config);
     }
 
     pub(crate) fn update_status_text(text: &str) {
@@ -259,25 +239,11 @@ impl SettingsDialog {
         }
     }
 
-    pub(crate) fn set_update_check_button_enabled(enabled: bool) {
+    pub(crate) fn set_update_button(applies_update: bool, enabled: bool) {
         let Some(hwnd) = Self::current_hwnd() else {
             return;
         };
-        unsafe {
-            let control = GetDlgItem(hwnd, ctrl_id::UPDATE_CHECK_BTN as i32);
-            if !control.is_null() {
-                let _ = EnableWindow(control, if enabled { 1 } else { 0 });
-            }
-        }
-    }
-
-    pub(crate) fn set_update_available(available: bool) {
-        DialogHost::<Self>::with_state(|dialog| dialog.update_available.set(available));
-
-        let Some(hwnd) = Self::current_hwnd() else {
-            return;
-        };
-        let label = if available {
+        let label = if applies_update {
             "지금 업데이트"
         } else {
             "업데이트 확인"
@@ -287,6 +253,7 @@ impl SettingsDialog {
             if !control.is_null() {
                 let wide = to_wide(label);
                 let _ = SetWindowTextW(control, wide.as_ptr());
+                let _ = EnableWindow(control, i32::from(enabled));
             }
         }
     }

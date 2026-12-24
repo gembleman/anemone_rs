@@ -39,7 +39,7 @@ enum Command {
 #[derive(Clone, Copy, ValueEnum)]
 pub(super) enum Engine {
     #[value(name = "local_engine")]
-    LocalEngine,
+    Local,
     #[value(name = "google")]
     Google,
     #[value(name = "deepl")]
@@ -55,7 +55,7 @@ pub(super) enum Engine {
 impl From<Engine> for TranslationEngine {
     fn from(value: Engine) -> Self {
         match value {
-            Engine::LocalEngine => Self::LocalEngine,
+            Engine::Local => Self::LocalEngine,
             Engine::Google => Self::Google,
             Engine::DeepL => Self::DeepL,
             Engine::Papago => Self::Papago,

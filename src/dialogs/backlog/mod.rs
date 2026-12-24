@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{
@@ -37,7 +36,7 @@ mod ctrl_id {
 use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry};
 
 pub(super) const WM_BACKLOG_SAVE_RESULT: u32 = WM_APP + 0x36;
-const MIN_CLIENT_WIDTH: i32 = 490;
+const MIN_CLIENT_WIDTH: i32 = 590;
 const MIN_CLIENT_HEIGHT: i32 = 240;
 static NEXT_SAVE_TOKEN: AtomicU64 = AtomicU64::new(1);
 
@@ -58,10 +57,10 @@ pub struct BacklogDialog {
     font_face: Option<String>,
     font_point_size: i32,
     font_italic: bool,
+    font_bold: bool,
     rendered_lengths: VecDeque<usize>,
     save_in_progress: bool,
     save_result: Arc<Mutex<Option<SaveResult>>>,
-    save_worker: Option<JoinHandle<()>>,
     save_token: u64,
 }
 
@@ -94,11 +93,10 @@ impl HostedDialog for BacklogDialog {
             WM_GETMINMAXINFO => {
                 unsafe {
                     let limits = &mut *(lparam as *mut MINMAXINFO);
-                    let dpi = crate::dpi::dpi_for_window(self.hwnd);
                     let (width, height) = crate::dialogs::helpers::design_to_window_size(
                         self.hwnd,
-                        crate::dpi::scale(MIN_CLIENT_WIDTH, dpi),
-                        crate::dpi::scale(MIN_CLIENT_HEIGHT, dpi),
+                        MIN_CLIENT_WIDTH,
+                        MIN_CLIENT_HEIGHT,
                     );
                     crate::window::set_min_track_size(limits, width, height);
                 }
@@ -130,13 +128,6 @@ impl HostedDialog for BacklogDialog {
 
     fn destroy(&mut self) {
         self.save_token = 0;
-        if let Some(worker) = self.save_worker.take() {
-            if worker.is_finished() {
-                let _ = worker.join();
-            } else {
-                drop(worker);
-            }
-        }
     }
 
     fn can_defer(msg: u32) -> bool {
@@ -159,10 +150,10 @@ impl BacklogDialog {
             font_face: None,
             font_point_size: 10,
             font_italic: false,
+            font_bold: false,
             rendered_lengths: VecDeque::new(),
             save_in_progress: false,
             save_result: Arc::new(Mutex::new(None)),
-            save_worker: None,
             save_token: 0,
         }
     }
@@ -194,9 +185,6 @@ impl BacklogDialog {
     fn handle_save_result(&mut self) {
         let result = lock_or_recover(&self.save_result).take();
         let Some(result) = result else { return };
-        if let Some(worker) = self.save_worker.take() {
-            let _ = worker.join();
-        }
         self.save_in_progress = false;
         if let Err(error) = result.result {
             tracing::error!("backlog save failed: {error}");
@@ -226,12 +214,8 @@ pub(crate) fn append_entry(entry: LogEntry, model_evicted: bool) {
             return;
         }
         if model_evicted || view_evicted {
-            let mut removed_chars = 0usize;
-            while dialog.rendered_lengths.len() > dialog.store.len() {
-                if let Some(chars) = dialog.rendered_lengths.pop_front() {
-                    removed_chars = removed_chars.saturating_add(chars);
-                }
-            }
+            let removed_chars =
+                evicted_prefix_length(&mut dialog.rendered_lengths, dialog.store.len());
             dialog.remove_prefix_from_richedit(removed_chars);
         }
         let Some(entry) = dialog.store.entry_from_back(0) else {
@@ -247,6 +231,12 @@ pub(crate) fn append_entry(entry: LogEntry, model_evicted: bool) {
         PENDING_BACKLOG_ENTRIES.with(|pending| pending.borrow_mut().push_back(entry));
         BACKLOG_VIEW_DIRTY.with(|dirty| dirty.set(true));
     }
+}
+
+fn evicted_prefix_length(rendered_lengths: &mut VecDeque<usize>, retained: usize) -> usize {
+    let older_entries = retained.saturating_sub(1);
+    let evicted = rendered_lengths.len().saturating_sub(older_entries);
+    rendered_lengths.drain(..evicted).sum()
 }
 
 fn drain_pending_entries(store: &mut BacklogStore) -> bool {

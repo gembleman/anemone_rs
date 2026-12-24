@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::config::{PostprocessEntry, TranslationConfig};
 use crate::sync_util::lock_or_recover;
 use crate::translation::custom::CustomApiCallParams;
-use crate::translation::server_engine::ServerEngineCallParams;
 use crate::translation::llm::LlmCallParams;
-use crate::translation::{LocalEngineConfig, Language, TranslationEngine};
+use crate::translation::server_engine::ServerEngineCallParams;
+use crate::translation::{Language, LocalEngineConfig, TranslationEngine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DeepLStrategy {

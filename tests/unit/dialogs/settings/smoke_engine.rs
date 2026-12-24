@@ -95,7 +95,12 @@ fn win32_engine_transition_and_invalid_numeric_input_smoke() {
         .set_provider(crate::translation::LlmProvider::OpenAi);
     let config = initial;
     let parent = unsafe { GetDesktopWindow() };
-    let hwnd = SettingsDialog::show(parent, config.clone(), None).unwrap();
+    let hwnd = SettingsDialog::show(
+        parent,
+        crate::app::config_state::ConfigState::new(config.clone()).begin_session(),
+        None,
+    )
+    .unwrap();
     let mut dialog = DialogGuard(Some(hwnd));
     assert_ne!(
         unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 } & WS_THICKFRAME,

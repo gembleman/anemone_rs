@@ -92,10 +92,7 @@ postprocess_dictionary = [{ source = "new", target = "new" }]
     )
     .unwrap();
 
-    assert_eq!(
-        loaded.translation.server_engine_url,
-        "https://new.example"
-    );
+    assert_eq!(loaded.translation.server_engine_url, "https://new.example");
     assert_eq!(loaded.translation.server_engine_api_key, "new-token");
     assert_eq!(loaded.translation.postprocess_dictionary.len(), 1);
     assert_eq!(loaded.translation.postprocess_dictionary[0].source, "new");

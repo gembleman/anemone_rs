@@ -1,22 +1,21 @@
-use windows_sys::Win32::UI::WindowsAndMessaging::{LB_RESETCONTENT, SendMessageW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{LB_GETCOUNT, LB_RESETCONTENT, SendMessageW};
 
 use crate::hook::HookRequest;
 
 use super::install::{HookInstallError, queue_hook_replacement};
+use super::session::with_session;
 use super::view::{add_list_string, candidate_label, list_selection, read_control_text};
-use super::{HookFindDialog, PENDING_CANDIDATES, ctrl_id, set_enabled};
+use super::{HookFindDialog, ctrl_id, set_enabled};
 use crate::dialogs::helpers::show_error_message;
-
-pub(super) const MAX_PENDING_CANDIDATES: usize = 512;
-const MAX_CANDIDATES: usize = 512;
-const SEARCH_IN_FLIGHT_GRACE_MS: u64 = 1_000;
 
 pub(super) fn candidate_install_available(connected: bool, selection: Option<usize>) -> bool {
     connected && selection.is_some()
 }
 
-pub(super) fn candidate_generation_matches(active: u64, incoming: u64) -> bool {
-    active == incoming
+pub(super) fn search_text_error(text: &str) -> Option<String> {
+    let limit = lunahook_rs::protocol::PATTERN_SIZE - 1;
+    (text.encode_utf16().count() > limit)
+        .then(|| format!("검색 문장이 너무 깁니다. {limit}자 이하로 입력해 주세요."))
 }
 
 impl HookFindDialog {
@@ -33,13 +32,13 @@ impl HookFindDialog {
             return;
         };
         hook_param.name[..6].copy_from_slice(b"UserUI");
-        let previous = self.installed_manual;
+        let previous = with_session(|session| session.installed_manual);
         let address = hook_param.address;
         match queue_hook_replacement(Box::new(hook_param), previous, |request| {
             self.hook.request(request).map_err(|_| ())
         }) {
             Ok(address) => {
-                self.installed_manual = Some(address);
+                with_session(|session| session.installed_manual = Some(address));
             }
             Err(HookInstallError::InstallRequest) => show_error_message(
                 self.hwnd,
@@ -47,7 +46,7 @@ impl HookFindDialog {
                 "후킹 워커가 이미 종료되었습니다.",
             ),
             Err(HookInstallError::RemoveRequest) => {
-                self.installed_manual = Some(address);
+                with_session(|session| session.installed_manual = Some(address));
                 show_error_message(
                     self.hwnd,
                     "기존 후크 정리 실패",
@@ -57,31 +56,18 @@ impl HookFindDialog {
         }
     }
 
-    pub(super) fn drain_candidates(&mut self) {
-        let incoming = PENDING_CANDIDATES.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-        for (generation, found) in incoming {
-            if !candidate_generation_matches(self.search_generation, generation) {
-                continue;
+    pub(super) fn show_new_candidates(&mut self) {
+        let shown =
+            unsafe { SendMessageW(self.candidates_list, LB_GETCOUNT, 0, 0) }.max(0) as usize;
+        with_session(|session| {
+            for found in session.candidates.iter().skip(shown) {
+                add_list_string(self.candidates_list, &candidate_label(found));
             }
-            if self.candidates.len() >= MAX_CANDIDATES {
-                break;
-            }
-            if self
-                .candidates
-                .iter()
-                .any(|old| old.hook_address == found.hook_address)
-            {
-                continue;
-            }
-            add_list_string(self.candidates_list, &candidate_label(&found));
-            self.candidates.push(found);
-        }
+        });
         self.sync_candidate_install_enabled();
     }
 
     pub(super) fn clear_candidates(&mut self) {
-        PENDING_CANDIDATES.with(|slot| slot.borrow_mut().clear());
-        self.candidates.clear();
         unsafe {
             let _ = SendMessageW(self.candidates_list, LB_RESETCONTENT, 0, 0);
             set_enabled(self.candidate_install_btn, false);
@@ -92,7 +78,7 @@ impl HookFindDialog {
         set_enabled(
             self.candidate_install_btn,
             candidate_install_available(
-                self.target_label.is_some(),
+                with_session(|session| session.is_connected()),
                 list_selection(self.candidates_list),
             ),
         );
@@ -102,6 +88,10 @@ impl HookFindDialog {
         let text = read_control_text(self.hwnd, ctrl_id::SEARCH_TEXT);
         if text.trim().is_empty() {
             self.start_auto_search();
+            return;
+        }
+        if let Some(message) = search_text_error(&text) {
+            show_error_message(self.hwnd, "후크 검색 실패", &message);
             return;
         }
         let Some(generation) = self.next_search_generation() else {
@@ -126,20 +116,11 @@ impl HookFindDialog {
     }
 
     fn next_search_generation(&mut self) -> Option<u64> {
-        if self
-            .search_in_flight_until
-            .is_some_and(|until| std::time::Instant::now() < until)
-        {
+        let generation = with_session(|session| session.begin_search(std::time::Instant::now()));
+        if generation.is_none() {
             tracing::debug!("후크 검색이 진행 중이어서 중복 검색을 무시합니다");
-            return None;
         }
-        self.search_generation = self.search_generation.wrapping_add(1);
-        PENDING_CANDIDATES.with(|slot| slot.borrow_mut().clear());
-        self.search_in_flight_until = Some(
-            std::time::Instant::now()
-                + std::time::Duration::from_millis(30_000 + SEARCH_IN_FLIGHT_GRACE_MS),
-        );
-        Some(self.search_generation)
+        generation
     }
 
     fn send_search(&self, search: lunahook_rs::protocol::SearchParam, generation: u64) {
@@ -161,8 +142,7 @@ impl HookFindDialog {
 
     pub(super) fn install_candidate(&mut self) {
         let Some(found) = list_selection(self.candidates_list)
-            .and_then(|index| self.candidates.get(index))
-            .cloned()
+            .and_then(|index| with_session(|session| session.candidates.get(index).cloned()))
         else {
             return;
         };
@@ -170,12 +150,12 @@ impl HookFindDialog {
         let mut hook_param = found.hook_param;
         hook_param.name[..6].copy_from_slice(b"UserUI");
 
-        let previous = self.installed_candidate;
+        let previous = with_session(|session| session.installed_candidate);
         match queue_hook_replacement(Box::new(hook_param), previous, |request| {
             self.hook.request(request).map_err(|_| ())
         }) {
             Ok(address) => {
-                self.installed_candidate = Some(address);
+                with_session(|session| session.installed_candidate = Some(address));
             }
             Err(HookInstallError::InstallRequest) => show_error_message(
                 self.hwnd,
@@ -183,7 +163,7 @@ impl HookFindDialog {
                 "후킹 워커가 이미 종료되었습니다. 기존 후크는 유지됩니다.",
             ),
             Err(HookInstallError::RemoveRequest) => {
-                self.installed_candidate = Some(found.hook_address);
+                with_session(|session| session.installed_candidate = Some(found.hook_address));
                 show_error_message(
                     self.hwnd,
                     "기존 후크 정리 실패",

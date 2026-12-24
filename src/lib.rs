@@ -32,6 +32,9 @@ mod magnetic;
 mod menu;
 mod runtime;
 mod sync_util;
+#[cfg(test)]
+#[path = "../tests/unit/temp_path.rs"]
+mod temp_path;
 #[cfg(feature = "benchmark")]
 pub mod translation;
 #[cfg(not(feature = "benchmark"))]

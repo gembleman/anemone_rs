@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use windows_core::{Error, HRESULT};
 use windows_sys::Win32::{
     Foundation::*, UI::Controls::*, UI::Input::KeyboardAndMouse::EnableWindow,
@@ -5,7 +7,7 @@ use windows_sys::Win32::{
 };
 
 use super::helpers::{get_dialog_control, set_window_text};
-use super::host::{DialogHost, DialogPlacement, DialogResult, HostedDialog, ReopenPolicy};
+use super::host::{DialogHost, DialogResult, HostedDialog, ReopenPolicy};
 use crate::file_trans::{FileTranslationProgress, FileTranslationTask};
 type Result<T> = windows_core::Result<T>;
 
@@ -52,6 +54,10 @@ impl ProgressState {
     }
 }
 
+thread_local! {
+    static CLOSE_NOTICE: Cell<Option<(HWND, u32)>> = const { Cell::new(None) };
+}
+
 pub struct FileTransProgressDialog {
     hwnd: HWND,
     task: FileTranslationTask,
@@ -72,7 +78,6 @@ pub(crate) struct ProgressInit {
 impl HostedDialog for FileTransProgressDialog {
     type Init = ProgressInit;
     const RESOURCE_ID: u16 = ctrl_id::DIALOG;
-    const PLACEMENT: DialogPlacement = DialogPlacement::ParentCenter;
     const DISABLE_PARENT: bool = true;
     const REOPEN: ReopenPolicy = ReopenPolicy::Reject("파일 번역 진행률 창이 이미 열려 있습니다");
 
@@ -112,6 +117,11 @@ impl HostedDialog for FileTransProgressDialog {
     }
 
     fn destroy(&mut self) {
+        if let Some((owner, message)) = CLOSE_NOTICE.take()
+            && unsafe { PostMessageW(owner, message, 0, 0) } == 0
+        {
+            tracing::warn!("파일 번역 종료 알림을 게시하지 못했습니다");
+        }
         self.clear_taskbar_progress();
         unsafe {
             let _ = KillTimer(self.hwnd, PROGRESS_POLL_TIMER);
@@ -145,6 +155,10 @@ impl FileTransProgressDialog {
 
     pub(crate) fn is_running() -> bool {
         DialogHost::<Self>::current_hwnd().is_some()
+    }
+
+    pub(crate) fn notify_when_closed(hwnd: HWND, message: u32) {
+        CLOSE_NOTICE.set(Some((hwnd, message)));
     }
 
     pub(crate) fn activate_existing() -> bool {
@@ -221,6 +235,8 @@ impl FileTransProgressDialog {
                         self.state.list_size as isize,
                     );
                     let _ = SendMessageW(self.progress_bar, PBM_SETSTEP, 1, 0);
+                    let text = format!("0/{}", self.state.list_size);
+                    let _ = set_window_text(self.progress_text, &text);
                 }
                 FileTranslationProgress::FileProgress(current) => {
                     let _ = SendMessageW(self.progress_bar, PBM_SETPOS, current as usize, 0);

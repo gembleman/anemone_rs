@@ -149,7 +149,9 @@ impl TranslationEngine {
     pub fn max_input_chars(self) -> usize {
         match self {
             Self::Google | Self::Papago => 5_000,
-            Self::DeepL | Self::Llm | Self::Custom | Self::LocalEngine | Self::ServerEngine => 100_000,
+            Self::DeepL | Self::Llm | Self::Custom | Self::LocalEngine | Self::ServerEngine => {
+                100_000
+            }
         }
     }
 

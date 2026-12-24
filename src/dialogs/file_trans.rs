@@ -63,6 +63,7 @@ pub struct FileTransDialog {
     target_lang_combo: HWND,
     input_files: Vec<PathBuf>,
     output_files: Vec<PathBuf>,
+    output_chosen: bool,
     write_type: WriteType,
     no_trans_linefeed: bool,
     actions: AppActionSender,
@@ -155,6 +156,7 @@ impl FileTransDialog {
             target_lang_combo: HWND::default(),
             input_files: Vec::new(),
             output_files: Vec::new(),
+            output_chosen: false,
             write_type: WriteType::TranslationOnly,
             no_trans_linefeed: false,
             actions,
@@ -183,8 +185,8 @@ impl FileTransDialog {
         )
     }
 
-    pub(crate) fn current_session() -> Option<u64> {
-        DialogHost::<Self>::with_state(|dialog| dialog.session)
+    pub(crate) fn activate() -> bool {
+        DialogHost::<Self>::activate().is_some()
     }
 
     fn initialize_controls(&mut self) -> Result<()> {
@@ -454,6 +456,7 @@ impl FileTransDialog {
         };
 
         self.input_files = picked;
+        self.output_chosen = false;
         self.output_files = match default_output_paths(&self.input_files) {
             Ok(outputs) => outputs,
             Err(error) => {
@@ -496,6 +499,30 @@ impl FileTransDialog {
         }
     }
 
+    fn refresh_default_outputs(&mut self) -> bool {
+        match default_output_paths(&self.input_files) {
+            Ok(outputs) => {
+                self.output_files = outputs;
+                let display = self
+                    .output_files
+                    .iter()
+                    .map(|path| path.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = set_window_text(self.save_edit, &display);
+                true
+            }
+            Err(error) => {
+                crate::dialogs::helpers::show_error_message(
+                    self.hwnd,
+                    "경로 오류",
+                    &error.to_string(),
+                );
+                false
+            }
+        }
+    }
+
     fn browse_output_file(&mut self) {
         if self.input_files.len() != 1 {
             return;
@@ -524,6 +551,7 @@ impl FileTransDialog {
 
         let path_str = path.to_string_lossy().to_string();
         self.output_files[0] = path;
+        self.output_chosen = true;
         let _ = set_window_text(self.save_edit, &path_str);
     }
 
@@ -627,6 +655,9 @@ impl FileTransDialog {
                 return;
             }
         };
+        if !self.output_chosen && !self.refresh_default_outputs() {
+            return;
+        }
         let job_data = FileTranslationRequest {
             input_files: self.input_files.clone(),
             output_files: self.output_files.clone(),

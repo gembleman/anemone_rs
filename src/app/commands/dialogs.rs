@@ -8,18 +8,11 @@ impl App {
         let main_hwnd = self.hwnd;
         let hook = self.services.hook.clone();
         let actions = self.action_sender();
-        let target_label = self.model.runtime.hook_session.as_ref().map(|session| {
-            format!(
-                "{} (PID {}, {})",
-                session.process_name, session.pid, session.arch_label
-            )
-        });
-        let merge_window_ms = self.model.config.hook.merge_window_ms;
+        let merge_window_ms = self.model.config.effective().hook.merge_window_ms;
         Self::open_dialog_generic("hook_find", || {
             crate::dialogs::hook_find::HookFindDialog::show(
                 main_hwnd,
                 hook,
-                target_label,
                 actions,
                 merge_window_ms,
             )
@@ -76,13 +69,21 @@ impl App {
             return;
         }
         let main_hwnd = self.hwnd;
-        let config = self.model.config.clone();
+        let session = match SettingsDialog::current_hwnd() {
+            Some(_) => self.model.config.current_session(),
+            None => None,
+        }
+        .unwrap_or_else(|| self.model.config.begin_session());
+        let session_id = session.id();
         let actions = self.action_sender();
-        if let Err(error) = SettingsDialog::show(main_hwnd, config, Some(actions)) {
+        if let Err(error) = SettingsDialog::show(main_hwnd, session, Some(actions)) {
+            self.model.config.end_session(session_id);
             self.settings_dialog_active = false;
             tracing::error!("Failed to open settings dialog: {error}");
             self.resume_clipboard_capture();
+            return;
         }
+        self.show_update_state();
     }
 
     pub(in crate::app) fn handle_settings_dialog_closed(&mut self) {
@@ -92,18 +93,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_translate_dialog(&mut self) {
-        if let Some(session) = TranslateDialog::current_session() {
-            self.translate_dialog_session = Some(session);
-            if !self.pause_clipboard_capture("번역 창") {
-                return;
-            }
-            let main_hwnd = self.hwnd;
-            let config = self.model.config.clone();
-            let translation = self.services.translation_ui.clone();
-            let actions = self.action_sender();
-            Self::open_dialog_generic("translate", || {
-                TranslateDialog::show(main_hwnd, config, translation, actions, session)
-            });
+        if TranslateDialog::activate() {
             return;
         }
         self.translate_dialog_session = None;
@@ -116,7 +106,7 @@ impl App {
         self.translate_dialog_session = Some(session);
 
         let main_hwnd = self.hwnd;
-        let config = self.model.config.clone();
+        let config = self.model.config.committed().clone();
         let translation = self.services.translation_ui.clone();
         let actions = self.action_sender();
         if let Err(error) = TranslateDialog::show(main_hwnd, config, translation, actions, session)
@@ -143,18 +133,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_file_trans_dialog(&mut self) {
-        if let Some(session) = FileTransDialog::current_session() {
-            self.file_trans_dialog_session = Some(session);
-            if !self.pause_clipboard_capture("파일 번역 창") {
-                return;
-            }
-            let main_hwnd = self.hwnd;
-            let config = self.model.config.clone();
-            let supervisor = self.services.file_translation.clone();
-            let actions = self.action_sender();
-            Self::open_dialog_generic("file_trans", || {
-                FileTransDialog::show(main_hwnd, config, supervisor, actions, session)
-            });
+        if FileTransDialog::activate() {
             return;
         }
         self.file_trans_dialog_session = None;
@@ -166,7 +145,7 @@ impl App {
         self.file_trans_dialog_session = Some(session);
 
         let main_hwnd = self.hwnd;
-        let config = self.model.config.clone();
+        let config = self.model.config.committed().clone();
         let supervisor = self.services.file_translation.clone();
         let actions = self.action_sender();
         if let Err(error) = FileTransDialog::show(main_hwnd, config, supervisor, actions, session) {

@@ -9,7 +9,6 @@ use windows_sys::Win32::{
 
 use super::messages::WM_APP_ACTION;
 use super::{App, state::AppAction, state::DialogKind, state::Effect};
-use crate::dialogs::models::SettingsDraft;
 use crate::window;
 
 const ACTION_BATCH_SIZE: usize = 32;
@@ -32,18 +31,17 @@ impl AppActionSender {
         }
     }
 
-    pub(crate) fn commit_settings(&self, draft: SettingsDraft) {
-        self.send(AppAction::CommitSettings(draft));
+    pub(crate) fn settings_applied(&self) {
+        self.send(AppAction::SettingsApplied);
     }
 
-    pub(crate) fn preview_settings(&self, draft: SettingsDraft) {
+    pub(crate) fn preview_settings(&self, session: u64) {
         let mut queue = self.queue.borrow_mut();
-        let notify = !matches!(queue.back(), Some(AppAction::PreviewSettings(_)));
-        if let Some(AppAction::PreviewSettings(pending)) = queue.back_mut() {
-            *pending = draft;
-        } else {
-            queue.push_back(AppAction::PreviewSettings(draft));
+        if matches!(queue.back(), Some(AppAction::PreviewSettings(last)) if *last == session) {
+            return;
         }
+        let notify = !matches!(queue.back(), Some(AppAction::PreviewSettings(_)));
+        queue.push_back(AppAction::PreviewSettings(session));
         drop(queue);
         if notify && unsafe { PostMessageW(self.hwnd, WM_APP_ACTION, 0, 0) } == 0 {
             tracing::error!("AppAction 알림을 게시하지 못했습니다");
@@ -85,8 +83,8 @@ impl AppActionSender {
         self.send(AppAction::HotkeyCaptureEnded);
     }
 
-    pub(crate) fn settings_dialog_closed(&self) {
-        self.send(AppAction::SettingsDialogClosed);
+    pub(crate) fn settings_dialog_closed(&self, session: u64) {
+        self.send(AppAction::SettingsDialogClosed(session));
     }
 
     pub(crate) fn translate_dialog_closed(&self, session: u64) {
@@ -97,12 +95,8 @@ impl AppActionSender {
         self.send(AppAction::FileTransDialogClosed(session));
     }
 
-    pub(crate) fn request_update_check(&self) {
-        self.send(AppAction::RequestUpdateCheck);
-    }
-
-    pub(crate) fn request_update_apply(&self) {
-        self.send(AppAction::RequestUpdateApply);
+    pub(crate) fn press_update_button(&self) {
+        self.send(AppAction::UpdateButtonPressed);
     }
 }
 
@@ -117,22 +111,13 @@ impl App {
             let Some(action) = action else {
                 break;
             };
-            let action = if let AppAction::PreviewSettings(mut draft) = action {
-                loop {
-                    let next = { self.action_queue.borrow_mut().pop_front() };
-                    match next {
-                        Some(AppAction::PreviewSettings(next_draft)) => draft = next_draft,
-                        Some(other) => {
-                            self.action_queue.borrow_mut().push_front(other);
-                            break;
-                        }
-                        None => break,
-                    }
+            if let AppAction::PreviewSettings(session) = action {
+                let mut queue = self.action_queue.borrow_mut();
+                while matches!(queue.front(), Some(AppAction::PreviewSettings(next)) if *next == session)
+                {
+                    queue.pop_front();
                 }
-                AppAction::PreviewSettings(draft)
-            } else {
-                action
-            };
+            }
             let effects = self.model.update(action);
             self.run_effects(effects);
         }
@@ -153,24 +138,27 @@ impl App {
                 }
                 Effect::SyncWindowState => self.sync_window_state(),
                 Effect::SaveConfig => {
-                    if !self.services.config_save.request(self.model.config.clone()) {
+                    if !self
+                        .services
+                        .config_save
+                        .request(self.model.config.committed().clone())
+                    {
                         tracing::error!("설정 저장 워커가 요청을 받지 못했습니다");
                     }
                 }
                 Effect::SetWindowVisible(visible) => {
-                    window::set_window_visible(self.hwnd, visible);
-                    if let Some(magnetic) = self.magnetic.as_mut() {
-                        magnetic.update_policy(
-                            self.model.config.magnetic_minimize,
-                            self.model.config.window_visible,
-                        );
+                    self.model.runtime.notice_shows_window = visible;
+                    if let Some(magnetic) = self.magnetic.as_mut().filter(|_| visible) {
+                        magnetic.show_until_next_minimize();
                     }
+                    self.apply_window_visibility();
                 }
                 Effect::SetClickThrough(enabled) => {
                     window::set_click_through(self.hwnd, enabled);
                 }
                 Effect::SetClipboardWatch(enabled) => self.apply_clipboard_watch(enabled),
                 Effect::SetMagnetic(enabled) => self.apply_magnetic_request(enabled),
+                Effect::RefreshSettings => self.refresh_settings_dialog(),
                 Effect::ReregisterHotkeys => self.reregister_hotkeys(),
                 Effect::SuspendHotkeys => self.suspend_hotkeys(),
                 Effect::ResumeHotkeys => self.resume_hotkeys(),
@@ -194,8 +182,7 @@ impl App {
                         tracing::error!("WM_CLOSE 게시 실패");
                     }
                 }
-                Effect::RequestUpdateCheck => self.start_manual_update_check(),
-                Effect::RequestUpdateApply => self.start_update_apply(),
+                Effect::CheckOrApplyUpdate => self.check_or_apply_update(),
                 Effect::HookStop => self.stop_hook_session(),
             }
         }

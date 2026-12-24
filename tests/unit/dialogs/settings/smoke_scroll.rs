@@ -37,7 +37,12 @@ fn win32_scrolling_moves_every_child_exactly_once() {
 
     let mut config = Config::default();
     config.translation.engine = "local_engine".into();
-    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(config).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
 
     let probes = [
@@ -112,8 +117,12 @@ fn win32_reset_scroll_offset_restores_child_positions() {
         rect.top
     }
 
-    let hwnd =
-        SettingsDialog::show(unsafe { GetDesktopWindow() }, Config::default(), None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(Config::default()).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
 
     with_settings_instance(|instance| {

@@ -94,6 +94,19 @@ fn makes_distinct_defaults_for_equal_stems() {
 }
 
 #[test]
+fn default_names_skip_files_that_already_exist() {
+    let directory = TestDirectory::new();
+    let input = directory.0.join("a.txt");
+    std::fs::write(directory.0.join("a_번역.txt"), "kept").unwrap();
+    std::fs::write(directory.0.join("a_번역_2.txt"), "kept").unwrap();
+
+    let outputs = default_output_paths(&[input.clone(), input]).unwrap();
+
+    assert_eq!(outputs[0], directory.0.join("a_번역_3.txt"));
+    assert_eq!(outputs[1], directory.0.join("a_번역_4.txt"));
+}
+
+#[test]
 fn dropping_task_requests_cancellation_without_joining() {
     let directory = TestDirectory::new();
     let input = directory.0.join("empty.txt");

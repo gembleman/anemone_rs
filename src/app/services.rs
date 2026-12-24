@@ -1,6 +1,6 @@
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::PostMessageW};
 
@@ -15,11 +15,14 @@ use crate::update::worker::{
     CheckTrigger, UpdateOutcome, UpdateRequest, UpdateRequestError, UpdateWorker,
 };
 
+use super::backlog::BACKLOG_EXPORTS;
 use super::config_save::ConfigSaveWorker;
 use super::messages::{
     WM_APP_HOOK_STATE, WM_TRANSLATION_COMPLETE, WM_UPDATE_PROGRESS, WM_UPDATE_RESULT,
 };
 use super::translation_cache::TranslationCacheStore;
+
+const PENDING_WRITES_SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 
 pub(crate) struct AppServices {
     pub translation_ui: Rc<GuiTranslationHost>,
@@ -56,6 +59,7 @@ impl AppServices {
     }
 
     pub fn shutdown(&self) {
+        let cache_flushed = self.translation_cache.flush();
         self.config_save.shutdown();
         self.translation_ui.shutdown();
         let report = self.file_translation.shutdown(Duration::from_secs(2));
@@ -67,6 +71,17 @@ impl AppServices {
         }
         self.update.shutdown();
         self.hook.shutdown();
+        let deadline = Instant::now() + PENDING_WRITES_SHUTDOWN_LIMIT;
+        let unfinished = BACKLOG_EXPORTS.wait(PENDING_WRITES_SHUTDOWN_LIMIT);
+        if unfinished > 0 {
+            tracing::warn!(unfinished, "backlog export exceeded shutdown grace");
+        }
+        if let Some(cache_flushed) = cache_flushed
+            && let Err(error) =
+                cache_flushed.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            tracing::warn!("translation cache writes did not finish before shutdown: {error}");
+        }
     }
 }
 
@@ -75,28 +90,20 @@ impl AppServices {
         &self,
         current: crate::update::Version,
         trigger: CheckTrigger,
-    ) {
-        if let Err(UpdateRequestError::WorkerUnavailable) = self
-            .update
+    ) -> Result<(), UpdateRequestError> {
+        self.update
             .request(UpdateRequest::Check { current, trigger })
-        {
-            tracing::warn!("업데이트 워커가 종료되어 확인 요청을 보낼 수 없습니다");
-        }
     }
 
     pub(crate) fn request_update_download(
         &self,
         update: crate::update::AvailableUpdate,
         destination: std::path::PathBuf,
-    ) {
-        if let Err(UpdateRequestError::WorkerUnavailable) =
-            self.update.request(UpdateRequest::Download {
-                update,
-                destination,
-            })
-        {
-            tracing::warn!("업데이트 워커가 종료되어 다운로드 요청을 보낼 수 없습니다");
-        }
+    ) -> Result<(), UpdateRequestError> {
+        self.update.request(UpdateRequest::Download {
+            update,
+            destination,
+        })
     }
 
     pub(crate) fn drain_update_results(&self) -> Vec<UpdateOutcome> {

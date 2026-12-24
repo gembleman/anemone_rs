@@ -2,10 +2,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::Config;
-use crate::dialogs::models::SettingsDraft;
-
 use super::backlog::BacklogStore;
+use super::config_state::ConfigState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClientSize {
@@ -154,6 +152,7 @@ pub(super) struct AppState {
     pub original_text: String,
     pub translated_text: String,
     pub overlay_notice: Option<OverlayNotice>,
+    pub notice_shows_window: bool,
     pub pending_translation: Option<PendingTranslation>,
     pub clipboard_debounce: ClipboardDebounce,
     pub hook_session: Option<HookSessionInfo>,
@@ -242,7 +241,7 @@ impl OverlayNotice {
 }
 
 pub(super) struct AppModel {
-    pub config: Config,
+    pub config: ConfigState,
     pub backlog: BacklogStore,
     pub runtime: AppState,
 }
@@ -250,8 +249,8 @@ pub(super) struct AppModel {
 #[derive(Clone)]
 pub(super) enum AppAction {
     Command(AppCommand),
-    PreviewSettings(SettingsDraft),
-    CommitSettings(SettingsDraft),
+    PreviewSettings(u64),
+    SettingsApplied,
     ClearBacklog,
     ClearTranslationCache,
     SetTranslationRoute {
@@ -265,12 +264,11 @@ pub(super) enum AppAction {
     SetHookMergeWindow(u32),
     HotkeyCaptureStarted,
     HotkeyCaptureEnded,
-    SettingsDialogClosed,
+    SettingsDialogClosed(u64),
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
     UpdateCheckSettled(Option<i64>),
-    RequestUpdateCheck,
-    RequestUpdateApply,
+    UpdateButtonPressed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +276,7 @@ pub(super) enum Effect {
     Repaint,
     SyncWindowState,
     SaveConfig,
+    RefreshSettings,
     SetWindowVisible(bool),
     SetClickThrough(bool),
     SetClipboardWatch(bool),
@@ -291,35 +290,8 @@ pub(super) enum Effect {
     TranslateDialogClosed(u64),
     FileTransDialogClosed(u64),
     Close,
-    RequestUpdateCheck,
-    RequestUpdateApply,
+    CheckOrApplyUpdate,
     HookStop,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct WindowPlacement {
-    x: Option<i32>,
-    y: Option<i32>,
-    width: Option<i32>,
-    height: Option<i32>,
-}
-
-impl WindowPlacement {
-    fn capture(config: &Config) -> Self {
-        Self {
-            x: config.window_x,
-            y: config.window_y,
-            width: config.window_width,
-            height: config.window_height,
-        }
-    }
-
-    fn restore(self, config: &mut Config) {
-        config.window_x = self.x;
-        config.window_y = self.y;
-        config.window_width = self.width;
-        config.window_height = self.height;
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,38 +303,29 @@ pub(super) enum DialogKind {
     HookFind,
 }
 
+pub(super) const TRANSLATING_TEXT: &str = "[번역 중...]";
+
 impl AppModel {
+    pub(super) fn discard_pending_translation(&mut self) -> bool {
+        if self.runtime.pending_translation.take().is_none()
+            || self.runtime.translated_text != TRANSLATING_TEXT
+        {
+            return false;
+        }
+        self.runtime.translated_text.clear();
+        true
+    }
+
     pub(super) fn update(&mut self, action: AppAction) -> Vec<Effect> {
         match action {
             AppAction::Command(command) => self.update_command(command),
-            AppAction::PreviewSettings(draft) => {
-                let last_update_check = self.config.last_update_check;
-                let hotkeys = self.config.hotkeys.clone();
-                let hook = self.config.hook.clone();
-                let manual = self.config.translation.manual.clone();
-                let file = self.config.translation.file.clone();
-                let placement = WindowPlacement::capture(&self.config);
-                self.config = draft.into_config();
-                self.config.last_update_check = last_update_check;
-                self.config.hotkeys = hotkeys;
-                self.config.hook = hook;
-                self.config.translation.manual = manual;
-                self.config.translation.file = file;
-                placement.restore(&mut self.config);
+            AppAction::PreviewSettings(session) => {
+                if !self.config.is_current(session) {
+                    return Vec::new();
+                }
                 vec![Effect::SyncWindowState, Effect::Repaint]
             }
-            AppAction::CommitSettings(draft) => {
-                let last_update_check = self.config.last_update_check;
-                let hook = self.config.hook.clone();
-                let manual = self.config.translation.manual.clone();
-                let file = self.config.translation.file.clone();
-                let placement = WindowPlacement::capture(&self.config);
-                self.config = draft.into_config();
-                self.config.last_update_check = last_update_check;
-                self.config.hook = hook;
-                self.config.translation.manual = manual;
-                self.config.translation.file = file;
-                placement.restore(&mut self.config);
+            AppAction::SettingsApplied => {
                 vec![
                     Effect::SyncWindowState,
                     Effect::Repaint,
@@ -372,13 +335,21 @@ impl AppModel {
             }
             AppAction::ClearBacklog => {
                 self.backlog.clear();
-                Vec::new()
+                self.runtime.overlay_view = OverlayView::Live;
+                vec![Effect::Repaint]
             }
             AppAction::ClearTranslationCache => vec![Effect::ClearTranslationCache],
             AppAction::SetTranslationRoute { route, config } => {
-                if !self.config.translation.set_route_config(route, config) {
+                let mut translation = self.config.effective().translation.clone();
+                if !translation.set_route_config(route, config.clone()) {
                     return Vec::new();
                 }
+                self.config.change(
+                    |_| config,
+                    |target, selection| {
+                        target.translation.set_route_config(route, selection);
+                    },
+                );
                 vec![Effect::SaveConfig]
             }
             AppAction::SaveHookProfile {
@@ -388,14 +359,20 @@ impl AppModel {
                 let Some(session) = self.runtime.hook_session.as_ref() else {
                     return Vec::new();
                 };
-                self.config
-                    .hook
-                    .save_profile(crate::config::SavedHookProfile {
-                        process_name: session.process_name.clone(),
-                        exe_sha256: session.exe_sha256.clone(),
-                        hook_name,
-                        hook_code,
-                    });
+                let profile = crate::config::SavedHookProfile {
+                    process_name: session.process_name.clone(),
+                    exe_sha256: session.exe_sha256.clone(),
+                    hook_name,
+                    hook_code,
+                };
+                self.config.change(
+                    |config| {
+                        let mut hook = config.hook.clone();
+                        hook.save_profile(profile);
+                        hook
+                    },
+                    |target, hook| target.hook = hook,
+                );
                 vec![Effect::SaveConfig]
             }
             AppAction::SetHookMergeWindow(window_ms) => {
@@ -403,16 +380,28 @@ impl AppModel {
                     crate::config::MIN_MERGE_WINDOW_MS,
                     crate::config::MAX_MERGE_WINDOW_MS,
                 );
-                if self.config.hook.merge_window_ms == window_ms {
+                if self.config.effective().hook.merge_window_ms == window_ms {
                     return Vec::new();
                 }
-                self.config.hook.merge_window_ms = window_ms;
+                self.config.change(
+                    |_| window_ms,
+                    |target, value| target.hook.merge_window_ms = value,
+                );
                 self.runtime.hook_merger.set_window_ms(u64::from(window_ms));
                 vec![Effect::SaveConfig]
             }
             AppAction::HotkeyCaptureStarted => vec![Effect::SuspendHotkeys],
             AppAction::HotkeyCaptureEnded => vec![Effect::ResumeHotkeys],
-            AppAction::SettingsDialogClosed => vec![Effect::SettingsDialogClosed],
+            AppAction::SettingsDialogClosed(session) => {
+                if !self.config.end_session(session) {
+                    return Vec::new();
+                }
+                vec![
+                    Effect::SettingsDialogClosed,
+                    Effect::SyncWindowState,
+                    Effect::Repaint,
+                ]
+            }
             AppAction::TranslateDialogClosed(session) => {
                 vec![Effect::TranslateDialogClosed(session)]
             }
@@ -423,40 +412,60 @@ impl AppModel {
                 let Some(timestamp) = new_last_check else {
                     return Vec::new();
                 };
-                self.config.last_update_check = timestamp;
+                self.config.change(
+                    |_| timestamp,
+                    |target, value| target.last_update_check = value,
+                );
                 vec![Effect::SaveConfig]
             }
-            AppAction::RequestUpdateCheck => vec![Effect::RequestUpdateCheck],
-            AppAction::RequestUpdateApply => vec![Effect::RequestUpdateApply],
+            AppAction::UpdateButtonPressed => vec![Effect::CheckOrApplyUpdate],
         }
     }
 
     fn update_command(&mut self, command: AppCommand) -> Vec<Effect> {
         match command {
             AppCommand::WindowShow => {
-                self.config.toggle_window_visible();
-                vec![Effect::SetWindowVisible(self.config.window_visible)]
+                let visible = self.config.change(
+                    |config| !config.window_visible,
+                    |target, value| target.window_visible = value,
+                );
+                vec![Effect::SetWindowVisible(visible)]
             }
             AppCommand::ClickThrough => {
-                self.config.toggle_click_through();
-                vec![Effect::SetClickThrough(self.config.click_through)]
+                let enabled = self.config.change(
+                    |config| !config.click_through,
+                    |target, value| target.click_through = value,
+                );
+                vec![Effect::SetClickThrough(enabled), Effect::RefreshSettings]
             }
             AppCommand::ClipboardWatch if self.runtime.hook_session.is_some() => Vec::new(),
             AppCommand::ClipboardWatch => {
-                self.config.clipboard_watch = !self.config.clipboard_watch;
-                vec![Effect::SetClipboardWatch(self.config.clipboard_watch)]
+                let enabled = self.config.change(
+                    |config| !config.clipboard_watch,
+                    |target, value| target.clipboard_watch = value,
+                );
+                vec![Effect::SetClipboardWatch(enabled)]
             }
             AppCommand::BackgroundToggle => {
-                self.config.toggle_background_visible();
-                vec![Effect::Repaint]
+                self.config.change(
+                    |config| !config.background_visible,
+                    |target, value| target.background_visible = value,
+                );
+                vec![Effect::Repaint, Effect::RefreshSettings]
             }
             AppCommand::BorderToggle => {
-                self.config.toggle_border_visible();
-                vec![Effect::Repaint]
+                self.config.change(
+                    |config| !config.border_visible,
+                    |target, value| target.border_visible = value,
+                );
+                vec![Effect::Repaint, Effect::RefreshSettings]
             }
             AppCommand::MagneticMode => {
-                self.config.magnetic_mode = !self.config.magnetic_mode;
-                vec![Effect::SetMagnetic(self.config.magnetic_mode)]
+                let enabled = self.config.change(
+                    |config| !config.magnetic_mode,
+                    |target, value| target.magnetic_mode = value,
+                );
+                vec![Effect::SetMagnetic(enabled)]
             }
             AppCommand::Settings => vec![Effect::OpenDialog(DialogKind::Settings)],
             AppCommand::Translate => vec![Effect::OpenDialog(DialogKind::Translate)],
@@ -465,14 +474,12 @@ impl AppModel {
             AppCommand::HookFind => vec![Effect::OpenDialog(DialogKind::HookFind)],
             AppCommand::HookStop => vec![Effect::HookStop],
             AppCommand::TextSizeUp => {
-                let new_size = (self.config.translation_style.size + 1).min(100);
-                self.set_all_text_sizes(new_size);
-                vec![Effect::Repaint]
+                self.change_all_text_sizes(|size| (size + 1).min(100));
+                vec![Effect::Repaint, Effect::RefreshSettings]
             }
             AppCommand::TextSizeDown => {
-                let new_size = (self.config.translation_style.size - 1).max(6);
-                self.set_all_text_sizes(new_size);
-                vec![Effect::Repaint]
+                self.change_all_text_sizes(|size| (size - 1).max(6));
+                vec![Effect::Repaint, Effect::RefreshSettings]
             }
             AppCommand::HistoryPrev => {
                 let view = self
@@ -520,10 +527,15 @@ impl AppModel {
         }
     }
 
-    fn set_all_text_sizes(&mut self, size: i32) {
-        self.config.translation_style.size = size;
-        self.config.name_style.size = size;
-        self.config.original_style.size = size;
+    fn change_all_text_sizes(&mut self, next: impl FnOnce(i32) -> i32) {
+        self.config.change(
+            |config| next(config.translation_style.size),
+            |target, size| {
+                target.translation_style.size = size;
+                target.name_style.size = size;
+                target.original_style.size = size;
+            },
+        );
     }
 }
 

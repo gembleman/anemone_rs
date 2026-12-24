@@ -37,7 +37,12 @@ fn win32_local_engine_warning_label_follows_tab_visibility() {
     let mut config = Config::default();
     config.translation.local_engine_path = "C:\\없는경로\\local_engine".into();
 
-    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(config).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
 
     let warning = control(hwnd, ctrl_id::LOCAL_ENGINE_WARNING_LABEL);
@@ -89,8 +94,12 @@ fn win32_display_tab_keeps_cache_controls_visible() {
         hwnd
     }
 
-    let hwnd =
-        SettingsDialog::show(unsafe { GetDesktopWindow() }, Config::default(), None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(Config::default()).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
     with_settings_instance(|instance| {
         instance.switch_tab(TAB_DISPLAY);
@@ -154,7 +163,12 @@ fn win32_owner_draw_color_survives_tab_switch() {
         background_color: 0xff_12_34_56,
         ..Config::default()
     };
-    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(config).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
 
     with_settings_instance(|instance| {
@@ -207,7 +221,12 @@ fn win32_hotkeys_tab_layout_smoke() {
 
     let mut config = Config::default();
     config.hotkeys.toggle_window = "F8".parse().unwrap();
-    let hwnd = SettingsDialog::show(unsafe { GetDesktopWindow() }, config, None).unwrap();
+    let hwnd = SettingsDialog::show(
+        unsafe { GetDesktopWindow() },
+        crate::app::config_state::ConfigState::new(config).begin_session(),
+        None,
+    )
+    .unwrap();
     let _dialog = DialogGuard(hwnd);
     with_settings_instance(|instance| {
         instance.switch_tab(TAB_HOTKEYS);

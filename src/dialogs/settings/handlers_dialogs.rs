@@ -2,7 +2,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::InvalidateRect, UI::Controls::*, UI::WindowsAndMessaging::*,
 };
 
-use super::model::{SettingsChange, SettingsEditor};
+use super::handlers_input::sync_numeric_controls;
+use super::model::{NumericSetting, SettingsChange, SettingsEditor};
 use super::secret_format::format_deepl_key;
 use super::{SettingsDialog, ctrl_id};
 use crate::config::{ColorType, TextType};
@@ -11,6 +12,13 @@ use crate::dialogs::font::{FontDialog, FontDialogConfig, FontStyle};
 use crate::translation::settings::TranslationSettingChange;
 use crate::win32::to_wide;
 type Result<T> = windows_core::Result<T>;
+
+fn font_size_change(shown: i32, chosen: i32) -> Option<SettingsChange> {
+    (shown != chosen).then_some(SettingsChange::Numeric {
+        setting: NumericSetting::TextSize(ColorType::Primary),
+        value: chosen,
+    })
+}
 
 impl SettingsDialog {
     pub(super) fn toggle_secret_visibility(&self, checkbox_id: u16, secret_edit_id: u16) {
@@ -105,13 +113,8 @@ impl SettingsDialog {
     }
 
     pub(super) fn handle_update_button(&mut self) {
-        let Some(actions) = &self.actions else {
-            return;
-        };
-        if self.update_available.get() {
-            actions.request_update_apply();
-        } else {
-            actions.request_update_check();
+        if let Some(actions) = &self.actions {
+            actions.press_update_button();
         }
     }
 
@@ -168,6 +171,7 @@ impl SettingsDialog {
     {
         let draft = self.draft.clone();
         let actions = self.actions.clone();
+        let session = self.session.id();
         let settings_hwnd = self.hwnd;
         let preview_change = make_change;
         let had_unapplied_changes = self.has_unapplied_changes.get();
@@ -182,7 +186,7 @@ impl SettingsDialog {
                     if result.preview_refresh_required
                         && let Some(actions) = &actions
                     {
-                        actions.preview_settings(draft.borrow().clone());
+                        actions.preview_settings(session);
                     }
                     SettingsDialog::invalidate_color_button_for(settings_hwnd, ctrl_id);
                 })),
@@ -218,6 +222,11 @@ impl SettingsDialog {
                 face_name: result.face_name,
                 style_bits: result.style.to_bits(),
             });
+            if let Some(change) = font_size_change(size, result.point_size) {
+                self.apply_settings_change(change);
+                let config = self.draft.borrow().clone();
+                sync_numeric_controls(self.hwnd, &config);
+            }
         }
     }
 
@@ -239,3 +248,7 @@ impl SettingsDialog {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/dialogs/settings/handlers_dialogs.rs"]
+mod tests;

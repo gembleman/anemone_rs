@@ -29,11 +29,6 @@ pub(super) enum StreamLabel {
 
 #[derive(Debug, Default)]
 pub(super) struct SavedView {
-    pub(super) streams: Vec<StreamView>,
-    pub(super) stream_indices: HashMap<HookSource, usize>,
-    pub(super) candidates: Vec<FoundHook>,
-    pub(super) installed_candidate: Option<u64>,
-    pub(super) installed_manual: Option<u64>,
     pub(super) manual_code: String,
     pub(super) search_text: String,
     pub(super) candidate_selection: Option<usize>,

@@ -115,10 +115,7 @@ pub(super) const ENGINE_CONTROL_IDS: &[(EngineGroup, &[u16])] = &[
     ),
     (EngineGroup::Custom, ctrl_id::CUSTOM_STATIC_IDS),
     (EngineGroup::Custom, &[ctrl_id::CUSTOM_API_SELECT]),
-    (
-        EngineGroup::ServerEngine,
-        ctrl_id::SERVER_ENGINE_STATIC_IDS,
-    ),
+    (EngineGroup::ServerEngine, ctrl_id::SERVER_ENGINE_STATIC_IDS),
     (
         EngineGroup::ServerEngine,
         &[
