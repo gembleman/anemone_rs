@@ -72,8 +72,7 @@ pub(super) async fn download_with_asset_name(
 
 pub(crate) struct PackageSource<'a> {
     pub(crate) url: &'a str,
-    pub(crate) checksum_url: &'a str,
-    pub(crate) name: &'a str,
+    pub(crate) sha256: &'a str,
     pub(crate) max_bytes: u64,
 }
 
@@ -82,7 +81,7 @@ pub(crate) async fn download_package(
     destination: PathBuf,
     mut on_progress: impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
-    let expected = request_digest(parse_url(source.checksum_url)?, source.name).await?;
+    let expected = Digest::from_hex(source.sha256).map_err(UpdateError::Hash)?;
     let opened = send_checked(
         &build_package_client()?,
         parse_url(source.url)?,
@@ -213,11 +212,7 @@ async fn stream_to_file(
 async fn fetch_expected_digest(url: &str, asset_name: &str) -> Result<Digest, UpdateError> {
     let parsed = parse_url(url)?;
     ensure_trusted_url(&parsed)?;
-    request_digest(parsed, asset_name).await
-}
-
-async fn request_digest(url: reqwest::Url, asset_name: &str) -> Result<Digest, UpdateError> {
-    let (response, _total) = fetch_checked(url, CHECK_TIMEOUT, MAX_CHECKSUM_BODY as u64).await?;
+    let (response, _total) = fetch_checked(parsed, CHECK_TIMEOUT, MAX_CHECKSUM_BODY as u64).await?;
 
     let body = response
         .text()

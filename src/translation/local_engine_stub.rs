@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::{BatchError, BatchTranslator, LocalEngineConfig};
+use crate::update::download::PackageSource;
 
 pub(crate) const AVAILABLE: bool = false;
 pub(crate) const DISPLAY_NAME: &str = "로컬 엔진";
@@ -44,6 +45,10 @@ pub(crate) fn current_engine_name(_name: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn rename_former_keys(_table: &mut toml::Table) {}
+
+pub(crate) fn package() -> Option<PackageSource<'static>> {
+    None
+}
 
 pub(crate) fn folder_has_engine(_folder: &Path) -> bool {
     false

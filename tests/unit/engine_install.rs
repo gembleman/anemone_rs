@@ -47,11 +47,12 @@ fn unpack_bytes(
 
 struct Server {
     address: String,
+    sha256: String,
     stop: Arc<AtomicBool>,
 }
 
 impl Server {
-    fn start(package: Vec<u8>, checksum: String, missing: bool, stall: bool) -> Self {
+    fn start(package: Vec<u8>, sha256: String, missing: bool, stall: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let stop = Arc::new(AtomicBool::new(false));
@@ -63,20 +64,15 @@ impl Server {
                     return;
                 }
                 let mut request = [0u8; 4096];
-                let size = stream.read(&mut request).unwrap_or(0);
-                let is_checksum = String::from_utf8_lossy(&request[..size]).contains(".sha256 ");
-                let body = if is_checksum {
-                    checksum.as_bytes()
-                } else {
-                    package.as_slice()
-                };
+                let _ = stream.read(&mut request);
+                let body = package.as_slice();
                 let status = if missing { "404 Not Found" } else { "200 OK" };
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
-                if stall && !is_checksum {
+                if stall {
                     let _ = stream.write_all(&body[..body.len() / 2]);
                     while !stopped.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(20));
@@ -86,12 +82,16 @@ impl Server {
                 let _ = stream.write_all(body);
             }
         });
-        Self { address, stop }
+        Self {
+            address,
+            sha256,
+            stop,
+        }
     }
 
     fn serving(package: Vec<u8>) -> Self {
-        let checksum = format!("{}  {ZIP_NAME}\n", sha256::digest(&package));
-        Self::start(package, checksum, false, false)
+        let sha256 = sha256::digest(&package).to_string();
+        Self::start(package, sha256, false, false)
     }
 
     fn install_into(
@@ -100,12 +100,10 @@ impl Server {
         cancelled: &AtomicBool,
         report: &dyn Fn(Progress),
     ) -> Result<(), InstallError> {
-        let url = format!("{}/{ZIP_NAME}", self.address);
         install(
             &PackageSource {
-                url: &url,
-                checksum_url: &format!("{url}.sha256"),
-                name: ZIP_NAME,
+                url: &self.address,
+                sha256: &self.sha256,
                 max_bytes: 512 * 1024 * 1024,
             },
             &InstallPaths::for_target(target),
@@ -191,10 +189,15 @@ fn a_missing_release_and_a_bad_checksum_leave_nothing_behind() {
     let target = directory.join("engine");
     let run = |server: Server| server.install_into(&target, &AtomicBool::new(false), &|_| {});
 
-    let missing = run(Server::start(Vec::new(), String::new(), true, false));
+    let missing = run(Server::start(
+        Vec::new(),
+        sha256::digest(b"").to_string(),
+        true,
+        false,
+    ));
     assert!(matches!(missing, Err(InstallError::NotPublished)));
 
-    let wrong = format!("{}  {ZIP_NAME}\n", sha256::digest(b"other"));
+    let wrong = sha256::digest(b"other").to_string();
     let damaged = run(Server::start(zip_of(&[("a", b"x")]), wrong, false, false));
     assert!(matches!(damaged, Err(InstallError::Download(_))));
 
@@ -207,8 +210,8 @@ fn a_missing_release_and_a_bad_checksum_leave_nothing_behind() {
 fn cancel_ends_a_stalled_download() {
     let directory = fresh_dir("cancel");
     let package = zip_of(&[("a", b"x")]);
-    let checksum = format!("{}  {ZIP_NAME}\n", sha256::digest(&package));
-    let server = Server::start(package, checksum, false, true);
+    let sha256 = sha256::digest(&package).to_string();
+    let server = Server::start(package, sha256, false, true);
     let cancelled = AtomicBool::new(false);
     let started = Instant::now();
     let result = server.install_into(&directory.join("engine"), &cancelled, &|progress| {

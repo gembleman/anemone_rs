@@ -17,11 +17,7 @@ use crate::translation::local_engine;
 use crate::update::UpdateError;
 use crate::update::download::{DownloadProgress, PackageSource, download_package};
 
-const PACKAGE_URL: &str =
-    "https://github.com/gembleman/anemone_rs/releases/download/local-engine-1/local_engine.zip";
-const CHECKSUM_URL: &str = "https://github.com/gembleman/anemone_rs/releases/download/local-engine-1/local_engine.zip.sha256";
-const PACKAGE_NAME: &str = "local_engine.zip";
-const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
+const PACKAGE_FILE: &str = "package.zip";
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 const COPY_BUFFER_BYTES: usize = 256 * 1024;
 const RENAME_LIMIT: Duration = Duration::from_secs(10);
@@ -32,7 +28,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(100);
 enum InstallError {
     #[error("내려받기를 취소했습니다.")]
     Cancelled,
-    #[error("아직 배포된 로컬 엔진이 없습니다.")]
+    #[error("로컬 엔진 배포 파일을 찾을 수 없습니다.")]
     NotPublished,
     #[error("내려받기 서버에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요. ({0})")]
     Network(String),
@@ -136,11 +132,9 @@ pub(crate) fn start(replace_existing: bool) {
     let spawned = std::thread::Builder::new()
         .name("anemone-engine-install".into())
         .spawn(move || {
-            let source = PackageSource {
-                url: PACKAGE_URL,
-                checksum_url: CHECKSUM_URL,
-                name: PACKAGE_NAME,
-                max_bytes: MAX_PACKAGE_BYTES,
+            let Some(source) = local_engine::package() else {
+                finish(Err(InstallError::NotPublished));
+                return;
             };
             finish(install(
                 &source,
@@ -305,7 +299,7 @@ fn fetch_and_replace(
     cancelled: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<(), InstallError> {
-    let archive = paths.workspace.join(PACKAGE_NAME);
+    let archive = paths.workspace.join(PACKAGE_FILE);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
