@@ -15,15 +15,17 @@ function Build-HookTargets {
     $cargoProfileArgs = @()
     if ($Profile -eq "release") {
         $cargoProfileArgs += "--release"
-        if ($env:ANEMONE_GITHUB_RELEASE -ne "1") {
-            $cargoProfileArgs += @("--config", "profile.release.lto=false", "--config", "profile.release.codegen-units=16")
-        }
+    }
+
+    $lunahookLtoArgs = @()
+    if ($Profile -eq "release" -and $env:ANEMONE_GITHUB_RELEASE -eq "1") {
+        $lunahookLtoArgs = @("--config", "profile.release.lto='thin'", "--config", "profile.release.codegen-units=1")
     }
 
     Write-Host "=== [$Triple] lunahook_rs (cdylib) 빌드 ==="
     Push-Location $lunahookDir
     try {
-        cargo build --target $Triple @cargoProfileArgs
+        cargo build --target $Triple @cargoProfileArgs @lunahookLtoArgs
         if ($LASTEXITCODE -ne 0) { throw "lunahook_rs 빌드 실패 ($Triple)" }
     } finally {
         Pop-Location
