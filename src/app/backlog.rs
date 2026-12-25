@@ -67,7 +67,7 @@ impl BacklogStore {
         Self::default()
     }
 
-    pub(crate) fn try_snapshot(&self) -> Result<Self, std::collections::TryReserveError> {
+    pub fn try_snapshot(&self) -> Result<Self, std::collections::TryReserveError> {
         let mut entries = VecDeque::new();
         entries.try_reserve(self.entries.len())?;
         entries.extend(self.entries.iter().cloned());
@@ -77,7 +77,7 @@ impl BacklogStore {
         })
     }
 
-    pub(crate) fn push(&mut self, entry: LogEntry) -> bool {
+    pub fn push(&mut self, entry: LogEntry) -> bool {
         self.text_bytes = self.text_bytes.saturating_add(entry_text_bytes(&entry));
         self.entries.push_back(Arc::new(entry));
 
@@ -156,6 +156,10 @@ impl BacklogStore {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn entry_from_back(&self, back_index: usize) -> Option<&LogEntry> {
         let index = self.entries.len().checked_sub(back_index + 1)?;
         self.entries.get(index).map(Arc::as_ref)
@@ -184,7 +188,7 @@ impl BacklogStore {
         Ok(())
     }
 
-    pub(crate) fn write_export(&self, writer: impl Write) -> std::io::Result<()> {
+    pub fn write_export(&self, writer: impl Write) -> std::io::Result<()> {
         let output_bytes = 3 + self
             .entries
             .iter()

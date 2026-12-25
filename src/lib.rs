@@ -8,6 +8,10 @@ pub mod bench_mem;
 pub use app::translation_cache::TranslationCacheStore as BenchmarkTranslationCacheStore;
 #[cfg(feature = "benchmark")]
 pub use translation::BenchmarkCacheKey;
+#[cfg(feature = "benchmark")]
+pub mod benchmark_backlog {
+    pub use crate::app::backlog::{BacklogFilter, BacklogStore, LogEntry, MAX_BACKLOG_ENTRIES};
+}
 mod cli;
 mod clipboard;
 mod config;

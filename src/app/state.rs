@@ -500,7 +500,7 @@ impl AppModel {
     }
 
     fn live_shows_newest_entry(&self) -> bool {
-        self.runtime.pending_translation.is_none() && self.backlog.len() > 0
+        self.runtime.pending_translation.is_none() && !self.backlog.is_empty()
     }
 
     fn set_overlay_view(&mut self, view: OverlayView) -> Vec<Effect> {

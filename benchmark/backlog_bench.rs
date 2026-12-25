@@ -1,7 +1,4 @@
-#[path = "../src/app/backlog.rs"]
-mod backlog;
-
-use backlog::{BacklogFilter, BacklogStore, LogEntry, MAX_BACKLOG_ENTRIES};
+use anemone_rs::benchmark_backlog::{BacklogFilter, BacklogStore, LogEntry, MAX_BACKLOG_ENTRIES};
 use std::hint::black_box;
 use std::io::Write;
 use std::time::Instant;
