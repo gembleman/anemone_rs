@@ -112,8 +112,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 winresource = "0.1"
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = false
 strip = "symbols"
 panic = "abort"
 
