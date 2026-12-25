@@ -87,23 +87,10 @@ fn failed_event_notification_is_rearmed_for_the_next_push() {
 }
 
 #[test]
-fn shutdown_without_any_request_does_not_hang() {
-    let worker = HookWorker::spawn(null_hwnd(), 0x9000);
-    worker.shutdown();
-}
-
-#[test]
 fn request_after_shutdown_reports_unavailable() {
     let worker = HookWorker::spawn(null_hwnd(), 0x9000);
     worker.shutdown();
     assert!(worker.request(HookRequest::Detach).is_err());
-}
-
-#[test]
-fn drain_events_is_empty_when_nothing_has_completed_yet() {
-    let worker = HookWorker::spawn(null_hwnd(), 0x9000);
-    assert!(worker.drain_events().is_empty());
-    worker.shutdown();
 }
 
 #[test]

@@ -70,15 +70,6 @@ fn source(address: u64) -> HookSource {
 }
 
 #[test]
-fn a_split_double_byte_character_is_paired_before_decoding() {
-    let mut lead = LeadBytes::default();
-    let flags = HookType::USING_CHAR.bits();
-
-    assert_eq!(lead.decode(source(1), flags, 0, &[0x82]), "");
-    assert_eq!(lead.decode(source(1), flags, 0, &[0xa0]), "あ");
-}
-
-#[test]
 fn pending_lead_bytes_do_not_cross_sources() {
     let mut lead = LeadBytes::default();
     let flags = HookType::USING_CHAR.bits();

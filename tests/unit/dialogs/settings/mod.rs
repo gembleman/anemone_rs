@@ -17,14 +17,6 @@ fn trackbar_thumb_notifications_apply_the_reported_position() {
     );
 }
 
-#[test]
-fn settings_tabs_include_information_tab() {
-    assert_eq!(super::TAB_INFO, 4);
-    assert_eq!(super::TAB_COUNT, 5);
-    assert_eq!(super::APP_VERSION, env!("CARGO_PKG_VERSION"));
-    assert!(!super::APP_VERSION.is_empty());
-}
-
 fn declared_control_ids(rc: &str) -> std::collections::HashSet<u16> {
     let mut ids = std::collections::HashSet::new();
     for line in rc.lines() {

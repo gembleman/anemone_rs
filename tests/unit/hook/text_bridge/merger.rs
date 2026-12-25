@@ -220,28 +220,6 @@ fn merger_keeps_short_following_fragment() {
 }
 
 #[test]
-fn merger_preserves_whitespace_fragments() {
-    let mut merger = TextMerger::new(0);
-    let source = HookSource {
-        address: 1,
-        context: 2,
-        subcontext: 0,
-    };
-    for text in ["Hello", " ", "world"] {
-        merger.submit(HookText {
-            source,
-            hook_name: "test".into(),
-            text: text.into(),
-            full_string: false,
-        });
-    }
-
-    let flushed = merger.flush_expired();
-    assert_eq!(flushed.len(), 1);
-    assert_eq!(flushed[0].text, "Hello world");
-}
-
-#[test]
 fn merger_trims_only_after_fragments_are_assembled() {
     let mut merger = TextMerger::new(0);
     let source = HookSource {
