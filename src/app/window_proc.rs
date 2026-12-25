@@ -315,10 +315,10 @@ impl App {
                 WM_NCHITTEST => {
                     let x = (lparam & 0xFFFF) as i16 as i32;
                     let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-                    if let Ok(app_ref) = app.try_borrow() {
-                        if app_ref.model.config.effective().click_through {
-                            return HTTRANSPARENT as isize;
-                        }
+                    if let Ok(app_ref) = app.try_borrow()
+                        && app_ref.model.config.effective().click_through
+                    {
+                        return HTTRANSPARENT as isize;
                     }
                     let dpi = crate::dpi::dpi_for_window(hwnd);
                     let resize_border = crate::dpi::scale(RESIZE_BORDER_WIDTH, dpi).max(1);
