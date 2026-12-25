@@ -51,3 +51,5 @@ foreach ($name in $binaries) {
 }
 
 & (Join-Path $PSScriptRoot 'verify-release.ps1')
+
+& (Join-Path $PSScriptRoot 'package-github-release.ps1')

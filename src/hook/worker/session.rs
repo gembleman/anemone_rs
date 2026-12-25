@@ -7,7 +7,7 @@ use lunahook_rs::protocol::{MESSAGE_SIZE, TEXT_BUFFER_SIZE};
 
 use super::super::pipe_client::{Notification, PipeError, PipeServer, TextNotification};
 use super::super::text_bridge::{HookSource, HookText, LeadBytes};
-use super::super::{Arch, dll_path, inject, inject32_helper_path};
+use super::super::{Arch, HookFiles, dll_path, inject, inject32_helper_path};
 use super::{EventSlot, HookEvent, SessionShared, push_event};
 use crate::logging::LUNAHOOK_TARGET;
 
@@ -81,7 +81,9 @@ pub(super) fn run_session(
     message: u32,
 ) {
     tracing::info!(target: LUNAHOOK_TARGET, "attach 시작: pid={pid} process={process_name}");
-    let (arch, server) = match attach_and_handshake(pid, shared) {
+    let (arch, server) = match attach_and_handshake(pid, shared, &|| {
+        push_event(events, hwnd_raw, message, HookEvent::UpdatingFiles);
+    }) {
         Ok(value) => value,
         Err(error) => {
             tracing::info!(target: LUNAHOOK_TARGET, "attach 실패: pid={pid} {}", error.message);
@@ -144,9 +146,15 @@ pub(super) fn run_session(
 fn attach_and_handshake(
     pid: u32,
     shared: &Arc<SessionShared>,
+    on_file_update: &dyn Fn(),
 ) -> Result<(Arch, Arc<PipeServer>), SetupError> {
+    let process =
+        inject::hold_process(pid).map_err(|error| SetupError::always(error.to_string()))?;
     let arch = unsafe { inject::detect_arch(pid) }
         .map_err(|error| SetupError::always(error.to_string()))?;
+    let hook_files = HookFiles::beside_app()
+        .ensure(&shared.stop, on_file_update)
+        .map_err(|error| SetupError::unless_stopped(error.to_string()))?;
     let dll = dll_path(arch);
     if !dll.is_file() {
         return Err(SetupError::always(format!(
@@ -156,6 +164,8 @@ fn attach_and_handshake(
     }
 
     let guard = inject_target(pid, arch, &dll).map_err(SetupError::always)?;
+    drop(hook_files);
+    drop(process);
 
     let server = match PipeServer::create(pid) {
         Ok(server) => Arc::new(server),

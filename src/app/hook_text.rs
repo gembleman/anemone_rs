@@ -22,6 +22,7 @@ impl App {
                     self.handle_hook_attached(pid, arch, process_name, exe_sha256);
                     crate::dialogs::hook_find::notify_attached(target_label);
                 }
+                HookEvent::UpdatingFiles => crate::dialogs::hook_find::notify_updating_files(),
                 HookEvent::AttachFailed { pid, error } => {
                     tracing::error!(pid, "후킹 연결 실패: {error}");
                     self.handle_hook_detached(true);

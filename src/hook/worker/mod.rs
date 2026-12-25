@@ -39,6 +39,7 @@ pub enum HookEvent {
         process_name: String,
         exe_sha256: Option<String>,
     },
+    UpdatingFiles,
     AttachFailed {
         pid: u32,
         error: String,

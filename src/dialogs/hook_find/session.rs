@@ -16,6 +16,7 @@ pub(super) enum Connection {
     #[default]
     Disconnected,
     Connecting,
+    UpdatingFiles,
     Connected(String),
     Detaching,
 }

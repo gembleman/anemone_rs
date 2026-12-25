@@ -62,6 +62,7 @@ mod ctrl_id {
 
 const DISCONNECTED_TEXT: &str = "연결 안 됨";
 const CONNECTING_TEXT: &str = "후킹 중....";
+const UPDATING_FILES_TEXT: &str = "이 버전에 맞는 후킹 파일을 받는 중....";
 const DETACHING_TEXT: &str = "후킹 중지 중....";
 const WM_HOOK_VIEW_REFRESH: u32 = WM_APP + 0x39;
 
@@ -350,6 +351,15 @@ impl HookFindDialog {
 pub(crate) fn notify_attached(target_label: String) {
     with_session(|session| session.connection = Connection::Connected(target_label));
     redraw(HookFindDialog::render);
+}
+
+pub(crate) fn notify_updating_files() {
+    with_session(|session| {
+        if session.connection == Connection::Connecting {
+            session.connection = Connection::UpdatingFiles;
+        }
+    });
+    redraw(HookFindDialog::sync_connection_ui);
 }
 
 pub(crate) fn notify_detaching() {

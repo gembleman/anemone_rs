@@ -89,4 +89,13 @@ foreach ($triple in $targets) {
     Build-HookTargets -Triple $triple
 }
 
+$hookRoot = Join-Path $repoRoot "target\x86_64-pc-windows-msvc\$Profile\hook"
+if ($TripleFilter -eq "") {
+    $checksums = foreach ($name in "x64/lunahook_rs64.dll", "x86/lunahook_rs32.dll", "x86/anemone_inject32.exe") {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $hookRoot $name)).Hash.ToLowerInvariant()
+        "$hash  $name"
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $hookRoot "SHA256SUMS"), [string[]]$checksums)
+}
+
 Write-Host "`n후킹 바이너리 빌드 완료."

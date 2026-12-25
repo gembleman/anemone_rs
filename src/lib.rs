@@ -35,6 +35,9 @@ mod hotkey;
 mod logging;
 mod magnetic;
 mod menu;
+#[cfg(test)]
+#[path = "../tests/unit/package_server.rs"]
+mod package_server;
 mod runtime;
 mod sync_util;
 #[cfg(test)]
@@ -100,6 +103,7 @@ pub fn run() {
 
     update::apply::cleanup_backup();
     engine_install::recover_interrupted_install();
+    hook::HookFiles::beside_app().refresh_in_background();
 
     init_com_sta();
 

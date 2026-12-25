@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::UpdateError;
-use super::{backup_path, can_write_dir, cleanup_backup, is_transient, replace_running_executable};
+use super::{backup_path, can_write_dir, cleanup_backup, is_transient, replace_file_in_use};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -47,7 +47,7 @@ fn replacing_moves_the_old_file_aside_and_installs_the_new_one() {
     let current = dir.file("anemone_rs.exe", "구버전");
     let staged = dir.file("anemone_rs.exe.new", "신버전");
 
-    replace_running_executable(&current, &staged).expect("교체에 성공해야 한다");
+    replace_file_in_use(&current, &staged).expect("교체에 성공해야 한다");
 
     assert_eq!(read(&current), "신버전");
     assert_eq!(
@@ -65,7 +65,7 @@ fn a_leftover_backup_from_a_previous_update_is_overwritten() {
     let staged = dir.file("anemone_rs.exe.new", "신버전");
     dir.file("anemone_rs.exe.old", "아주 오래된 버전");
 
-    replace_running_executable(&current, &staged).expect("교체에 성공해야 한다");
+    replace_file_in_use(&current, &staged).expect("교체에 성공해야 한다");
 
     assert_eq!(read(&current), "신버전");
     assert_eq!(read(&backup_path(&current)), "구버전");
@@ -77,8 +77,8 @@ fn a_missing_staged_file_rolls_back_to_the_previous_executable() {
     let current = dir.file("anemone_rs.exe", "구버전");
     let staged = dir.0.join("사라진-파일.exe");
 
-    let error = replace_running_executable(&current, &staged)
-        .expect_err("staged 파일이 없으면 실패해야 한다");
+    let error =
+        replace_file_in_use(&current, &staged).expect_err("staged 파일이 없으면 실패해야 한다");
 
     assert!(
         !matches!(error, UpdateError::RollbackFailed { .. }),
@@ -101,8 +101,8 @@ fn replacing_in_an_unwritable_directory_fails_before_touching_any_file() {
     let missing_parent = dir.0.join("존재하지-않는-폴더").join("anemone_rs.exe");
     let staged = dir.file("anemone_rs.exe.new", "신버전");
 
-    let error = replace_running_executable(&missing_parent, &staged)
-        .expect_err("쓸 수 없는 폴더는 실패해야 한다");
+    let error =
+        replace_file_in_use(&missing_parent, &staged).expect_err("쓸 수 없는 폴더는 실패해야 한다");
 
     assert!(matches!(error, UpdateError::NotWritable(_)));
     assert!(
@@ -117,8 +117,8 @@ fn a_missing_current_executable_fails_at_the_first_step_without_a_rollback() {
     let current = dir.0.join("이미-사라진.exe");
     let staged = dir.file("anemone_rs.exe.new", "신버전");
 
-    let error = replace_running_executable(&current, &staged)
-        .expect_err("현재 실행 파일이 없으면 실패해야 한다");
+    let error =
+        replace_file_in_use(&current, &staged).expect_err("현재 실행 파일이 없으면 실패해야 한다");
 
     assert!(
         matches!(error, UpdateError::Io(_)),

@@ -29,7 +29,7 @@ const ALLOWED_HOSTS: &[&str] = &[
 
 const MAX_API_BODY: usize = 512 * 1024;
 const MAX_CHECKSUM_BODY: usize = 4 * 1024;
-const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);

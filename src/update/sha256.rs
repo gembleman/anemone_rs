@@ -73,6 +73,21 @@ pub fn digest(data: &[u8]) -> Digest {
     hasher.finish()
 }
 
+pub fn digest_file(path: &std::path::Path) -> std::io::Result<Digest> {
+    digest_reader(&mut std::fs::File::open(path)?)
+}
+
+pub fn digest_reader(source: &mut impl std::io::Read) -> std::io::Result<Digest> {
+    let mut hasher = Hasher::new();
+    let mut chunk = vec![0u8; 256 * 1024];
+    loop {
+        match source.read(&mut chunk)? {
+            0 => return Ok(hasher.finish()),
+            read => hasher.update(&chunk[..read]),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum HashError {
     #[error("SHA-256 값 형식이 올바르지 않습니다")]
