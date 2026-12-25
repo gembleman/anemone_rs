@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ring::digest::{Context, SHA256};
+use aws_lc_rs::digest::{Context, SHA256};
 
 pub const DIGEST_LEN: usize = 32;
 

@@ -4,7 +4,7 @@ use std::mem::zeroed;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
 
-use windows_core::{Error, HRESULT};
+use windows_core::{Error, WIN32_ERROR};
 use windows_sys::Win32::{
     Foundation::{GetLastError, HMODULE, HWND, POINT, RECT},
     Graphics::Gdi::{
@@ -388,7 +388,7 @@ impl App {
                     break;
                 }
                 if status == -1 {
-                    let error = Error::from_hresult(HRESULT::from_win32(GetLastError()));
+                    let error = last_win_error();
                     tracing::error!("GetMessageW failed: {error}");
                     return Err(error);
                 }
@@ -426,7 +426,7 @@ impl App {
 
             let atom = RegisterClassExW(&wc);
             if atom == 0 {
-                return Err(Error::from_hresult(HRESULT::from_win32(GetLastError())));
+                return Err(last_win_error());
             }
             Ok(())
         }
@@ -502,7 +502,7 @@ fn centered_position(monitor: RECT, width: i32, height: i32) -> (i32, i32) {
 }
 
 fn last_win_error() -> Error {
-    Error::from_hresult(HRESULT::from_win32(unsafe { GetLastError() }))
+    Error::from(WIN32_ERROR(unsafe { GetLastError() }))
 }
 
 #[cfg(test)]
