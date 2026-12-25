@@ -46,6 +46,8 @@ pub enum UpdateError {
     Api { code: u16 },
     #[error("업데이트 정보를 해석할 수 없습니다: {0}")]
     Parse(String),
+    #[error("최신 릴리스에 내려받을 파일 정보가 없습니다: {0}")]
+    IncompleteRelease(String),
     #[error("허용되지 않은 주소로 연결을 시도했습니다: {0}")]
     UntrustedUrl(String),
     #[error("내려받을 데이터가 너무 큽니다 (상한 {limit} 바이트)")]

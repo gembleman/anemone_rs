@@ -132,12 +132,12 @@ pub(crate) fn start(replace_existing: bool) {
     let spawned = std::thread::Builder::new()
         .name("anemone-engine-install".into())
         .spawn(move || {
-            let Some(source) = local_engine::package() else {
+            let Some(package) = local_engine::package() else {
                 finish(Err(InstallError::NotPublished));
                 return;
             };
             finish(install(
-                &source,
+                package.latest(),
                 &InstallPaths::beside_app(),
                 replace_existing,
                 &CANCELLED,
@@ -272,7 +272,7 @@ pub(crate) fn recover_interrupted_install() {
 }
 
 fn install(
-    source: &PackageSource<'_>,
+    source: impl Future<Output = Result<PackageSource, UpdateError>>,
     paths: &InstallPaths,
     replace_existing: bool,
     cancelled: &AtomicBool,
@@ -293,7 +293,7 @@ fn install(
 }
 
 fn fetch_and_replace(
-    source: &PackageSource<'_>,
+    source: impl Future<Output = Result<PackageSource, UpdateError>>,
     paths: &InstallPaths,
     replace_existing: bool,
     cancelled: &AtomicBool,
@@ -305,9 +305,14 @@ fn fetch_and_replace(
         .build()?;
     let package = runtime.block_on(async {
         tokio::select! {
-            package = download_package(source, archive, |progress| {
-                report(Progress::Downloading(progress));
-            }) => package.map_err(InstallError::from),
+            package = async {
+                let source = source.await?;
+                tracing::info!(version = %source.version, "downloading local engine");
+                download_package(&source, archive, |progress| {
+                    report(Progress::Downloading(progress));
+                })
+                .await
+            } => package.map_err(InstallError::from),
             () = wait_for_cancel(cancelled) => Err(InstallError::Cancelled),
         }
     })?;
