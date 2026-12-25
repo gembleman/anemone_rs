@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 use super::super::{CHECKSUM_ASSET_NAME, UPDATE_ASSET_NAME, UpdateError, Version};
-use super::{UpdateCheck, parse_releases, read_limited};
+use super::{PublishedPackage, UpdateCheck, parse_releases, read_limited};
 
 fn v(text: &str) -> Version {
     text.parse().expect("유효한 버전이어야 한다")
@@ -322,4 +322,51 @@ async fn read_limited_accepts_an_empty_body() {
         .await
         .expect("빈 본문도 허용해야 한다");
     assert_eq!(text, "");
+}
+
+const PACKAGE: PublishedPackage = PublishedPackage {
+    repository: "gembleman/anemone_rs",
+    asset: "package.zip",
+    max_bytes: 1024,
+};
+
+fn package_release_json(tag: &str, digest: &str) -> String {
+    release_json(tag, &["other.zip", "package.zip"]).replace(
+        r#""name": "package.zip","#,
+        &format!(r#""name": "package.zip", "digest": {digest},"#),
+    )
+}
+
+#[test]
+fn the_package_address_and_hash_come_from_the_release() {
+    let hash = "ab".repeat(32);
+    let body = package_release_json("v1.0.1", &format!(r#""sha256:{hash}""#));
+    let source = PACKAGE.in_release(&body).unwrap();
+    assert_eq!(source.version, "v1.0.1");
+    assert_eq!(
+        source.url,
+        "https://github.com/gembleman/anemone_rs/releases/download/v1.0.1/package.zip"
+    );
+    assert_eq!(source.sha256, hash);
+    assert_eq!(source.max_bytes, 1024);
+}
+
+#[test]
+fn a_package_that_cannot_be_verified_is_refused() {
+    for body in [
+        package_release_json("v1.0.1", "null"),
+        package_release_json("v1.0.1", r#""sha512:00""#),
+        release_json("v1.0.1", &["other.zip"]),
+    ] {
+        assert!(matches!(
+            PACKAGE.in_release(&body),
+            Err(UpdateError::IncompleteRelease(_))
+        ));
+    }
+    let elsewhere = package_release_json("v1.0.1", r#""sha256:00""#)
+        .replace("https://github.com/", "https://example.com/");
+    assert!(matches!(
+        PACKAGE.in_release(&elsewhere),
+        Err(UpdateError::UntrustedUrl(_))
+    ));
 }

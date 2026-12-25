@@ -56,6 +56,7 @@ fn manual_check_failure_text(error: &UpdateError) -> String {
             "이 폴더에 쓸 수 없어 자동 업데이트를 적용할 수 없습니다. 릴리스 페이지에서 직접 내려받아주세요.".to_string()
         }
         UpdateError::RollbackFailed { .. } => error.to_string(),
+        UpdateError::IncompleteRelease(_) => error.to_string(),
         UpdateError::Io(_) => "파일을 저장할 수 없습니다.".to_string(),
     }
 }

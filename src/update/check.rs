@@ -2,8 +2,45 @@ use serde::Deserialize;
 
 use super::{
     CHECK_TIMEOUT, CHECKSUM_ASSET_NAME, GITHUB_OWNER, GITHUB_REPO, MAX_API_BODY, UPDATE_ASSET_NAME,
-    UpdateError, Version, build_client, ensure_trusted_url,
+    UpdateError, Version, build_client, download::PackageSource, ensure_trusted_url,
 };
+
+pub(crate) struct PublishedPackage {
+    pub(crate) repository: &'static str,
+    pub(crate) asset: &'static str,
+    pub(crate) max_bytes: u64,
+}
+
+impl PublishedPackage {
+    pub(crate) async fn latest(&self) -> Result<PackageSource, UpdateError> {
+        let body = fetch_release_info(self.repository, "releases/latest").await?;
+        self.in_release(&body)
+    }
+
+    fn in_release(&self, body: &str) -> Result<PackageSource, UpdateError> {
+        let release: Release =
+            serde_json::from_str(body).map_err(|error| UpdateError::Parse(error.to_string()))?;
+        let missing =
+            |what: &str| UpdateError::IncompleteRelease(format!("{} {what}", release.tag_name));
+        let asset = release
+            .asset(self.asset)
+            .ok_or_else(|| missing(self.asset))?;
+        let sha256 = asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .ok_or_else(|| missing("SHA-256"))?;
+        let url = reqwest::Url::parse(&asset.browser_download_url)
+            .map_err(|error| UpdateError::Parse(error.to_string()))?;
+        ensure_trusted_url(&url)?;
+        Ok(PackageSource {
+            version: release.tag_name.clone(),
+            url: url.into(),
+            sha256: sha256.to_string(),
+            max_bytes: self.max_bytes,
+        })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateCheck {
@@ -25,8 +62,13 @@ pub struct AvailableUpdate {
 }
 
 pub async fn fetch_latest(current: &Version) -> Result<UpdateCheck, UpdateError> {
-    let url =
-        format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=100");
+    let repository = format!("{GITHUB_OWNER}/{GITHUB_REPO}");
+    let body = fetch_release_info(&repository, "releases?per_page=100").await?;
+    parse_releases(&body, current)
+}
+
+async fn fetch_release_info(repository: &str, resource: &str) -> Result<String, UpdateError> {
+    let url = format!("https://api.github.com/repos/{repository}/{resource}");
     let parsed =
         reqwest::Url::parse(&url).map_err(|error| UpdateError::Parse(error.to_string()))?;
     ensure_trusted_url(&parsed)?;
@@ -55,8 +97,7 @@ pub async fn fetch_latest(current: &Version) -> Result<UpdateCheck, UpdateError>
         });
     }
 
-    let body = read_limited(response, MAX_API_BODY).await?;
-    parse_releases(&body, current)
+    read_limited(response, MAX_API_BODY).await
 }
 
 async fn read_limited(
@@ -171,6 +212,8 @@ struct ReleaseAsset {
     name: String,
     #[serde(default)]
     browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[cfg(test)]

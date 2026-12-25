@@ -70,21 +70,23 @@ pub(super) async fn download_with_asset_name(
     .await
 }
 
-pub(crate) struct PackageSource<'a> {
-    pub(crate) url: &'a str,
-    pub(crate) sha256: &'a str,
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PackageSource {
+    pub(crate) version: String,
+    pub(crate) url: String,
+    pub(crate) sha256: String,
     pub(crate) max_bytes: u64,
 }
 
 pub(crate) async fn download_package(
-    source: &PackageSource<'_>,
+    source: &PackageSource,
     destination: PathBuf,
     mut on_progress: impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
-    let expected = Digest::from_hex(source.sha256).map_err(UpdateError::Hash)?;
+    let expected = Digest::from_hex(&source.sha256).map_err(UpdateError::Hash)?;
     let opened = send_checked(
         &build_package_client()?,
-        parse_url(source.url)?,
+        parse_url(&source.url)?,
         source.max_bytes,
     )
     .await?;

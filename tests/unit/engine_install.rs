@@ -101,11 +101,12 @@ impl Server {
         report: &dyn Fn(Progress),
     ) -> Result<(), InstallError> {
         install(
-            &PackageSource {
-                url: &self.address,
-                sha256: &self.sha256,
+            std::future::ready(Ok(PackageSource {
+                version: "test".to_string(),
+                url: self.address.clone(),
+                sha256: self.sha256.clone(),
                 max_bytes: 512 * 1024 * 1024,
-            },
+            })),
             &InstallPaths::for_target(target),
             true,
             cancelled,
