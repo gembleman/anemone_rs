@@ -320,8 +320,9 @@ try {
         -Title '아네모네 설정' `
         -Description '설정'
 
+    $googleEngineIndex = 2
     $engineCombo = [AnemoneE2E.NativeMethods]::RequireControl($settingsWindow, 1260)
-    [AnemoneE2E.NativeMethods]::SelectCombo($engineCombo, 1)
+    [AnemoneE2E.NativeMethods]::SelectCombo($engineCombo, $googleEngineIndex)
     [AnemoneE2E.NativeMethods]::SendCommand($settingsWindow, 1260, 1, $engineCombo)
 
     $applyButton = [AnemoneE2E.NativeMethods]::RequireControl($settingsWindow, 1301)
@@ -352,7 +353,7 @@ try {
         -Description '재오픈한 설정'
     $reopenedCombo = [AnemoneE2E.NativeMethods]::RequireControl($reopenedSettings, 1260)
     $selectedEngine = [AnemoneE2E.NativeMethods]::GetComboSelection($reopenedCombo)
-    if ($selectedEngine -ne 1) {
+    if ($selectedEngine -ne $googleEngineIndex) {
         throw "설정창 재오픈 후 엔진 선택이 유지되지 않았습니다: $selectedEngine"
     }
 
