@@ -98,7 +98,7 @@ fn finish_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, Upd
 fn client_builder() -> reqwest::ClientBuilder {
     static INSTALL_PROVIDER: std::sync::Once = std::sync::Once::new();
     INSTALL_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 
     reqwest::Client::builder()

@@ -16,7 +16,7 @@ const ERROR_BODY_LIMIT: usize = 64 * 1024;
 
 pub fn create_client() -> reqwest::Client {
     INSTALL_RUSTLS_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
     let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
