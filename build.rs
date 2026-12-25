@@ -46,6 +46,8 @@ fn main() {
 fn build_release_hooks() {
     println!("cargo:rerun-if-changed=scripts/run_with_hooks.ps1");
     println!("cargo:rerun-if-changed=scripts/build_hooks.ps1");
+    println!("cargo:rerun-if-env-changed=ANEMONE_GITHUB_RELEASE");
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
 
     if env::var("PROFILE").as_deref() != Ok("release")
         || env::var("TARGET").as_deref() != Ok("x86_64-pc-windows-msvc")

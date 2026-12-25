@@ -15,6 +15,9 @@ function Build-HookTargets {
     $cargoProfileArgs = @()
     if ($Profile -eq "release") {
         $cargoProfileArgs += "--release"
+        if ($env:ANEMONE_GITHUB_RELEASE -ne "1") {
+            $cargoProfileArgs += @("--config", "profile.release.lto=false", "--config", "profile.release.codegen-units=16")
+        }
     }
 
     Write-Host "=== [$Triple] lunahook_rs (cdylib) 빌드 ==="
