@@ -36,7 +36,7 @@ impl PublishedPackage {
         Ok(PackageSource {
             version: release.tag_name.clone(),
             url: url.into(),
-            sha256: sha256.to_string(),
+            sha256: Some(sha256.to_string()),
             max_bytes: self.max_bytes,
         })
     }

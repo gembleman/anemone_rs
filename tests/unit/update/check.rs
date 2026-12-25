@@ -347,7 +347,7 @@ fn the_package_address_and_hash_come_from_the_release() {
         source.url,
         "https://github.com/gembleman/anemone_rs/releases/download/v1.0.1/package.zip"
     );
-    assert_eq!(source.sha256, hash);
+    assert_eq!(source.sha256.as_deref(), Some(hash.as_str()));
     assert_eq!(source.max_bytes, 1024);
 }
 

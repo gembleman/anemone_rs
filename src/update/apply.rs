@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::UpdateError;
 use crate::fs_util::atomic_replace;
 
-const BACKUP_EXTENSION: &str = "exe.old";
+const BACKUP_SUFFIX: &str = ".old";
 
 const REPLACE_RETRIES: usize = 5;
 const REPLACE_RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -31,18 +31,15 @@ pub fn can_write_dir(dir: &Path) -> bool {
     }
 }
 
-pub fn replace_running_executable(
-    current_exe: &Path,
-    staged: &Path,
-) -> Result<Applied, UpdateError> {
-    let directory = current_exe
+pub fn replace_file_in_use(current: &Path, staged: &Path) -> Result<Applied, UpdateError> {
+    let directory = current
         .parent()
-        .ok_or_else(|| UpdateError::Io(io::Error::other("실행 파일 경로에 부모가 없습니다")))?;
+        .ok_or_else(|| UpdateError::Io(io::Error::other("바꿀 파일 경로에 부모가 없습니다")))?;
     if !can_write_dir(directory) {
         return Err(UpdateError::NotWritable(directory.to_path_buf()));
     }
 
-    let backup = backup_path(current_exe);
+    let backup = backup_path(current);
 
     if let Err(error) = std::fs::remove_file(&backup)
         && error.kind() != io::ErrorKind::NotFound
@@ -50,28 +47,28 @@ pub fn replace_running_executable(
         tracing::debug!("이전 백업을 미리 지우지 못했습니다(계속 진행): {error}");
     }
 
-    replace_with_retry(current_exe, &backup).map_err(|error| {
-        tracing::error!("현재 실행 파일을 백업으로 옮기지 못했습니다: {error}");
+    replace_with_retry(current, &backup).map_err(|error| {
+        tracing::error!("현재 파일을 백업으로 옮기지 못했습니다: {error}");
         UpdateError::Io(error)
     })?;
 
-    if let Err(error) = replace_with_retry(staged, current_exe) {
-        tracing::error!("새 실행 파일을 배치하지 못했습니다: {error}");
-        return Err(rollback(&backup, current_exe, error));
+    if let Err(error) = replace_with_retry(staged, current) {
+        tracing::error!("새 파일을 배치하지 못했습니다: {error}");
+        return Err(rollback(&backup, current, error));
     }
 
     Ok(Applied::ReadyToRestart)
 }
 
-fn rollback(backup: &Path, current_exe: &Path, cause: io::Error) -> UpdateError {
-    match replace_with_retry(backup, current_exe) {
+fn rollback(backup: &Path, current: &Path, cause: io::Error) -> UpdateError {
+    match replace_with_retry(backup, current) {
         Ok(()) => {
-            tracing::info!("이전 실행 파일로 되돌렸습니다.");
+            tracing::info!("이전 파일로 되돌렸습니다.");
             UpdateError::Io(cause)
         }
         Err(rollback_error) => {
             tracing::error!(
-                "롤백에 실패했습니다. 실행 파일이 {}에 남아 있습니다: {rollback_error}",
+                "롤백에 실패했습니다. 이전 파일이 {}에 남아 있습니다: {rollback_error}",
                 backup.display()
             );
             UpdateError::RollbackFailed {
@@ -116,15 +113,20 @@ fn is_transient(error: &io::Error) -> bool {
         .any(|code| text.contains(code))
 }
 
-pub fn backup_path(current_exe: &Path) -> PathBuf {
-    current_exe.with_extension(BACKUP_EXTENSION)
+pub fn backup_path(current: &Path) -> PathBuf {
+    let mut name = current.as_os_str().to_owned();
+    name.push(BACKUP_SUFFIX);
+    PathBuf::from(name)
 }
 
 pub fn cleanup_backup() {
-    let Ok(current) = std::env::current_exe() else {
-        return;
-    };
-    let backup = backup_path(&current);
+    if let Ok(current) = std::env::current_exe() {
+        remove_backup_of(&current);
+    }
+}
+
+pub(crate) fn remove_backup_of(current: &Path) {
+    let backup = backup_path(current);
     match std::fs::remove_file(&backup) {
         Ok(()) => tracing::info!("이전 버전 파일을 정리했습니다: {}", backup.display()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

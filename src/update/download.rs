@@ -64,7 +64,7 @@ pub(super) async fn download_with_asset_name(
         opened,
         destination,
         MAX_ASSET_BYTES,
-        expected,
+        Some(expected),
         &mut on_progress,
     )
     .await
@@ -74,7 +74,7 @@ pub(super) async fn download_with_asset_name(
 pub(crate) struct PackageSource {
     pub(crate) version: String,
     pub(crate) url: String,
-    pub(crate) sha256: String,
+    pub(crate) sha256: Option<String>,
     pub(crate) max_bytes: u64,
 }
 
@@ -83,7 +83,7 @@ pub(crate) async fn download_package(
     destination: PathBuf,
     mut on_progress: impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
-    let expected = Digest::from_hex(&source.sha256).map_err(UpdateError::Hash)?;
+    let expected = source.sha256.as_deref().map(Digest::from_hex).transpose()?;
     let opened = send_checked(
         &build_package_client()?,
         parse_url(&source.url)?,
@@ -108,7 +108,7 @@ async fn receive(
     (mut response, total): (reqwest::Response, Option<u64>),
     destination: PathBuf,
     max_bytes: u64,
-    expected: Digest,
+    expected: Option<Digest>,
     on_progress: &mut impl FnMut(DownloadProgress),
 ) -> Result<StagedUpdate, UpdateError> {
     let staged = StagedUpdate {
@@ -118,7 +118,10 @@ async fn receive(
     let file = std::fs::File::create(&staged.path)?;
     let actual = stream_to_file(&mut response, file, total, max_bytes, on_progress).await?;
 
-    finalize_staged(staged, actual, expected)
+    match expected {
+        Some(expected) => finalize_staged(staged, actual, expected),
+        None => Ok(staged),
+    }
 }
 
 fn finalize_staged(
@@ -223,7 +226,7 @@ async fn fetch_expected_digest(url: &str, asset_name: &str) -> Result<Digest, Up
     parse_checksum(&body, asset_name)
 }
 
-pub(super) fn parse_checksum(text: &str, expected_name: &str) -> Result<Digest, UpdateError> {
+pub(crate) fn parse_checksum(text: &str, expected_name: &str) -> Result<Digest, UpdateError> {
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() {

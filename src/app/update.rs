@@ -343,7 +343,7 @@ impl App {
         };
 
         let staged_path = staged.into_applied();
-        match crate::update::apply::replace_running_executable(&current_exe, &staged_path) {
+        match crate::update::apply::replace_file_in_use(&current_exe, &staged_path) {
             Ok(crate::update::apply::Applied::ReadyToRestart) => {
                 tracing::info!("업데이트를 적용했습니다. 재시작합니다.");
                 SettingsDialog::update_status_text("적용 완료. 재시작합니다...");

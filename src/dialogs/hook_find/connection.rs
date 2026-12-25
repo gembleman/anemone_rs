@@ -8,7 +8,8 @@ use crate::hook::{Arch, HookRequest};
 use super::session::{Connection, with_session};
 use super::view::{add_list_string, list_selection};
 use super::{
-    CONNECTING_TEXT, DETACHING_TEXT, DISCONNECTED_TEXT, HookFindDialog, ctrl_id, set_enabled,
+    CONNECTING_TEXT, DETACHING_TEXT, DISCONNECTED_TEXT, HookFindDialog, UPDATING_FILES_TEXT,
+    ctrl_id, set_enabled,
 };
 use crate::dialogs::helpers::show_error_message;
 
@@ -84,6 +85,7 @@ impl HookFindDialog {
             Connection::Disconnected => (DISCONNECTED_TEXT, false),
             Connection::Connected(label) => (label.as_str(), false),
             Connection::Connecting => (CONNECTING_TEXT, true),
+            Connection::UpdatingFiles => (UPDATING_FILES_TEXT, true),
             Connection::Detaching => (DETACHING_TEXT, true),
         };
         unsafe {
@@ -94,6 +96,9 @@ impl HookFindDialog {
             set_enabled(self.connect_btn, !pending && !self.targets.is_empty());
         }
         self.set_management_enabled(matches!(connection, Connection::Connected(_)));
+        if connection == Connection::UpdatingFiles {
+            set_enabled(self.detach_btn, true);
+        }
     }
 
     pub(super) fn set_management_enabled(&mut self, enabled: bool) {

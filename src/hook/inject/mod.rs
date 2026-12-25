@@ -2,6 +2,7 @@ mod helper;
 mod same_bitness;
 
 use std::io;
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -45,6 +46,11 @@ pub unsafe fn detect_arch(pid: u32) -> Result<Arch, InjectError> {
         let _ = CloseHandle(process);
         result
     }
+}
+
+pub fn hold_process(pid: u32) -> Result<OwnedHandle, InjectError> {
+    let process = open_process(pid)?;
+    Ok(unsafe { OwnedHandle::from_raw_handle(process) })
 }
 
 unsafe fn detect_arch_of(process: HANDLE) -> Result<Arch, InjectError> {

@@ -41,6 +41,21 @@ fn main() {
 
     detect_server_private();
     build_release_hooks();
+    embed_published_hook_checksums();
+}
+
+fn embed_published_hook_checksums() {
+    let published = env::var("ANEMONE_GITHUB_RELEASE").as_deref() == Ok("1")
+        && env::var("PROFILE").as_deref() == Ok("release");
+    let checksums = if published {
+        fs::read_to_string("target/x86_64-pc-windows-msvc/release/hook/SHA256SUMS")
+            .expect("Failed to read hook checksums")
+    } else {
+        String::new()
+    };
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out_dir.join("hook_files.sha256"), checksums)
+        .expect("Failed to write hook checksums");
 }
 
 fn build_release_hooks() {

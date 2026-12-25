@@ -1,3 +1,4 @@
+mod files;
 pub mod inject;
 pub mod pipe_client;
 pub mod process_list;
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
+pub(crate) use files::HookFiles;
 pub use worker::{HookEvent, HookRequest, HookWorker};
 
 use crate::sync_util::lock_or_recover;
@@ -57,21 +59,9 @@ pub fn session_identity() -> Option<ProcessIdentity> {
 }
 
 fn compute_exe_digest(pid: u32) -> Option<String> {
-    use std::io::Read;
-
     let path = process_list::process_image_full_path(pid)?;
-    let file = std::fs::File::open(&path).ok()?;
-    let mut hasher = crate::update::sha256::Hasher::new();
-    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
-    let mut chunk = vec![0u8; 256 * 1024];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) => hasher.update(&chunk[..read]),
-            Err(_) => return None,
-        }
-    }
-    Some(hasher.finish().to_string())
+    let digest = crate::update::sha256::digest_file(path.as_ref()).ok()?;
+    Some(digest.to_string())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,13 +71,6 @@ pub enum Arch {
 }
 
 impl Arch {
-    pub fn folder(self) -> &'static str {
-        match self {
-            Self::X64 => "x64",
-            Self::X86 => "x86",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::X64 => "x64",
@@ -96,23 +79,26 @@ impl Arch {
     }
 }
 
-pub(crate) fn hook_dir(arch: Arch) -> PathBuf {
+pub(crate) fn hook_dir() -> PathBuf {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_default();
-    exe_dir.join("hook").join(arch.folder())
+    exe_dir.join("hook")
 }
 
 pub(crate) fn dll_path(arch: Arch) -> PathBuf {
-    hook_dir(arch).join(match arch {
-        Arch::X64 => "lunahook_rs64.dll",
-        Arch::X86 => "lunahook_rs32.dll",
-    })
+    files::installed_path(
+        &hook_dir(),
+        match arch {
+            Arch::X64 => files::X64_DLL,
+            Arch::X86 => files::X86_DLL,
+        },
+    )
 }
 
 pub(crate) fn inject32_helper_path() -> PathBuf {
-    hook_dir(Arch::X86).join("anemone_inject32.exe")
+    files::installed_path(&hook_dir(), files::X86_INJECTOR)
 }
 
 #[cfg(test)]

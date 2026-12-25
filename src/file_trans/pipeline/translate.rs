@@ -55,7 +55,7 @@ async fn translate_lines_async(
 
     let mut results: Vec<Option<String>> = vec![None; lines.len()];
     let outcome: Result<(), FileTranslationError> = tokio::select! {
-        _ = wait_for_cancellation(&job_data.cancel_token) => Err(FileTranslationError::Cancelled),
+        _ = crate::sync_util::wait_for_cancel(&job_data.cancel_token) => Err(FileTranslationError::Cancelled),
         _ = async {
             while let Some(joined) = tasks.join_next_with_id().await {
                 match joined {
@@ -132,7 +132,7 @@ pub fn translate_line(
     let result = translation.runtime.block_on(async {
         tokio::select! {
             result = TranslationDispatch::translate_async(&request, translation.http_client) => Some(result),
-            () = wait_for_cancellation(&job_data.cancel_token) => None,
+            () = crate::sync_util::wait_for_cancel(&job_data.cancel_token) => None,
         }
     });
 
@@ -148,11 +148,5 @@ pub fn translate_line(
             );
             Ok(format!("[번역 실패: {error}]"))
         }
-    }
-}
-
-async fn wait_for_cancellation(token: &std::sync::atomic::AtomicBool) {
-    while !token.load(Ordering::SeqCst) {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }

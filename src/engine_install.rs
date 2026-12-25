@@ -1,18 +1,16 @@
 use std::io::{Read, Write};
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_SHARING_VIOLATION, GENERIC_WRITE};
-use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 
-use crate::sync_util::lock_or_recover;
+use crate::fs_util::{exclusive_lock, remove_dir_if_present};
+use crate::sync_util::{lock_or_recover, wait_for_cancel};
 use crate::translation::local_engine;
 use crate::update::UpdateError;
 use crate::update::download::{DownloadProgress, PackageSource, download_package};
@@ -22,7 +20,6 @@ const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 const COPY_BUFFER_BYTES: usize = 256 * 1024;
 const RENAME_LIMIT: Duration = Duration::from_secs(10);
 const RENAME_RETRY: Duration = Duration::from_millis(200);
-const CANCEL_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 enum InstallError {
@@ -190,21 +187,7 @@ impl InstallPaths {
     }
 
     fn acquire(&self) -> Result<std::fs::File, InstallError> {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .access_mode(GENERIC_WRITE | DELETE)
-            .share_mode(0)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-            .open(&self.lock)
-            .map_err(|error| {
-                if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
-                    InstallError::AlreadyInstalling
-                } else {
-                    error.into()
-                }
-            })
+        exclusive_lock(&self.lock)?.ok_or(InstallError::AlreadyInstalling)
     }
 
     fn restore_interrupted_swap(&self) -> std::io::Result<()> {
@@ -221,10 +204,7 @@ impl InstallPaths {
     }
 
     fn remove_workspace(&self) -> std::io::Result<()> {
-        match std::fs::remove_dir_all(&self.workspace) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        remove_dir_if_present(&self.workspace)
     }
 
     fn target_is_empty_folder(&self) -> std::io::Result<bool> {
@@ -336,12 +316,6 @@ fn fetch_and_replace(
             InstallError::EngineBusy(reason)
         })
     })
-}
-
-async fn wait_for_cancel(cancelled: &AtomicBool) {
-    while !cancelled.load(Ordering::SeqCst) {
-        tokio::time::sleep(CANCEL_POLL).await;
-    }
 }
 
 fn safe_relative_path(name: &str) -> Result<PathBuf, InstallError> {

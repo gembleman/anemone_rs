@@ -36,10 +36,8 @@ fn session_active_snapshot_round_trips() {
 }
 
 #[test]
-fn arch_folder_and_label_match_the_bitness() {
-    assert_eq!(Arch::X64.folder(), "x64");
+fn arch_label_matches_the_bitness() {
     assert_eq!(Arch::X64.label(), "x64");
-    assert_eq!(Arch::X86.folder(), "x86");
     assert_eq!(Arch::X86.label(), "x86");
 }
 
@@ -51,8 +49,7 @@ fn dll_and_helper_paths_are_rooted_next_to_the_current_executable() {
         .unwrap()
         .to_path_buf();
 
-    assert_eq!(hook_dir(Arch::X64), exe_dir.join("hook").join("x64"));
-    assert_eq!(hook_dir(Arch::X86), exe_dir.join("hook").join("x86"));
+    assert_eq!(hook_dir(), exe_dir.join("hook"));
     assert_eq!(
         dll_path(Arch::X64),
         exe_dir.join("hook").join("x64").join("lunahook_rs64.dll")

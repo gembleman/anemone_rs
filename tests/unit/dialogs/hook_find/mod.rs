@@ -144,12 +144,19 @@ fn search_started_before_the_window_closed_still_collects_results() {
 #[test]
 fn connection_changes_are_kept_without_a_window() {
     let _guard = lock_session_state();
+    with_session(|session| session.connection = Connection::Connecting);
+    notify_updating_files();
+    assert_eq!(
+        with_session(|session| session.connection.clone()),
+        Connection::UpdatingFiles
+    );
     notify_attached("game (PID 1, x86)".to_string());
     assert_eq!(
         with_session(|session| session.connection.clone()),
         Connection::Connected("game (PID 1, x86)".to_string())
     );
     notify_detaching();
+    notify_updating_files();
     assert_eq!(
         with_session(|session| session.connection.clone()),
         Connection::Detaching
