@@ -530,8 +530,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "iced-x86-rs"
+name = "iced-x86"
 version = "1.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
 dependencies = [
  "lazy_static",
 ]
@@ -788,7 +790,7 @@ name = "lunahook_rs"
 version = "0.1.0"
 dependencies = [
  "bitflags",
- "iced-x86-rs",
+ "iced-x86",
  "memchr",
  "pelite",
  "regex",
