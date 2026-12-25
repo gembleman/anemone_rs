@@ -284,7 +284,7 @@ fn progress_is_reported_after_each_window_before_the_next_one_is_translated() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let http_client = reqwest::Client::new();
+    let http_client = crate::translation::http_common::create_client();
     let context = TranslationContext::new(&runtime, &http_client);
     let translator = RecordingTranslator(Default::default());
     let mut file_runtime = FileRuntime {

@@ -110,9 +110,7 @@ impl Drop for TempFile {
 }
 
 async fn get_response(url: String) -> reqwest::Response {
-    reqwest::Client::builder()
-        .build()
-        .unwrap()
+    crate::translation::http_common::create_client()
         .get(url)
         .send()
         .await
