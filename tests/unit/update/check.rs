@@ -352,6 +352,29 @@ fn the_package_address_and_hash_come_from_the_release() {
 }
 
 #[test]
+fn the_version_in_a_package_name_follows_the_release_tag() {
+    let hash = "ab".repeat(32);
+    let named = PublishedPackage {
+        asset: "package-{version}.zip",
+        ..PACKAGE
+    };
+    for tag in ["v1.0.1", "1.0.1"] {
+        let body = package_release_json(tag, &format!(r#""sha256:{hash}""#))
+            .replace("package.zip", "package-1.0.1.zip");
+        let source = named.in_release(&body).unwrap();
+        assert!(source.url.ends_with("/package-1.0.1.zip"));
+        assert_eq!(source.version, tag);
+    }
+    let missing = named
+        .in_release(&release_json("v1.0.2", &["package-1.0.1.zip"]))
+        .unwrap_err();
+    assert!(
+        missing.to_string().contains("package-1.0.2.zip"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn a_package_that_cannot_be_verified_is_refused() {
     for body in [
         package_release_json("v1.0.1", "null"),

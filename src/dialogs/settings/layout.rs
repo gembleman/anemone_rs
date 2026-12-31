@@ -58,7 +58,7 @@ impl SettingsDialog {
 
     pub(super) fn translation_height_for_engine(engine: TranslationEngine) -> i32 {
         match engine {
-            TranslationEngine::LocalEngine => 298,
+            TranslationEngine::LocalEngine => 269,
             TranslationEngine::Google | TranslationEngine::Papago | TranslationEngine::Custom => {
                 245
             }
@@ -72,7 +72,7 @@ impl SettingsDialog {
         match engine {
             TranslationEngine::DeepL => 136,
             TranslationEngine::Llm => 204,
-            TranslationEngine::LocalEngine => 98,
+            TranslationEngine::LocalEngine => 82,
             TranslationEngine::Google | TranslationEngine::Papago | TranslationEngine::Custom => 69,
             TranslationEngine::ServerEngine => 100,
         }

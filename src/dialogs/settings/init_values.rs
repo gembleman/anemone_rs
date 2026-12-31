@@ -129,10 +129,6 @@ impl SettingsDialog {
                 "후처리 사전: {}",
                 config.translation.postprocess_dictionary.len()
             ),
-        )?;
-        self.set_text(
-            ctrl_id::LOCAL_ENGINE_THREADS_EDIT,
-            &config.translation.local_engine_threads.to_string(),
         )
     }
 

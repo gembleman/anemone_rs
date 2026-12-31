@@ -289,13 +289,8 @@ impl TranslationDispatch {
                 .into_iter()
                 .zip(source_lines)
                 .map(|(translated, source)| {
-                    translated.map_or_else(
-                        || source.to_string(),
-                        |text| {
-                            let ending = if source.ends_with('\r') { "\r" } else { "" };
-                            job.postprocess(text) + ending
-                        },
-                    )
+                    let ending = if source.ends_with('\r') { "\r" } else { "" };
+                    job.postprocess(translated) + ending
                 })
                 .collect::<Vec<_>>()
                 .join("\n");

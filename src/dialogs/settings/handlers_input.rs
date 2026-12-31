@@ -199,7 +199,6 @@ impl SettingsDialog {
         let change = match ctrl_id {
             PAPAGO_ID_EDIT => TranslationSettingChange::PapagoClientId(text),
             PAPAGO_SECRET_EDIT => TranslationSettingChange::PapagoClientSecret(text),
-            LOCAL_ENGINE_THREADS_EDIT => TranslationSettingChange::LocalEngineThreadsText(text),
             LLM_MODEL_EDIT => TranslationSettingChange::LlmModel(text),
             LLM_API_KEY_EDIT => TranslationSettingChange::LlmApiKey(text),
             LLM_SYSTEM_PROMPT_EDIT => TranslationSettingChange::LlmSystemPrompt(text),
@@ -221,7 +220,6 @@ impl SettingsDialog {
             let draft = self.draft.borrow();
             let translation = &draft.translation;
             match edit_id {
-                LOCAL_ENGINE_THREADS_EDIT => translation.local_engine_threads.to_string(),
                 LLM_MAX_TOKENS_EDIT => translation.llm.max_tokens.to_string(),
                 LLM_TEMPERATURE_EDIT => format!("{:.2}", translation.llm.temperature),
                 LLM_DEBOUNCE_EDIT => translation.llm.debounce_ms.to_string(),

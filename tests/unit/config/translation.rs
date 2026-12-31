@@ -27,7 +27,6 @@ fn default_config_translates_japanese_to_korean_with_an_available_engine() {
     assert_eq!(config.engine, expected);
     assert_eq!(config.source_lang, "ja");
     assert_eq!(config.target_lang, "ko");
-    assert_eq!(config.local_engine_threads, 2);
     assert_eq!(config.deepl_strategy, "failover");
 }
 

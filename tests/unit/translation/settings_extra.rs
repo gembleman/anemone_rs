@@ -34,14 +34,6 @@ fn local_engine_changes_are_stored() {
     .unwrap();
     assert!(result);
     assert_eq!(config.local_engine_path, "C:/engines/local_engine");
-
-    let result = TranslationSettingsEditor::apply(
-        &mut config,
-        TranslationSettingChange::LocalEngineThreadsText("4".into()),
-    )
-    .unwrap();
-    assert!(result);
-    assert_eq!(config.local_engine_threads, 4);
 }
 
 #[test]

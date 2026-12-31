@@ -177,12 +177,10 @@ fn prepared_engine_exposes_capabilities_without_credentials() {
 
     let local_engine = PreparedJob::from_config(&TranslationConfig {
         engine: "local_engine".into(),
-        local_engine_threads: 99,
         ..TranslationConfig::default()
     })
     .unwrap();
     assert!(local_engine.engine().is_blocking());
-    assert_eq!(local_engine.engine().local_engine().unwrap().threads, 8);
 }
 
 #[test]

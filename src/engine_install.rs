@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::Shell::{
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 
-use crate::fs_util::{exclusive_lock, remove_dir_if_present};
+use crate::fs_util::{exclusive_lock, files_under, remove_dir_if_present};
 use crate::sync_util::{lock_or_recover, wait_for_cancel};
 use crate::translation::local_engine;
 use crate::update::UpdateError;
@@ -307,6 +307,7 @@ fn fetch_and_replace(
         }
         report(Progress::Replacing);
         paths.ensure_replaceable(replace_existing)?;
+        copy_user_files(&paths.target, &engine, local_engine::USER_FOLDERS)?;
         replace_folder(&engine, paths)
     });
     replaced.unwrap_or_else(|reason| {
@@ -384,6 +385,32 @@ fn engine_root(unpacked: &Path) -> Result<PathBuf, InstallError> {
         }
     }
     Err(InstallError::NoEngine)
+}
+
+fn is_shipped_example(file: &Path) -> bool {
+    file.file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(".example."))
+}
+
+fn copy_user_files(installed: &Path, engine: &Path, user_folders: &[&str]) -> std::io::Result<()> {
+    for user_folder in user_folders {
+        let source = installed.join(user_folder);
+        let destination = engine.join(user_folder);
+        for file in files_under(&source)? {
+            let Ok(name) = file.strip_prefix(&source) else {
+                continue;
+            };
+            if is_shipped_example(&file) {
+                continue;
+            }
+            let copy = destination.join(name);
+            if let Some(parent) = copy.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&file, &copy)?;
+        }
+    }
+    Ok(())
 }
 
 fn replace_folder(engine: &Path, paths: &InstallPaths) -> Result<(), InstallError> {

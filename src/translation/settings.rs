@@ -21,7 +21,6 @@ pub enum TranslationSettingChange {
     #[cfg_attr(not(server_private), allow(dead_code))]
     ServerEngineApiKey(String),
     LocalEnginePath(String),
-    LocalEngineThreadsText(String),
     LlmModel(String),
     LlmApiKey(String),
     LlmSystemPrompt(String),
@@ -74,7 +73,6 @@ impl TranslationSettingsEditor {
             PapagoClientSecret(value) => set_if_changed(&mut config.papago_client_secret, value),
             ServerEngineApiKey(value) => set_if_changed(&mut config.server_engine_api_key, value),
             LocalEnginePath(value) => set_if_changed(&mut config.local_engine_path, value),
-            LocalEngineThreadsText(value) => apply_local_engine_threads(config, value)?,
             LlmModel(value) => set_if_changed(&mut config.llm.model, value),
             LlmApiKey(value) => set_if_changed(&mut config.llm.api_key, value),
             LlmSystemPrompt(value) => set_if_changed(&mut config.llm.system_prompt, value),
@@ -249,17 +247,6 @@ fn apply_llm_max_tokens(
     Ok(set_if_changed(
         &mut config.llm.max_tokens,
         limits::llm_max_tokens(value),
-    ))
-}
-
-fn apply_local_engine_threads(
-    config: &mut TranslationConfig,
-    value: String,
-) -> Result<bool, TranslationSettingsError> {
-    let value = parse_unsigned(&value, "local_engine_threads")?;
-    Ok(set_if_changed(
-        &mut config.local_engine_threads,
-        limits::local_engine_threads(value),
     ))
 }
 

@@ -85,6 +85,10 @@ fn init_com_sta() {
 pub fn run() {
     harden_dll_search_path();
 
+    if translation::local_engine::serve_if_requested() {
+        return;
+    }
+
     if let Err(error) = runtime::initialize() {
         eprintln!("Anemone 데이터 경로 초기화 실패: {error}");
         std::process::exit(1);

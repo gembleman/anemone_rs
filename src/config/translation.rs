@@ -84,8 +84,6 @@ pub struct TranslationConfig {
     pub custom: CustomApiConfig,
     #[serde(default = "default_local_engine_path")]
     pub local_engine_path: String,
-    #[serde(default = "default_local_engine_threads")]
-    pub local_engine_threads: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_api: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -159,10 +157,6 @@ fn default_server_engine_url() -> String {
 
 fn default_local_engine_path() -> String {
     crate::translation::local_engine::DEFAULT_FOLDER.to_string()
-}
-
-fn default_local_engine_threads() -> u32 {
-    2
 }
 
 impl TranslationConfig {
@@ -428,7 +422,6 @@ impl Default for TranslationConfig {
             llm: LlmConfig::default(),
             custom: CustomApiConfig::default(),
             local_engine_path: default_local_engine_path(),
-            local_engine_threads: default_local_engine_threads(),
             custom_api: String::new(),
             custom_apis: Vec::new(),
         }

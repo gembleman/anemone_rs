@@ -97,8 +97,9 @@ fn build_release_hooks() {
 fn detect_server_private() {
     println!("cargo::rustc-check-cfg=cfg(server_private)");
 
-    const PRIVATE_SOURCES: [&str; 8] = [
+    const PRIVATE_SOURCES: [&str; 9] = [
         "src/translation/local_engine.rs",
+        "src/translation/local_engine_host.rs",
         "src/translation/server_engine.rs",
         "src/translation/server_usage.rs",
         "src/translation/server_signup.rs",

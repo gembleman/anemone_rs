@@ -9,12 +9,13 @@ pub(crate) const AVAILABLE: bool = false;
 pub(crate) const DISPLAY_NAME: &str = "로컬 엔진";
 pub(crate) const DEFAULT_FOLDER: &str = "local_engine";
 pub(crate) const FOLDER_WARNING: &str = "⚠ 이 빌드에는 로컬 엔진이 들어 있지 않습니다.";
+pub(crate) const USER_FOLDERS: &[&str] = &[];
 const UNAVAILABLE: &str =
     "이 빌드에는 로컬 엔진이 들어 있지 않습니다. 다른 번역 엔진을 선택해 주세요.";
 
 #[allow(dead_code)]
 pub(crate) struct LiveTranslation {
-    pub(crate) lines: Vec<Option<String>>,
+    pub(crate) lines: Vec<String>,
     pub(crate) identity: Option<String>,
 }
 
@@ -38,6 +39,10 @@ impl BatchTranslator for LocalEngineProcess {
     ) -> Result<Vec<Option<String>>, BatchError> {
         match *self {}
     }
+}
+
+pub(crate) fn serve_if_requested() -> bool {
+    false
 }
 
 pub(crate) fn current_engine_name(_name: &str) -> Option<&'static str> {

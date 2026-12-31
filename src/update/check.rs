@@ -22,9 +22,14 @@ impl PublishedPackage {
             serde_json::from_str(body).map_err(|error| UpdateError::Parse(error.to_string()))?;
         let missing =
             |what: &str| UpdateError::IncompleteRelease(format!("{} {what}", release.tag_name));
+        let version = release
+            .tag_name
+            .strip_prefix('v')
+            .unwrap_or(&release.tag_name);
+        let asset_name = self.asset.replace("{version}", version);
         let asset = release
-            .asset(self.asset)
-            .ok_or_else(|| missing(self.asset))?;
+            .asset(&asset_name)
+            .ok_or_else(|| missing(&asset_name))?;
         let sha256 = asset
             .digest
             .as_deref()

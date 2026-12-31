@@ -110,7 +110,6 @@ pub(super) const ENGINE_CONTROL_IDS: &[(EngineGroup, &[u16])] = &[
             ctrl_id::LOCAL_ENGINE_PATH_EDIT,
             ctrl_id::LOCAL_ENGINE_DOWNLOAD_BTN,
             ctrl_id::LOCAL_ENGINE_PATH_BROWSE,
-            ctrl_id::LOCAL_ENGINE_THREADS_EDIT,
             ctrl_id::POSTPROCESS_EDIT_BTN,
         ],
     ),

@@ -135,21 +135,6 @@ fn llm_provider_profiles_round_trip_with_the_config() {
 }
 
 #[test]
-fn local_engine_thread_count_defaults_and_is_clamped() {
-    let partial = Config::from_toml_str("[translation]\nengine = \"local_engine\"\n").unwrap();
-    assert_eq!(partial.translation.local_engine_threads, 2);
-
-    let mut raw = Config::default();
-    raw.translation.local_engine_threads = u32::MAX;
-    let normalized = Config::from_toml_str(&toml::to_string(&raw).unwrap()).unwrap();
-    assert_eq!(normalized.translation.local_engine_threads, 8);
-
-    raw.translation.local_engine_threads = 0;
-    let normalized = Config::from_toml_str(&toml::to_string(&raw).unwrap()).unwrap();
-    assert_eq!(normalized.translation.local_engine_threads, 1);
-}
-
-#[test]
 fn postprocess_dictionary_round_trips_separately_from_llm_glossary() {
     let mut config = Config::default();
     config.translation.postprocess_dictionary = vec![crate::config::PostprocessEntry {

@@ -56,7 +56,8 @@ impl SettingsDialog {
         let title = to_wide("로컬 엔진 내려받기");
         let message = to_wide(&format!(
             "프로그램 옆의 {DEFAULT_FOLDER} 폴더에 이미 엔진이 있습니다.\n\
-             새로 내려받은 엔진으로 폴더 전체를 바꾸고, 지금 폴더는 휴지통으로 보냅니다.\n\n\
+             새로 내려받은 엔진으로 바꾸고, 지금 폴더는 휴지통으로 보냅니다.\n\
+             사용자 사전과 엔진 설정은 새 폴더로 옮깁니다.\n\n\
              계속할까요?"
         ));
         let answer = unsafe {

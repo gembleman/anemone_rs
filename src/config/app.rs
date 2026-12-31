@@ -157,8 +157,6 @@ impl Config {
         self.name_margin = super::limits::margin(self.name_margin);
         self.shadow_offset_x = super::limits::shadow_offset(self.shadow_offset_x);
         self.shadow_offset_y = super::limits::shadow_offset(self.shadow_offset_y);
-        self.translation.local_engine_threads =
-            super::limits::local_engine_threads(self.translation.local_engine_threads);
 
         for style in [
             &mut self.name_style,
