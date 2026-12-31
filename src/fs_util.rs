@@ -1,9 +1,24 @@
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn name_inside(folder: &Path, file: &Path) -> Option<PathBuf> {
+    let mut parts = file.components();
+    for part in folder.components() {
+        if !same_name(part.as_os_str(), parts.next()?.as_os_str()) {
+            return None;
+        }
+    }
+    Some(parts.as_path().to_path_buf())
+}
+
+pub(crate) fn same_name(left: &OsStr, right: &OsStr) -> bool {
+    left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+}
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path

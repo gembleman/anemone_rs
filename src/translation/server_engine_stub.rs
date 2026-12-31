@@ -22,6 +22,12 @@ impl ServerEngineCallParams {
     }
 }
 
+pub(crate) fn current_engine_name(_name: &str) -> Option<&'static str> {
+    None
+}
+
+pub(crate) fn rename_former_keys(_table: &mut toml::Table) {}
+
 pub fn default_base_url() -> &'static str {
     ""
 }

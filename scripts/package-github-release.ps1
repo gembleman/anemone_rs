@@ -29,13 +29,9 @@ $appFiles = [ordered]@{
     $appEntry = [System.IO.File]::ReadAllBytes((Resolve-Path (Join-Path $ReleaseDir $appEntry)).Path)
 }
 foreach ($name in $hookEntries) { $appFiles[$name] = $hookFiles[$name] }
-if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\src\translation\local_engine.rs')) {
-    $engineFiles = & (Join-Path $PSScriptRoot 'bundled-engine.ps1')
-    foreach ($name in $engineFiles.Keys) { $appFiles[$name] = $engineFiles[$name] }
-    Write-Host "로컬 엔진 파일: $($engineFiles.Count)개"
-} else {
-    Write-Host '로컬 엔진 모듈 없음 - 엔진 없이 묶음.'
-}
+$engineFiles = & (Join-Path $PSScriptRoot 'bundled-engine.ps1')
+foreach ($name in $engineFiles.Keys) { $appFiles[$name] = $engineFiles[$name] }
+Write-Host "로컬 엔진 파일: $($engineFiles.Count)개"
 
 function Read-Entry($Archive, [string]$Name) {
     $entry = $Archive.GetEntry($Name)

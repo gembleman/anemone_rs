@@ -100,7 +100,7 @@ fn current_engine_name(value: String) -> String {
     match value.as_str() {
         "eztrans" => "local_engine".to_string(),
         "mys_translater" => "server_engine".to_string(),
-        name => crate::translation::local_engine::current_engine_name(name)
+        name => crate::translation::server_engine::current_engine_name(name)
             .map_or_else(|| name.to_string(), str::to_string),
     }
 }
@@ -112,7 +112,7 @@ impl<'de> Deserialize<'de> for TranslationConfig {
     {
         use serde::de::Error;
         let mut table = toml::Table::deserialize(deserializer)?;
-        crate::translation::local_engine::rename_former_keys(&mut table);
+        crate::translation::server_engine::rename_former_keys(&mut table);
         for (old, new) in LEGACY_KEYS {
             if let Some(value) = table.remove(old) {
                 table.entry(new).or_insert(value);
@@ -132,11 +132,7 @@ impl Serialize for TranslationConfig {
 }
 
 fn default_engine() -> String {
-    if crate::translation::local_engine::AVAILABLE {
-        "local_engine".to_string()
-    } else {
-        "google".to_string()
-    }
+    "local_engine".to_string()
 }
 
 fn default_source_lang() -> String {

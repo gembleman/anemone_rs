@@ -97,9 +97,7 @@ fn build_release_hooks() {
 fn detect_server_private() {
     println!("cargo::rustc-check-cfg=cfg(server_private)");
 
-    const PRIVATE_SOURCES: [&str; 9] = [
-        "src/translation/local_engine.rs",
-        "src/translation/local_engine_host.rs",
+    const PRIVATE_SOURCES: [&str; 7] = [
         "src/translation/server_engine.rs",
         "src/translation/server_usage.rs",
         "src/translation/server_signup.rs",
@@ -122,7 +120,7 @@ fn detect_server_private() {
     match missing.len() {
         0 => println!("cargo::rustc-cfg=server_private"),
         n if n < PRIVATE_SOURCES.len() => panic!(
-            "비공개 엔진 모듈이 일부만 있습니다. 누락: {}. \
+            "비공개 모듈이 일부만 있습니다. 누락: {}. \
              전부 채우거나 전부 지워 주세요.",
             missing.join(", ")
         ),

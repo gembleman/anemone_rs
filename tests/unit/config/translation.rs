@@ -17,14 +17,9 @@ fn named_api(name: &str) -> CustomApiConfig {
 }
 
 #[test]
-fn default_config_translates_japanese_to_korean_with_an_available_engine() {
+fn default_config_translates_japanese_to_korean_with_the_local_engine() {
     let config = TranslationConfig::default();
-    let expected = if cfg!(server_private) {
-        "local_engine"
-    } else {
-        "google"
-    };
-    assert_eq!(config.engine, expected);
+    assert_eq!(config.engine, "local_engine");
     assert_eq!(config.source_lang, "ja");
     assert_eq!(config.target_lang, "ko");
     assert_eq!(config.deepl_strategy, "failover");

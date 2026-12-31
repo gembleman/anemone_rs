@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[cfg_attr(not(server_private), allow(dead_code))]
 pub enum BatchError {
     #[error("사용자가 취소했습니다.")]
     Cancelled,

@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::Shell::{
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 
-use crate::fs_util::{exclusive_lock, files_under, remove_dir_if_present};
+use crate::fs_util::{exclusive_lock, files_under, remove_dir_if_present, same_name};
 use crate::sync_util::{lock_or_recover, wait_for_cancel};
 use crate::translation::local_engine;
 use crate::update::download::{DownloadProgress, PackageSource, download_package};
@@ -137,12 +137,8 @@ pub(crate) fn start(replace_existing: bool) {
     let spawned = std::thread::Builder::new()
         .name("anemone-engine-install".into())
         .spawn(move || {
-            let Some(package) = local_engine::package() else {
-                finish(Err(InstallError::NotPublished));
-                return;
-            };
             finish(install(
-                package.latest(),
+                local_engine::PACKAGE.latest(),
                 &InstallPaths::beside_app(),
                 replace_existing,
                 &CANCELLED,
@@ -449,7 +445,10 @@ fn copy_user_files(
         local_engine::configured_files_inside(installed).map_err(InstallError::UserFiles)?;
     for name in configured {
         let copy = engine.join(&name);
-        if !shipped.contains(&copy) {
+        let is_shipped = shipped
+            .iter()
+            .any(|file| same_name(file.as_os_str(), copy.as_os_str()));
+        if !is_shipped {
             copy_with_folders(&installed.join(&name), &copy)?;
         }
     }

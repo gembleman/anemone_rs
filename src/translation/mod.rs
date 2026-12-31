@@ -8,7 +8,6 @@ pub(crate) mod http_common;
 mod job;
 mod language;
 pub(crate) mod llm;
-#[cfg_attr(not(server_private), path = "local_engine_stub.rs")]
 pub(crate) mod local_engine;
 mod local_engine_config;
 pub(crate) mod manual;

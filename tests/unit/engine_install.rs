@@ -246,6 +246,5 @@ fn a_rename_waits_until_the_folder_is_free() {
     assert!(to.join("held").is_file());
 }
 
-#[cfg(server_private)]
-#[path = "engine_install_private.rs"]
-mod private;
+#[path = "engine_install_folder.rs"]
+mod folder;

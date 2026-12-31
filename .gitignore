@@ -25,17 +25,10 @@ nul
 /tests/unit/dialogs/settings/smoke_misc_mys.rs
 /tests/unit/config/secret.rs
 /tests/unit/config/app/persistence_mys.rs
-/scripts/bundled-engine.ps1
-/src/translation/local_engine.rs
-/src/translation/local_engine_host.rs
 /src/translation/server_engine.rs
 /src/translation/server_usage.rs
 /src/translation/server_signup.rs
 /src/dialogs/settings/server_signup.rs
-/tests/unit/engine_install_private.rs
-/tests/unit/translation/local_engine.rs
-/tests/local_engine_host.rs
-/tests/unit/translation/worker/dispatch_local_engine.rs
 /tests/unit/translation/server_engine.rs
 /tests/unit/translation/server_signup.rs
 /tests/unit/translation/worker/translate_server.rs

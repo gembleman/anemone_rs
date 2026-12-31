@@ -14,7 +14,6 @@ use std::sync::mpsc as std_mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-#[cfg(server_private)]
 #[path = "dispatch_local_engine.rs"]
 mod local_engine;
 
