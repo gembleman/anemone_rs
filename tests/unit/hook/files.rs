@@ -17,10 +17,10 @@ use crate::update::sha256;
 
 const NEW: [&[u8]; 3] = [b"new x64", b"new x86", b"new injector"];
 const CLOSED_PORT: &str = "http://127.0.0.1:9";
-const V0_3_0_CHECKSUMS: &str = "\
-360b07dd06c1583b3d560841b4097b556d8ada974e751d6e9cfe37c3b570cc2d  x64/lunahook_rs64.dll
-90126e4e05036a480ae28d913252a5c2b5687273b3e14280f9ad94d2375e3e59  x86/lunahook_rs32.dll
-2c131a37a436e7ec0a21d5ae279f7c41639eee2cdc4e178a1309692de4fe0ad2  x86/anemone_inject32.exe
+const V0_5_0_CHECKSUMS: &str = "\
+2a9d6c75db7d36e497a303567751427c5bb8d3eca022f09dcfc0f0fd841a3652  x64/lunahook_rs64.dll
+0db72453add0a20a46b9c3ddcdb41696f95b4713af94218126c066288dcbfaf4  x86/lunahook_rs32.dll
+e3264d27edd978fcd79d1dbe674ba2f89270de3c73b12a80da62ddb28ecd5487  x86/anemone_inject32.exe
 ";
 
 fn fresh_root(case: &str) -> TempPath {
@@ -251,11 +251,11 @@ fn a_second_check_waits_for_the_running_one() {
 }
 
 #[test]
-#[ignore = "downloads the published v0.3.0 package"]
+#[ignore = "downloads the published v0.5.0 package"]
 fn the_published_package_replaces_old_files() {
     let root = fresh_root("published");
     install(&root, X64_DLL, b"old x64");
-    let files = HookFiles::published(root.to_path_buf(), V0_3_0_CHECKSUMS, "0.3.0");
+    let files = HookFiles::published(root.to_path_buf(), V0_5_0_CHECKSUMS, "0.5.0");
     let held = files.ensure(&AtomicBool::new(false), &|| {}).unwrap();
     assert_eq!(held.0.len(), FILES.len());
 }
