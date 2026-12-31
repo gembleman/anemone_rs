@@ -38,9 +38,19 @@ impl Server {
         cancelled: &AtomicBool,
         report: &dyn Fn(Progress),
     ) -> Result<(), InstallError> {
+        self.install_version("v99.0.0", target, cancelled, report)
+    }
+
+    fn install_version(
+        &self,
+        version: &str,
+        target: &Path,
+        cancelled: &AtomicBool,
+        report: &dyn Fn(Progress),
+    ) -> Result<(), InstallError> {
         install(
             std::future::ready(Ok(PackageSource {
-                version: "test".to_string(),
+                version: version.to_string(),
                 url: self.address.clone(),
                 sha256: Some(self.sha256.clone()),
                 max_bytes: 512 * 1024 * 1024,

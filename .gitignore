@@ -25,6 +25,7 @@ nul
 /tests/unit/dialogs/settings/smoke_misc_mys.rs
 /tests/unit/config/secret.rs
 /tests/unit/config/app/persistence_mys.rs
+/scripts/bundled-engine.ps1
 /src/translation/local_engine.rs
 /src/translation/local_engine_host.rs
 /src/translation/server_engine.rs

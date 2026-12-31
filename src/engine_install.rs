@@ -12,8 +12,8 @@ use windows_sys::Win32::UI::Shell::{
 use crate::fs_util::{exclusive_lock, files_under, remove_dir_if_present};
 use crate::sync_util::{lock_or_recover, wait_for_cancel};
 use crate::translation::local_engine;
-use crate::update::UpdateError;
 use crate::update::download::{DownloadProgress, PackageSource, download_package};
+use crate::update::{UpdateError, Version};
 
 const PACKAGE_FILE: &str = "package.zip";
 const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -43,8 +43,14 @@ enum InstallError {
     Occupied(PathBuf),
     #[error("다른 창에서 로컬 엔진을 설치하고 있습니다.")]
     AlreadyInstalling,
-    #[error("이미 로컬 엔진이 설치되어 있습니다. 새로 받으려면 [내려받기]를 다시 눌러 주세요.")]
+    #[error("이미 로컬 엔진이 설치되어 있습니다. 바꾸려면 [업데이트]를 다시 눌러 주세요.")]
     AlreadyInstalled,
+    #[error("지금 엔진({0})이 최신 버전입니다.")]
+    UpToDate(Version),
+    #[error("사용자 사전과 엔진 설정을 읽을 수 없어 엔진을 바꾸지 않았습니다. ({0})")]
+    UserFiles(std::io::Error),
+    #[error("받은 엔진이 이 프로그램에서 동작하지 않아 설치하지 않았습니다. ({0})")]
+    Unusable(String),
     #[error("{0}")]
     EngineBusy(String),
     #[error("{path} 폴더를 교체할 수 없습니다. 이 폴더를 쓰는 프로그램을 닫아 주세요. ({source})")]
@@ -71,6 +77,7 @@ impl From<UpdateError> for InstallError {
 pub(crate) enum Progress {
     Downloading(DownloadProgress),
     Unpacking,
+    Testing,
     WaitingForEngine,
     Replacing,
 }
@@ -78,6 +85,7 @@ pub(crate) enum Progress {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Installed,
+    UpToDate(String),
     Cancelled,
     Failed(String),
 }
@@ -150,6 +158,7 @@ fn finish(result: Result<(), InstallError>) {
     let outcome = match result {
         Ok(()) => Outcome::Installed,
         Err(InstallError::Cancelled) => Outcome::Cancelled,
+        Err(error @ InstallError::UpToDate(_)) => Outcome::UpToDate(error.to_string()),
         Err(error) => {
             tracing::warn!(%error, "local engine install failed");
             Outcome::Failed(error.to_string())
@@ -287,12 +296,14 @@ fn fetch_and_replace(
         tokio::select! {
             package = async {
                 let source = source.await?;
+                refuse_older_package(&source, &paths.target)?;
                 tracing::info!(version = %source.version, "downloading local engine");
                 download_package(&source, archive, |progress| {
                     report(Progress::Downloading(progress));
                 })
                 .await
-            } => package.map_err(InstallError::from),
+                .map_err(InstallError::from)
+            } => package,
             () = wait_for_cancel(cancelled) => Err(InstallError::Cancelled),
         }
     })?;
@@ -300,6 +311,16 @@ fn fetch_and_replace(
     let unpacked = paths.workspace.join("files");
     unpack(package.path(), &unpacked, MAX_UNPACKED_BYTES, cancelled)?;
     let engine = engine_root(&unpacked)?;
+    let shipped = files_under(&engine)?;
+    copy_user_files(&paths.target, &engine, &shipped)?;
+    report(Progress::Testing);
+    local_engine::try_out(&engine, cancelled).map_err(|reason| {
+        if cancelled.load(Ordering::SeqCst) {
+            InstallError::Cancelled
+        } else {
+            InstallError::Unusable(reason)
+        }
+    })?;
     report(Progress::WaitingForEngine);
     let replaced = local_engine::while_stopped(cancelled, || {
         if cancelled.load(Ordering::SeqCst) {
@@ -307,7 +328,7 @@ fn fetch_and_replace(
         }
         report(Progress::Replacing);
         paths.ensure_replaceable(replace_existing)?;
-        copy_user_files(&paths.target, &engine, local_engine::USER_FOLDERS)?;
+        copy_user_files(&paths.target, &engine, &shipped)?;
         replace_folder(&engine, paths)
     });
     replaced.unwrap_or_else(|reason| {
@@ -317,6 +338,20 @@ fn fetch_and_replace(
             InstallError::EngineBusy(reason)
         })
     })
+}
+
+fn refuse_older_package(source: &PackageSource, installed: &Path) -> Result<(), InstallError> {
+    let (Some(installed), Ok(published)) = (
+        local_engine::installed_version(installed),
+        source.version.parse::<Version>(),
+    ) else {
+        return Ok(());
+    };
+    if published > installed {
+        Ok(())
+    } else {
+        Err(InstallError::UpToDate(installed))
+    }
 }
 
 fn safe_relative_path(name: &str) -> Result<PathBuf, InstallError> {
@@ -392,8 +427,12 @@ fn is_shipped_example(file: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().contains(".example."))
 }
 
-fn copy_user_files(installed: &Path, engine: &Path, user_folders: &[&str]) -> std::io::Result<()> {
-    for user_folder in user_folders {
+fn copy_user_files(
+    installed: &Path,
+    engine: &Path,
+    shipped: &[PathBuf],
+) -> Result<(), InstallError> {
+    for user_folder in local_engine::USER_FOLDERS {
         let source = installed.join(user_folder);
         let destination = engine.join(user_folder);
         for file in files_under(&source)? {
@@ -403,14 +442,25 @@ fn copy_user_files(installed: &Path, engine: &Path, user_folders: &[&str]) -> st
             if is_shipped_example(&file) {
                 continue;
             }
-            let copy = destination.join(name);
-            if let Some(parent) = copy.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::copy(&file, &copy)?;
+            copy_with_folders(&file, &destination.join(name))?;
+        }
+    }
+    let configured =
+        local_engine::configured_files_inside(installed).map_err(InstallError::UserFiles)?;
+    for name in configured {
+        let copy = engine.join(&name);
+        if !shipped.contains(&copy) {
+            copy_with_folders(&installed.join(&name), &copy)?;
         }
     }
     Ok(())
+}
+
+fn copy_with_folders(file: &Path, copy: &Path) -> std::io::Result<()> {
+    if let Some(parent) = copy.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(file, copy).map(|_| ())
 }
 
 fn replace_folder(engine: &Path, paths: &InstallPaths) -> Result<(), InstallError> {

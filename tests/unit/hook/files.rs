@@ -17,7 +17,7 @@ use crate::update::sha256;
 
 const NEW: [&[u8]; 3] = [b"new x64", b"new x86", b"new injector"];
 const CLOSED_PORT: &str = "http://127.0.0.1:9";
-const V0_5_0_CHECKSUMS: &str = "\
+const V0_5_1_CHECKSUMS: &str = "\
 2a9d6c75db7d36e497a303567751427c5bb8d3eca022f09dcfc0f0fd841a3652  x64/lunahook_rs64.dll
 0db72453add0a20a46b9c3ddcdb41696f95b4713af94218126c066288dcbfaf4  x86/lunahook_rs32.dll
 e3264d27edd978fcd79d1dbe674ba2f89270de3c73b12a80da62ddb28ecd5487  x86/anemone_inject32.exe
@@ -251,11 +251,11 @@ fn a_second_check_waits_for_the_running_one() {
 }
 
 #[test]
-#[ignore = "downloads the published v0.5.0 package"]
+#[ignore = "downloads the published v0.5.1 package"]
 fn the_published_package_replaces_old_files() {
     let root = fresh_root("published");
     install(&root, X64_DLL, b"old x64");
-    let files = HookFiles::published(root.to_path_buf(), V0_5_0_CHECKSUMS, "0.5.0");
+    let files = HookFiles::published(root.to_path_buf(), V0_5_1_CHECKSUMS, "0.5.1");
     let held = files.ensure(&AtomicBool::new(false), &|| {}).unwrap();
     assert_eq!(held.0.len(), FILES.len());
 }

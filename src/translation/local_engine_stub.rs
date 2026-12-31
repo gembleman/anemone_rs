@@ -1,8 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::{BatchError, BatchTranslator, LocalEngineConfig};
+use crate::update::Version;
 use crate::update::check::PublishedPackage;
 
 pub(crate) const AVAILABLE: bool = false;
@@ -57,6 +58,18 @@ pub(crate) fn package() -> Option<PublishedPackage> {
 
 pub(crate) fn folder_has_engine(_folder: &Path) -> bool {
     false
+}
+
+pub(crate) fn configured_files_inside(_folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(Vec::new())
+}
+
+pub(crate) fn installed_version(_folder: &Path) -> Option<Version> {
+    None
+}
+
+pub(crate) fn try_out(_folder: &Path, _cancelled: &AtomicBool) -> Result<(), String> {
+    Err(UNAVAILABLE.to_string())
 }
 
 pub(crate) fn while_stopped<R>(

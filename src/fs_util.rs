@@ -109,6 +109,41 @@ pub(crate) fn files_under(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+pub(crate) fn file_version(path: &Path) -> Option<[u16; 4]> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 {
+        return None;
+    }
+    let mut info = vec![0u8; size as usize];
+    let mut fixed = std::ptr::null_mut();
+    let mut length = 0;
+    let found = unsafe {
+        GetFileVersionInfoW(path.as_ptr(), 0, size, info.as_mut_ptr().cast()) != 0
+            && VerQueryValueW(
+                info.as_ptr().cast(),
+                windows_sys::core::w!("\\"),
+                &mut fixed,
+                &mut length,
+            ) != 0
+    };
+    if !found || (length as usize) < size_of::<VS_FIXEDFILEINFO>() {
+        return None;
+    }
+    let fixed = unsafe { fixed.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
+    Some([
+        (fixed.dwFileVersionMS >> 16) as u16,
+        fixed.dwFileVersionMS as u16,
+        (fixed.dwFileVersionLS >> 16) as u16,
+        fixed.dwFileVersionLS as u16,
+    ])
+}
+
 pub(crate) fn atomic_replace(source: &Path, destination: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{

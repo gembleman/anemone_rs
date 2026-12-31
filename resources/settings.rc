@@ -122,7 +122,7 @@ BEGIN
 
     LTEXT           "폴더:", 2262, 17, 51, 24, 10
     EDITTEXT        1330, 44, 50, 132, 12, ES_AUTOHSCROLL | ES_READONLY | WS_TABSTOP
-    PUSHBUTTON      "내려받기", 1333, 179, 50, 44, 12
+    PUSHBUTTON      "업데이트", 1333, 179, 50, 44, 12
     PUSHBUTTON      "찾아보기", 1331, 226, 50, 40, 12
     LTEXT           "", 2265, 44, 63, 222, 9
     LTEXT           "후처리 사전: 0", 2206, 17, 77, 69, 10

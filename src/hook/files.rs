@@ -78,7 +78,7 @@ impl HookFiles {
             package: PackageSource {
                 version: version.to_string(),
                 url: format!(
-                    "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/v{version}/anemone_rs_v{version}.zip"
+                    "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/v{version}/anemone_rs_hook_v{version}.zip"
                 ),
                 sha256: None,
                 max_bytes: MAX_ASSET_BYTES,

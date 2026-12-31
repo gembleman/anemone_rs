@@ -1,16 +1,17 @@
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_STYLE, GetDlgItem, GetWindowLongW, IDYES, KillTimer, MB_DEFBUTTON2, MB_ICONWARNING,
-    MB_YESNO, MessageBoxW, SetTimer, WS_VISIBLE,
+    GWL_STYLE, GetDlgItem, GetWindowLongW, IDYES, KillTimer, MB_DEFBUTTON2, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MB_YESNO, MessageBoxW, SetTimer, WS_VISIBLE,
 };
 
 use super::{SettingsDialog, ctrl_id};
 use crate::engine_install::{self, Outcome, Progress};
 use crate::translation::local_engine::DEFAULT_FOLDER;
-use crate::translation::settings::TranslationSettingChange;
+use crate::translation::settings::{TranslationSettingChange, TranslationSettingsEditor};
 use crate::win32::to_wide;
 
 pub(super) const DOWNLOAD_TIMER: usize = 0x4C45;
+const TITLE: &str = "로컬 엔진 업데이트";
 const REFRESH_INTERVAL_MS: u32 = 200;
 const BYTES_PER_MB: u64 = 1024 * 1024;
 
@@ -29,6 +30,7 @@ pub(super) fn progress_text(progress: Progress) -> String {
             }
         }
         Progress::Unpacking => "압축을 푸는 중...".to_string(),
+        Progress::Testing => "새 엔진을 시험하는 중...".to_string(),
         Progress::WaitingForEngine => "진행 중인 번역이 끝나기를 기다리는 중...".to_string(),
         Progress::Replacing => "엔진 폴더를 설치하는 중...".to_string(),
     }
@@ -53,22 +55,20 @@ impl SettingsDialog {
     }
 
     fn confirm_engine_replacement(&self) -> bool {
-        let title = to_wide("로컬 엔진 내려받기");
-        let message = to_wide(&format!(
-            "프로그램 옆의 {DEFAULT_FOLDER} 폴더에 이미 엔진이 있습니다.\n\
-             새로 내려받은 엔진으로 바꾸고, 지금 폴더는 휴지통으로 보냅니다.\n\
-             사용자 사전과 엔진 설정은 새 폴더로 옮깁니다.\n\n\
-             계속할까요?"
-        ));
-        let answer = unsafe {
-            MessageBoxW(
-                self.hwnd,
-                message.as_ptr(),
-                title.as_ptr(),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-            )
-        };
-        answer == IDYES
+        self.ask_about_engine(
+            &format!(
+                "새 버전이 있으면 프로그램 옆의 {DEFAULT_FOLDER} 폴더를 새 엔진으로 바꿉니다.\n\
+                 지금 폴더는 휴지통으로 보내고, 사용자 사전과 엔진 설정은 새 폴더로 옮깁니다.\n\n\
+                 계속할까요?"
+            ),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+
+    fn ask_about_engine(&self, message: &str, style: u32) -> i32 {
+        let title = to_wide(TITLE);
+        let message = to_wide(message);
+        unsafe { MessageBoxW(self.hwnd, message.as_ptr(), title.as_ptr(), style) }
     }
 
     pub(super) fn follow_local_engine_download(&self) {
@@ -113,17 +113,30 @@ impl SettingsDialog {
         unsafe {
             let _ = KillTimer(self.hwnd, DOWNLOAD_TIMER);
         }
-        self.set_control_text(ctrl_id::LOCAL_ENGINE_DOWNLOAD_BTN, "내려받기");
+        self.set_control_text(ctrl_id::LOCAL_ENGINE_DOWNLOAD_BTN, "업데이트");
         let outcome = engine_install::take_outcome();
-        if outcome == Some(Outcome::Installed) {
+        let use_default_folder = match outcome {
+            Some(Outcome::Installed) => true,
+            Some(Outcome::UpToDate(_)) => TranslationSettingsEditor::local_engine_folder_invalid(
+                &self.draft.borrow().translation.local_engine_path,
+            ),
+            _ => false,
+        };
+        if use_default_folder {
             let _ = self.apply_translation_change(TranslationSettingChange::LocalEnginePath(
                 DEFAULT_FOLDER.to_string(),
             ));
             self.set_control_text(ctrl_id::LOCAL_ENGINE_PATH_EDIT, DEFAULT_FOLDER);
         }
         self.request_local_engine_path_validation();
-        if let Some(Outcome::Failed(message)) = outcome {
-            crate::dialogs::helpers::show_error_message(self.hwnd, "로컬 엔진 내려받기", &message);
+        match outcome {
+            Some(Outcome::Failed(message)) => {
+                crate::dialogs::helpers::show_error_message(self.hwnd, TITLE, &message);
+            }
+            Some(Outcome::UpToDate(message)) => {
+                self.ask_about_engine(&message, MB_OK | MB_ICONINFORMATION);
+            }
+            Some(Outcome::Installed | Outcome::Cancelled) | None => {}
         }
     }
 }
